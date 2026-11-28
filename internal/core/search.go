@@ -39,6 +39,28 @@ type refRow struct {
 	Detail                             contract.Ref
 }
 
+// storedRef is the response projection, separate from the capture input.
+type storedRef struct {
+	contract.Ref
+	EvidenceWorktree string `json:"evidence_worktree,omitempty"`
+}
+
+func (r refRow) stored(ctx context.Context, q querier, owner string, shared bool) (storedRef, error) {
+	out := storedRef{Ref: r.Detail}
+	if shared && r.Kind == "json_field" {
+		out.Value = ""
+	}
+	if !shared && r.Kind == "attempt" {
+		problem, attempt, _ := strings.Cut(r.Ref, "/")
+		err := q.QueryRowContext(ctx, `SELECT evidence_worktree FROM sim_attempts
+			WHERE project_id = ? AND problem = ? AND attempt = ?`, owner, problem, attempt).Scan(&out.EvidenceWorktree)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
 func loadRefs(ctx context.Context, q querier, id string) ([]refRow, error) {
 	rows, err := q.QueryContext(ctx, `SELECT role, kind, ref, detail, root, state, lost_reason FROM refs WHERE claim_id = ? ORDER BY role, kind, ref`, id)
 	if err != nil {
@@ -461,16 +483,20 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			return contract.Record{}, false, err
 		}
 		type refOut struct {
-			Role   string       `json:"role"`
-			Kind   string       `json:"kind"`
-			Ref    string       `json:"ref"`
-			State  string       `json:"state"`
-			Lost   string       `json:"lost_reason,omitempty"`
-			Detail contract.Ref `json:"detail"`
+			Role   string    `json:"role"`
+			Kind   string    `json:"kind"`
+			Ref    string    `json:"ref"`
+			State  string    `json:"state"`
+			Lost   string    `json:"lost_reason,omitempty"`
+			Detail storedRef `json:"detail"`
 		}
 		var outRefs []refOut
 		for _, r := range refs {
-			outRefs = append(outRefs, refOut{r.Role, r.Kind, r.Ref, r.State, r.Lost, r.Detail})
+			detail, err := r.stored(ctx, db, cl.Project, cl.Project != s.ProjectID)
+			if err != nil {
+				return contract.Record{}, false, err
+			}
+			outRefs = append(outRefs, refOut{r.Role, r.Kind, r.Ref, r.State, r.Lost, detail})
 		}
 		var alts []string
 		_ = json.Unmarshal([]byte(c.claimAlternatives(ctx, db, id)), &alts)
@@ -639,7 +665,11 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 		res.Gaps = append(res.Gaps, "excerpts withheld: claim shared from another project")
 	}
 	for _, r := range refs {
-		chk := contract.SupportCheck{Role: r.Role, Kind: r.Kind, Ref: r.Ref, Stored: raw(r.Detail), State: r.State}
+		detail, err := r.stored(ctx, db, cl.Project, shared)
+		if err != nil {
+			return nil, 0, err
+		}
+		chk := contract.SupportCheck{Role: r.Role, Kind: r.Kind, Ref: r.Ref, Stored: raw(detail), State: r.State}
 		if r.State == "lost" {
 			res.Gaps = append(res.Gaps, r.Kind+" "+r.Ref+": "+r.Lost)
 		}
@@ -678,7 +708,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 				}
 			}
 		case "claim":
-			sv, err := ev.source(db, s, r.Ref, 1)
+			sv, err := ev.premise(db, s, cl, r.Ref, 1)
 			if err != nil {
 				return nil, 0, err
 			}

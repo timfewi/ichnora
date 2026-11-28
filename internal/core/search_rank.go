@@ -105,7 +105,15 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 	}
 	var duplicateKey string
 	if (group == "working" || group == "lead") && !strings.HasPrefix(cl.Lineage, "self:") {
-		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(depsOf(refs))}
+		type identity struct {
+			Role, Kind, Ref string
+			Detail          contract.Ref
+		}
+		evidence := make([]identity, 0, len(refs))
+		for _, r := range refs {
+			evidence = append(evidence, identity{r.Role, r.Kind, r.Ref, r.Detail})
+		}
+		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
 		duplicateKey = ingest.Digest([]byte(mustJSON(statement)))
 	}
 	return ranked{item: item, group: group, score: score, created: cl.Created, duplicateKey: duplicateKey,

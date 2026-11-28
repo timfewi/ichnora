@@ -80,7 +80,7 @@ failed SIM trial into a reusable rule.
 `TestPairedCodingReuse` prepares fresh synthetic handler repositories for a
 stable route, a changed route and a task without prior evidence. Each task
 receives three conditions in rotated order: no prior memory, the original
-plain note, and Ichnora's actual search response. The prompt, starting files
+plain note, and Ichnora's actual search response. The prompt, Git commit
 and 2,048-byte context allowance are identical within each pair. The scorer
 runs the dispatcher and checks the probe, ordinary behavior, route selection
 and the standby handler. Logs include task success, standby edits, context
@@ -92,7 +92,8 @@ supply an absolute executable via `ICHNORA_REUSE_RUNNER` and run
 `go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedCodingReuse$' -count=1 -timeout=50m -v`
 in the development shell in a disposable guest. The runner receives one JSON
 object on stdin with `task` and `memory`, edits the current project and
-exits within five minutes. It gets a fresh home and a minimal environment.
+exits within five minutes. The runner and both dispatch checks share a fresh home and a minimal
+environment. Each command has its own process group and bounded pipe waits.
 Use the same model, tool limits and sampling settings across conditions.
 Read the per-task scores from the test log; unsuccessful agent solutions are
 reported as outcomes. Keep model runs and measurements outside the repository.

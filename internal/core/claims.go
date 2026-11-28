@@ -59,7 +59,7 @@ func parseTime(field, s string) (string, error) {
 }
 
 // prepare validates a claim and resolves file digests outside any transaction.
-func (c *Core) prepare(ctx context.Context, s Scope, in contract.ClaimInput) (preparedClaim, error) {
+func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (preparedClaim, error) {
 	p := preparedClaim{in: in}
 	if !claimKinds[in.Kind] {
 		return p, contract.Errf(contract.CodeInvalid, "kind must be observation, decision, summary or note")
@@ -106,14 +106,14 @@ func (c *Core) prepare(ctx context.Context, s Scope, in contract.ClaimInput) (pr
 		return p, err
 	}
 	for _, r := range in.Support {
-		pr, err := c.prepareRef(s, "support", r)
+		pr, err := c.prepareRef(s, "support", r, fields)
 		if err != nil {
 			return p, err
 		}
 		p.refs = append(p.refs, pr)
 	}
 	for _, r := range in.Depends {
-		pr, err := c.prepareRef(s, "depends", r)
+		pr, err := c.prepareRef(s, "depends", r, fields)
 		if err != nil {
 			return p, err
 		}
@@ -125,7 +125,7 @@ func (c *Core) prepare(ctx context.Context, s Scope, in contract.ClaimInput) (pr
 	return p, nil
 }
 
-func (c *Core) prepareRef(s Scope, role string, r contract.Ref) (preparedRef, error) {
+func (c *Core) prepareRef(s Scope, role string, r contract.Ref, fields *documentCache) (preparedRef, error) {
 	pr := preparedRef{role: role, kind: r.Kind, detail: r, state: "ok"}
 	for _, f := range []string{r.Ref, r.Path, r.Locator, r.Value, r.Card, r.Section, r.Symbol, r.Snapshot} {
 		if len(f) > 512 {
@@ -145,7 +145,7 @@ func (c *Core) prepareRef(s Scope, role string, r contract.Ref) (preparedRef, er
 		}
 		pr.ref = r.Ref
 	case r.Kind == "json_field":
-		return c.prepareField(s.Root, role, r)
+		return c.prepareField(s.Root, role, r, fields)
 	case r.Kind == "file" || r.Kind == "ast":
 		abs, err := c.pol.Source(s.Root, r.Path)
 		if err != nil {
@@ -427,9 +427,10 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 	if err := c.checkCapacity(); err != nil {
 		return out, err
 	}
+	var fields documentCache
 	prepared := make([]preparedClaim, len(req.Claims))
 	for i, in := range req.Claims {
-		if prepared[i], err = c.prepare(ctx, s, in); err != nil {
+		if prepared[i], err = c.prepare(s, in, &fields); err != nil {
 			return out, err
 		}
 	}

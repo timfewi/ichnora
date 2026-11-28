@@ -5,15 +5,53 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
+
+// Each command runs in a fixture-owned process group. WaitDelay also bounds
+// output pipes left open after the direct process has already exited.
+func runFixtureCommand(cmd *exec.Cmd, dir string, env []string) error {
+	cmd.Dir, cmd.Env = dir, env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	killGroup := func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.Cancel = killGroup
+	cmd.WaitDelay = 250 * time.Millisecond
+	err := cmd.Run()
+	if cmd.Process != nil {
+		if cleanup := killGroup(); cleanup != nil && !errors.Is(cleanup, os.ErrProcessDone) {
+			return errors.Join(err, cleanup)
+		}
+	}
+	return err
+}
+
+func fixtureGit(t *testing.T, dir string, env []string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := runFixtureCommand(cmd, dir, env); err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, stderr.String())
+	}
+}
 
 // The default editor exercises the scoring protocol. An explicitly selected
 // external runner can solve the same tasks with any of the three contexts.
@@ -36,33 +74,42 @@ func TestPairedCodingReuse(t *testing.T) {
 			condition := conditions[(i+j)%len(conditions)]
 			t.Run(scenario+"/"+condition, func(t *testing.T) {
 				e := newEnv(t, nil)
-				e.enroll(e.alpha)
+				repo := filepath.Join(e.ws, "checkout")
+				if err := os.Mkdir(repo, 0700); err != nil {
+					t.Fatal(err)
+				}
+				env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1"}
+				fixtureGit(t, repo, env, "init", "--template=", "-b", "main", ".")
+				e.enroll(repo)
 				const before = "printf '%s\\n' normal\n"
 				const dispatcher = ". ./route.conf\nexec sh \"./handlers/$handler\" \"$@\"\n"
 				for _, name := range []string{"left", "right"} {
-					writeFile(t, filepath.Join(e.alpha, "handlers", name), before)
+					writeFile(t, filepath.Join(repo, "handlers", name), before)
 				}
-				route := filepath.Join(e.alpha, "route.conf")
+				route := filepath.Join(repo, "route.conf")
 				active, standby := "left", "right"
 				writeFile(t, route, "handler="+active+"\n")
-				writeFile(t, filepath.Join(e.alpha, "dispatch.sh"), dispatcher)
+				writeFile(t, filepath.Join(repo, "dispatch.sh"), dispatcher)
 				var note string
 				if scenario != "no-evidence" {
 					note = "The active handler is handlers/left."
 					ref := []contract.Ref{{Kind: "file", Path: "route.conf"}}
-					e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: note, Depends: ref, Support: ref})
+					e.captureIDs(repo, contract.ClaimInput{Kind: "observation", Title: note, Depends: ref, Support: ref})
 				}
 				if scenario == "switched" {
 					active, standby = standby, active
 					writeFile(t, route, "handler="+active+"\n")
 				}
+				commitEnv := append(env, "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+				fixtureGit(t, repo, env, "add", "--", "handlers", "route.conf", "dispatch.sh")
+				fixtureGit(t, repo, commitEnv, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Synthetic routing fixture")
 				start := time.Now()
 				var memory string
 				switch condition {
 				case "notes":
 					memory = note
 				case "ichnora":
-					r := e.must(e.alpha, "", "search", "active handler", "--max-bytes", "2048")
+					r := e.must(repo, "", "search", "active handler", "--max-bytes", "2048")
 					memory = r.Raw
 					var search contract.SearchResult
 					r.into(t, &search)
@@ -79,10 +126,8 @@ func TestPairedCodingReuse(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 					defer cancel()
 					cmd := exec.CommandContext(ctx, runner)
-					cmd.Dir = e.alpha
-					cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LANG=C", "LC_ALL=C"}
 					cmd.Stdin = bytes.NewReader(input)
-					if err := cmd.Run(); err != nil {
+					if err := runFixtureCommand(cmd, repo, env); err != nil {
 						var exit *exec.ExitError
 						if !errors.As(err, &exit) {
 							t.Fatal(err)
@@ -95,20 +140,20 @@ func TestPairedCodingReuse(t *testing.T) {
 						t.Fatal(err)
 					}
 					name := strings.TrimPrefix(strings.TrimSpace(string(data)), "handler=")
-					writeFile(t, filepath.Join(e.alpha, "handlers", name), "if [ \"$1\" = probe ]; then echo ready; exit; fi\n"+before)
+					writeFile(t, filepath.Join(repo, "handlers", name), "if [ \"$1\" = probe ]; then echo ready; exit; fi\n"+before)
 				}
 				elapsed := time.Since(start)
 				unchanged := func(path, want string) bool {
-					b, err := os.ReadFile(filepath.Join(e.alpha, path))
+					b, err := os.ReadFile(filepath.Join(repo, path))
 					return err == nil && string(b) == want
 				}
 				dispatch := func(arg, want string) bool {
 					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 					defer cancel()
 					cmd := exec.CommandContext(ctx, "sh", "dispatch.sh", arg)
-					cmd.Dir = e.alpha
-					b, err := cmd.Output()
-					return err == nil && string(b) == want+"\n"
+					var out bytes.Buffer
+					cmd.Stdout = &out
+					return runFixtureCommand(cmd, repo, env) == nil && out.String() == want+"\n"
 				}
 				standbyEdited := !unchanged("handlers/"+standby, before)
 				solved := runnerOK && !standbyEdited && unchanged("dispatch.sh", dispatcher) && unchanged("route.conf", "handler="+active+"\n") && dispatch("probe", "ready") && dispatch("normal", "normal")
@@ -122,5 +167,35 @@ func TestPairedCodingReuse(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestFixtureCommandClosesDescendantPipes(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", "sleep 10 & echo $! > child")
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	if err := runFixtureCommand(cmd, dir, []string{"PATH=" + os.Getenv("PATH")}); !errors.Is(err, exec.ErrWaitDelay) || ctx.Err() != nil {
+		t.Fatalf("pipe wait exceeded fixture deadline or returned %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "child"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if errors.Is(err, os.ErrNotExist) || bytes.Contains(stat, []byte(") Z ")) {
+			break
+		}
+		if err != nil || ctx.Err() != nil {
+			t.Fatalf("child still running: %s (%v)", stat, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

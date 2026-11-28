@@ -175,16 +175,24 @@ func TestObservedAttemptCanSupportReusableRule(t *testing.T) {
 	if r := e.cli(e.alpha, capture(t, in), "capture"); r.OK {
 		t.Fatal("proposal presented as evidence")
 	}
-	writeFile(t, filepath.Join(e.alpha, "report.txt"), "failed")
-	e.must(e.alpha, "", "sim", "observe", "cache", "one", "--outcome", "probe failed", "--evidence", "report.txt")
+	wt := filepath.Join(e.ws, "linked")
+	mkRepo(t, wt, strings.Repeat("c", 40))
+	e.enroll(wt, "--worktree-of", "alpha")
+	var status struct{ Scope contract.ScopeInfo }
+	e.must(wt, "", "status").into(t, &status)
+	writeFile(t, filepath.Join(wt, "report.txt"), "failed")
+	e.must(wt, "", "sim", "observe", "cache", "one", "--outcome", "probe failed", "--evidence", "report.txt")
 	id := e.captureIDs(e.alpha, in)[0]
 	writeFile(t, filepath.Join(e.alpha, "report.txt"), "different")
 	var ev contract.EvidenceResult
 	e.must(e.alpha, "", "evidence", id).into(t, &ev)
+	if status.Scope.Worktree == "" || !strings.Contains(e.must(e.alpha, "", "read", id).Raw, status.Scope.Worktree) {
+		t.Error("read omitted observation worktree")
+	}
 	for _, c := range ev.Checks {
 		if c.Kind == "attempt" {
 			var stored contract.Ref
-			if err := json.Unmarshal(c.Stored, &stored); err != nil || stored.SHA256 == "" || stored.SHA256 == sha(t, filepath.Join(e.alpha, "report.txt")) || !strings.Contains(string(c.Excerpt), "probe failed") {
+			if err := json.Unmarshal(c.Stored, &stored); err != nil || !strings.Contains(string(c.Stored), status.Scope.Worktree) || stored.SHA256 == "" || stored.SHA256 == sha(t, filepath.Join(e.alpha, "report.txt")) || !strings.Contains(string(c.Excerpt), "probe failed") {
 				t.Fatalf("historical evidence: %+v", c)
 			}
 			in.Depends = nil
@@ -233,4 +241,84 @@ func TestDerivativeCannotOutliveExpiredDisputedOrRevokedPremise(t *testing.T) {
 	bounded.Contradicts = []string{decision}
 	e.captureIDs(e.beta, bounded)
 	expect("unknown")
+}
+
+func TestPremisesInDerivativeWorktree(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	e.enroll(e.beta, "--worktree-of", "alpha")
+	for _, dir := range []string{e.alpha, e.beta} {
+		writeFile(t, filepath.Join(dir, "input"), "original")
+		writeFile(t, filepath.Join(dir, "manual"), "instructions")
+	}
+	dep := func(path string) []contract.Ref { return []contract.Ref{{Kind: "file", Path: path}} }
+	parent := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Input", Depends: dep("input"), Support: dep("input")})[0]
+	derive := func(dir, title, id string) string {
+		return e.captureIDs(dir, contract.ClaimInput{Kind: "summary", Title: title, Depends: dep("manual"), DerivedFrom: []string{id}})[0]
+	}
+	local := derive(e.alpha, "Local", parent)
+	remote := derive(e.beta, "Other branch", parent)
+	leaf := derive(e.alpha, "Nested", remote)
+	writeFile(t, filepath.Join(e.beta, "input"), "changed")
+	var read contract.ReadResult
+	e.must(e.alpha, "", "read", local, remote, leaf).into(t, &read)
+	want := map[string]string{local: "current", remote: "stale", leaf: "stale"}
+	if len(read.Records) != len(want) {
+		t.Fatal(read)
+	}
+	for _, r := range read.Records {
+		if r.Applicability != want[r.ID] {
+			t.Errorf("read %s: %s, want %s", r.ID, r.Applicability, want[r.ID])
+		}
+	}
+	var ev contract.EvidenceResult
+	e.must(e.alpha, "", "evidence", remote).into(t, &ev)
+	if ev.Applicability != "stale" || !slices.ContainsFunc(ev.Checks, func(c contract.SupportCheck) bool {
+		return c.Kind == "claim" && strings.Contains(c.Validation, "stale")
+	}) {
+		t.Fatal(ev)
+	}
+}
+
+func TestJSONFieldSharingAndCapturePolicy(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	e.enroll(e.beta)
+	const literal = "synthetic-marker-123"
+	writeFile(t, filepath.Join(e.alpha, "settings.json"), `{"label":"synthetic-marker-123"}`)
+	ref := contract.Ref{Kind: "json_field", Path: "settings.json", Field: "label", Value: `"synthetic-marker-123"`}
+	in := contract.ClaimInput{Kind: "observation", Title: "Label checked", Depends: []contract.Ref{ref}, Support: []contract.Ref{ref}}
+	id := e.captureIDs(e.alpha, in)[0]
+	e.must(e.root, "", "share", id, "--to", "beta")
+	for _, cmd := range []string{"read", "evidence"} {
+		owner := e.must(e.alpha, "", cmd, id)
+		shared := e.must(e.beta, "", cmd, id)
+		if !strings.Contains(owner.Raw, literal) || strings.Contains(shared.Raw, literal) || !strings.Contains(shared.Raw, sha(t, filepath.Join(e.alpha, "settings.json"))) {
+			t.Errorf("unexpected %s projection: %s", cmd, shared.Raw)
+		}
+	}
+	in.Support[0].Path = "vendor/settings.json"
+	writeFile(t, filepath.Join(e.alpha, in.Support[0].Path), `{"label":"synthetic-marker-123"}`)
+	if r := e.cli(e.alpha, capture(t, in), "capture"); r.Code != 4 || r.errCode() != contract.CodePolicyDenied {
+		t.Fatal(r.Raw)
+	}
+}
+
+func TestDifferentSupportFieldsKeepDistinctHits(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	writeFile(t, filepath.Join(e.alpha, "settings.json"), `{"left":true,"right":true}`)
+	in := contract.ClaimInput{Kind: "observation", Title: "Feature enabled", Depends: []contract.Ref{{Kind: "file", Path: "settings.json"}}, Support: []contract.Ref{{Kind: "json_field", Path: "settings.json", Field: "left", Value: "true"}}}
+	e.captureIDs(e.alpha, in, in)
+	in.Support[0].Field = "right"
+	e.captureIDs(e.alpha, in)
+	res := e.search(e.alpha, "Feature")
+	if len(res.Items) != 2 || res.Omitted.Duplicates != 1 {
+		t.Fatal(res)
+	}
+	for _, it := range res.Items {
+		if it.Provenance.Support != 1 {
+			t.Fatal(it)
+		}
+	}
 }

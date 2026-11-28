@@ -55,7 +55,7 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 		if err := boundedText("outcome", req.Outcome, 1200, true); err != nil {
 			return nil, 0, err
 		}
-		ref, err := c.prepareRef(s, "support", contract.Ref{Kind: "file", Path: req.Evidence})
+		ref, err := c.prepareRef(s, "support", contract.Ref{Kind: "file", Path: req.Evidence}, nil)
 		if err != nil {
 			return nil, 0, err
 		}

@@ -179,12 +179,15 @@ by their literal spelling. The file must be a UTF-8 JSON object of at most
 1 MiB. Capture verifies the value and records the file digest. On recall a
 missing key, different value or changed type is stale. An unreadable or invalid
 object or a duplicate target key gives unknown applicability. Other keys may
-change independently. A matched value verifies that particular predicate.
+change independently. A denied source path returns `policy_denied` at capture.
+Shared claim responses omit the JSON literal from support and dependency details.
+A matched value verifies that particular predicate.
 Ordinary file dependencies verify the bytes of the declared files.
 
 `{"kind":"attempt","ref":"problem/attempt"}` in `support` identifies a completed
 SIM observation in the same project, including a failed trial. Evidence retains
-its original artifact digest and provides the recorded prediction and outcome
+its original artifact digest and identifies the observation worktree in
+`stored.evidence_worktree` (or `refs[].detail.evidence_worktree` in `read`). It provides the recorded prediction and outcome
 to its owning project. Give the new rule its own applicability dependencies.
 
 Worktree-bound dependencies must pass at the origin and in the calling
@@ -193,7 +196,7 @@ worktree. A mismatch includes a calling-worktree reason and the origin's
 dependencies has unverified applicability in the recipient project. Evidence
 checks describe the source; the overall verdict and reasons include the target.
 Each claim used as a source must also be visible, active, undisputed and
-applicable. A missing or uncheckable premise blocks working recall. Traversal
+applicable in the derivation worktree as well as the calling worktree. A missing or uncheckable premise blocks working recall. Traversal
 has an eight-edge depth limit and a 10,000-entry request cache limit; an
 unexamined premise gives unknown applicability. Descendants retain their own
 dependency and expiry requirements. The count of independent support roots

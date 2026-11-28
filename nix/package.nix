@@ -2,6 +2,7 @@
 {
   lib,
   buildGoModule,
+  gitMinimal,
   pkg-config,
   sqlite,
   src,
@@ -17,6 +18,7 @@ buildGoModule {
   tags = [ "libsqlite3" ];
   env.CGO_ENABLED = "1";
   nativeBuildInputs = [ pkg-config ];
+  nativeCheckInputs = [ gitMinimal ];
   buildInputs = [ sqlite ];
   ldflags = [
     "-s"

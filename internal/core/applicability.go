@@ -38,7 +38,7 @@ type evaluator struct {
 	tabula   map[string]json.RawMessage
 	toolUsed int
 	sources  map[sourceKey]verdict
-	fields   map[fieldKey]fieldCheck
+	fields   documentCache
 }
 
 type fileCheck struct {
@@ -53,7 +53,7 @@ type headCheck struct {
 
 func (c *Core) evaluator(ctx context.Context, q querier) (*evaluator, error) {
 	env, gap := c.environment()
-	e := &evaluator{sources: make(map[sourceKey]verdict), fields: make(map[fieldKey]fieldCheck), c: c, ctx: ctx, now: c.now(), env: env, envGap: gap, roots: map[string]string{},
+	e := &evaluator{sources: make(map[sourceKey]verdict), c: c, ctx: ctx, now: c.now(), env: env, envGap: gap, roots: map[string]string{},
 		files: map[string]fileCheck{}, heads: map[string]headCheck{}, tabula: map[string]json.RawMessage{}}
 	rows, err := q.QueryContext(ctx, `SELECT worktree_id, path FROM roots`)
 	if err != nil {
@@ -245,8 +245,8 @@ func (e *evaluator) claim(kind, worktree, expires string, deps []contract.Ref) v
 }
 
 type sourceKey struct {
-	id    string
-	depth int
+	id, project, worktree string
+	depth                 int
 }
 
 func (e *evaluator) forWorktree(s Scope, project, worktree, kind, expires string, deps []contract.Ref) verdict {
@@ -279,7 +279,7 @@ func (e *evaluator) effective(q querier, s Scope, cl claimRow, refs []refRow, de
 			v.mark(ApUnknown, "source claim support was lost")
 			continue
 		}
-		source, err := e.source(q, s, r.Ref, depth+1)
+		source, err := e.premise(q, s, cl, r.Ref, depth+1)
 		if err != nil {
 			return verdict{}, err
 		}
@@ -294,8 +294,31 @@ func (e *evaluator) effective(q querier, s Scope, cl claimRow, refs []refRow, de
 	return v, nil
 }
 
+func (e *evaluator) premise(q querier, caller Scope, derivative claimRow, id string, depth int) (verdict, error) {
+	target, err := e.source(q, caller, id, depth)
+	if err != nil || derivative.Worktree == caller.Worktree {
+		return target, err
+	}
+	// Only inspect the derivation context for a premise visible to the caller.
+	if derivative.Project != caller.ProjectID && target.state == ApUnknown {
+		return target, nil
+	}
+	origin := Scope{ProjectID: derivative.Project, Worktree: derivative.Worktree, Root: e.roots[derivative.Worktree]}
+	atOrigin, err := e.source(q, origin, id, depth)
+	if err != nil {
+		return verdict{}, err
+	}
+	if atOrigin.state != ApCurrent && atOrigin.state != ApDurable {
+		if atOrigin.state == ApUnchecked {
+			atOrigin.state = ApUnknown
+		}
+		target.mark(atOrigin.state, "derivation worktree: "+atOrigin.state)
+	}
+	return target, nil
+}
+
 func (e *evaluator) source(q querier, s Scope, id string, depth int) (verdict, error) {
-	key := sourceKey{id, depth}
+	key := sourceKey{id, s.ProjectID, s.Worktree, depth}
 	if v, ok := e.sources[key]; ok {
 		return v, nil
 	}
