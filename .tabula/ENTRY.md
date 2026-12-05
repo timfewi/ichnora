@@ -7,9 +7,10 @@ and maintenance. Open only the sections the task needs.
 
 ## Follow a request
 
-The [CLI](../cmd/ichnora/main.go) routes commands to the service. The
-[MCP bridge](../internal/mcpbridge/mcpbridge.go) exposes agent tools over stdio,
-but uses the same [Unix socket client](../internal/server/client.go) as the CLI.
+The [CLI](../cmd/ichnora/main.go) prints `--instructions` offline, using the
+same agent guide that the [MCP bridge](../internal/mcpbridge/mcpbridge.go)
+sends at startup. For memory operations, the CLI and the stdio bridge both
+use the [Unix socket client](../internal/server/client.go).
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. The [server](../internal/server/server.go) derives
 scope from the peer's working directory; a payload cannot choose its project.

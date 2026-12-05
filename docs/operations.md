@@ -245,11 +245,15 @@ working directory inside the enrolled project. These are command/argument values
 not a universal harness configuration schema. No MCP server registration is
 performed by the package or service module.
 
-The tools say how to call them, not when. The source tree carries one agent
-skill for that, [`skills/ichnora-memory`](../skills/ichnora-memory/SKILL.md):
-check scope and open tasks first, give each claim the files or expiry that keep
-it verifiable, checkpoint work that outlasts a session and record a prediction
-before repeating a fix. Link the directory into the harness's skill directory,
+Run `ichnora --instructions` for the agent guide built into your CLI version.
+It needs no service or installed skill and does not write to disk. The MCP
+bridge sends the same guide at startup. Use `ichnora --help` for the command
+list.
+
+For more detailed examples, the optional
+[`ichnora-memory` skill](../skills/ichnora-memory/SKILL.md) covers claim
+validation, task handoffs and repeated trials. Link the directory into the
+harness's skill directory,
 for example `~/.claude/skills/ichnora-memory`. Flake consumers get its path as
 `lib.skills.ichnora-memory`. The package and the service module install no
 skill.

@@ -51,6 +51,7 @@ Service and maintenance:
   serve [--config PATH]   run the service (owns the database)
   restore --config PATH BACKUP   replace the database while the service is stopped
   version
+  --instructions            print the offline agent guide
 
 Read commands accept --max-bytes. Output is the contract JSON; exit codes follow docs/contract.md.
 `
@@ -165,6 +166,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "version":
 		fmt.Fprintln(stdout, version, contract.Version)
+		return 0
+	case "--instructions":
+		fmt.Fprintln(stdout, mcpbridge.Instructions)
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
