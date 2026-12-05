@@ -153,8 +153,10 @@ func (s *Store) SQLiteVersion(ctx context.Context) string {
 	return v
 }
 
-const createMigrationLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+const migrationLedgerTable = `schema_migrations (
 	version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`
+
+const createMigrationLedger = "CREATE TABLE IF NOT EXISTS " + migrationLedgerTable
 
 type migration struct {
 	version int

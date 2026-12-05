@@ -1,12 +1,69 @@
 package store
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 )
+
+func TestRestoreAcceptsBackupFromRelease050(t *testing.T) {
+	ctx := context.Background()
+	encoded, err := os.ReadFile("testdata/backup-0.5.0.db.gz.base64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unzip, err := gzip.NewReader(base64.NewDecoder(base64.StdEncoding, bytes.NewReader(encoded)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unzip.Close()
+	original, err := io.ReadAll(unzip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	backup, staged := filepath.Join(dir, "backup.db"), filepath.Join(dir, "staged.db")
+	if err := os.WriteFile(backup, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := Verify(ctx, backup); err != nil || v != 3 {
+		t.Fatalf("verify release backup: version=%d err=%v", v, err)
+	}
+	if _, err := Snapshot(ctx, backup, staged); err != nil {
+		t.Fatal(err)
+	}
+	all, err := knownMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := PrepareRestore(ctx, staged); err != nil || v != all[len(all)-1].version {
+		t.Fatalf("restore release backup: version=%d err=%v", v, err)
+	}
+	if after, err := os.ReadFile(backup); err != nil || !bytes.Equal(after, original) {
+		t.Fatalf("restore changed the source backup: %v", err)
+	}
+	restored, err := Open(ctx, staged, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var claim, turn string
+	err = restored.Read().QueryRowContext(ctx, `SELECT c.id, t.id FROM claims AS c
+		JOIN claims_fts ON claims_fts.rowid = c.rowid
+		JOIN refs AS r ON r.claim_id = c.id AND r.kind = 'turn' AND r.role = 'support'
+		JOIN turns AS t ON t.id = r.ref JOIN turns_fts ON turns_fts.rowid = t.rowid
+		WHERE claims_fts MATCH 'compatibility' AND turns_fts MATCH 'transcript'`).Scan(&claim, &turn)
+	if err != nil || claim != "clm_fixture" || turn != "trn_fixture" {
+		t.Fatalf("restore did not retain the searchable claim and its source: claim=%q turn=%q err=%v", claim, turn, err)
+	}
+}
 
 func TestRestoreMigratesKnownSchemaPrefixes(t *testing.T) {
 	ctx := context.Background()

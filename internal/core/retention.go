@@ -316,7 +316,7 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			}
 		}
 		for _, id := range sel.claims {
-			if _, err := loseSupport(ctx, tx, "claim", id, "source claim deleted"); err != nil {
+			if _, err := loseSupport(ctx, tx, "claim", id, deletedClaimSupport); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE claims SET superseded_by = NULL WHERE superseded_by = ?`, id); err != nil {

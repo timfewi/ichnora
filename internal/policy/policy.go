@@ -249,18 +249,13 @@ func (p *Policy) OpenTranscript(harness, path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := openTranscriptRoot(root)
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return nil, deny("transcript cannot be opened within its session-source root")
+	}
+	entry, err := openTranscriptEntry(root, rel)
 	if err != nil {
 		return nil, err
-	}
-	defer r.Close()
-	rel, err := filepath.Rel(root, resolved)
-	if err != nil {
-		return nil, deny("transcript cannot be opened within its session-source root")
-	}
-	entry, err := r.OpenFile(rel, linuxOpenPath|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, deny("transcript cannot be opened within its session-source root")
 	}
 	defer entry.Close()
 	st, err := entry.Stat()
@@ -282,23 +277,35 @@ func procFD(f *os.File) string {
 	return "/proc/self/fd/" + strconv.FormatUint(uint64(f.Fd()), 10)
 }
 
-// openTranscriptRoot verifies the configured canonical root on the pinned
-// directory descriptor, then creates the os.Root from that same directory.
-func openTranscriptRoot(path string) (*os.Root, error) {
-	dir, err := os.OpenFile(path, syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+// openTranscriptEntry walks a clean, local suffix from a pinned directory
+// without following symlinks or requiring directory listing permissions.
+// The caller still verifies the final canonical name before opening for I/O:
+// directories can move during the walk.
+func openTranscriptEntry(root, rel string) (*os.File, error) {
+	const pathFlags = linuxOpenPath | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	fd, err := syscall.Open(root, pathFlags|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, deny("session-source root cannot be opened")
 	}
-	defer dir.Close()
-	fdPath := procFD(dir)
-	if actual, err := os.Readlink(fdPath); err != nil || actual != path {
+	dir := os.NewFile(uintptr(fd), root)
+	if actual, err := os.Readlink(procFD(dir)); err != nil || actual != root {
+		dir.Close()
 		return nil, deny("session-source root changed during validation")
 	}
-	r, err := os.OpenRoot(fdPath)
-	if err != nil {
-		return nil, deny("session-source root cannot be opened")
+	parts := strings.Split(rel, string(filepath.Separator))
+	for i, part := range parts {
+		flags := pathFlags
+		if i < len(parts)-1 {
+			flags |= syscall.O_DIRECTORY
+		}
+		fd, err := syscall.Openat(int(dir.Fd()), part, flags, 0)
+		dir.Close()
+		if err != nil {
+			return nil, deny("transcript cannot be opened within its session-source root")
+		}
+		dir = os.NewFile(uintptr(fd), part)
 	}
-	return r, nil
+	return dir, nil
 }
 
 // OpenSource revalidates the opened file descriptor against the resolved
