@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! ichnora=$(command -v "${1:-ichnora}"); then
+  printf 'Ichnora not found. Put it on PATH or pass the binary path.\n' >&2
+  exit 127
+fi
+ichnora=$(realpath -- "$ichnora")
+if ! command -v jq >/dev/null; then
+  printf 'This demo needs jq to display selected CLI results.\n' >&2
+  exit 127
+fi
+unset ICHNORA_SOCKET ICHNORA_ADMIN_SOCKET
+unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OPENCODE_SESSION_ID
+
+demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ichnora-demo.XXXXXX")
+cleanup() {
+  if [[ -n ${service_pid:-} ]] && kill "$service_pid" 2>/dev/null; then
+    wait "$service_pid"
+  fi
+  rm -r -- "$demo_dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+export ICHNORA_CONFIG="$demo_dir/config.json"
+project="$demo_dir/workspace/example"
+mkdir -p "$project"
+jq -n --arg dir "$demo_dir" '{
+  state_dir: ($dir + "/state"),
+  agent_socket: ($dir + "/state/agent.sock"),
+  admin_socket: ($dir + "/state/admin.sock"),
+  workspace_roots: [($dir + "/workspace")],
+  session_sources: {}
+}' >"$ICHNORA_CONFIG"
+
+"$ichnora" serve >"$demo_dir/service.log" 2>&1 &
+service_pid=$!
+for ((attempt = 0; attempt < 100; attempt++)); do
+  [[ -S $demo_dir/state/admin.sock && -S $demo_dir/state/agent.sock ]] && break
+  sleep 0.05
+done
+if [[ ! -S $demo_dir/state/admin.sock || ! -S $demo_dir/state/agent.sock ]]; then
+  cat "$demo_dir/service.log" >&2
+  exit 1
+fi
+
+"$ichnora" enroll "$project" >/dev/null
+cd "$project"
+
+printf '01  Save a decision\n'
+printf 'port = 8080\n' >deploy.toml
+task=$("$ichnora" task create --title "Update deployment docs" | jq -er '.result.task.id')
+cat >decision.json <<EOF
+{"claims":[{
+  "kind": "decision",
+  "title": "Document port 8080",
+  "rationale": "The example deployment listens on 8080.",
+  "alternatives": ["Use the old port 8000"],
+  "task_id": "$task",
+  "support": [{"kind": "file", "path": "deploy.toml"}],
+  "depends": [{"kind": "file", "path": "deploy.toml"}]
+}]}
+EOF
+claim=$("$ichnora" capture <decision.json | jq -er '.result.ids[0]')
+jq -n --arg claim "$claim" '{next_action: "Update the deployment docs", decisions: [$claim]}' |
+  "$ichnora" task checkpoint "$task" --expected-revision 1 --checkpoint-stdin |
+  jq -er '.result | "checkpoint accepted: \(.accepted)\nstored on disk: \(.durable)"'
+
+printf '\n02  Resume and verify\n'
+"$ichnora" resume "$task" |
+  jq -er --arg claim "$claim" '.result |
+    "next: \(.next_action)",
+    (.lines[] | select(.ref == $claim) | "decision: \(.text)  [\(.state)]")'
+"$ichnora" evidence "$claim" |
+  jq -er '.result.checks[] | select(.role == "support") | "evidence: \(.ref)  [\(.validation)]"'
+cat deploy.toml
+
+printf '\n03  Spot stale memory\n'
+printf 'port = 9090\n' >deploy.toml
+"$ichnora" search --view review |
+  jq -er --arg claim "$claim" '.result.items[] | select(.id == $claim) |
+    "\(.title)  [\(.applicability)]",
+    (.reasons[] | select(startswith("file changed:")))'

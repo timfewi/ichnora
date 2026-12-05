@@ -1,17 +1,37 @@
 # Ichnora
 
-![Ichnora violet checkpoint banner](docs/assets/ichnora-banner.png)
+![Ichnora: Local memory for coding agents.](docs/assets/ichnora-repo-banner-tintenblau.gif)
 
-Local memory with provenance for coding agents. Ichnora keeps project-scoped
-claims, decisions and task checkpoints, indexes permitted session text, and
-helps a later session distinguish current evidence from stale history.
+Pick up where an earlier session left off, inspect the source behind a decision,
+and see when that evidence no longer matches.
+
+## See it in action
+
+![Terminal demo: Ichnora saves a checkpoint and a decision about port 8080, checks deploy.toml in a later invocation, and moves the decision to review as stale when the file changes to port 9090.](docs/assets/ichnora-decision-demo.gif)
+
+1. **Save:** Record “Document port 8080” with `deploy.toml` as evidence and
+   checkpoint the next step.
+2. **Resume:** A fresh CLI invocation gets the next step and verifies the
+   referenced file is unchanged. Read that file to check the decision.
+3. **Review:** Change the port to 9090. Ichnora keeps the decision in history
+   and surfaces it as stale in the review view.
+
+Try the [same demo](docs/examples/decision-demo.sh) from this checkout after
+[building Ichnora](#build-and-install), with Bash and `jq` available:
+
+```sh
+bash docs/examples/decision-demo.sh ./result/bin/ichnora
+```
+
+The demo uses a temporary local service and a synthetic project. It needs no
+agent, hooks, transcript collection or automatic recall.
+
+## What it provides
 
 One Go executable provides the service, CLI, stdio MCP bridge and harness hook
 adapters. It runs on Linux and uses CGo with `go-sqlite3` linked to SQLite/FTS5.
 Retrieval is lexical and deterministic: no model calls, embeddings, network
 service or direct-database client fallback.
-
-## What it provides
 
 - Project enrollment and worktree mappings, with collection and automatic
   recall **off by default**. Configuring a workspace does not import it.
@@ -101,7 +121,10 @@ In each trial the three variants started from the same policy and received the
 same prior observations as plain notes, Ichnora claims (main), or a history of
 problems and attempts (SIM). All trials used the same 32 held-out tickets.
 
-![Correct routes out of 160. Pi scored 100 with plain notes, 109 with main and 89 with SIM. Codex scored 96, 101 and 105 respectively. Both started at 107.](docs/assets/ichnora-luna-transfer.png)
+| Harness | Starting policy | Plain notes | Ichnora claims |     SIM |
+| ------- | --------------: | ----------: | -------------: | ------: |
+| Pi      |         107/160 |     100/160 |        109/160 |  89/160 |
+| Codex   |         107/160 |      96/160 |        101/160 | 105/160 |
 
 Pi with SIM trailed main in four of five trials. Codex with SIM beat main twice,
 tied once and trailed twice.

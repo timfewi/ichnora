@@ -2,8 +2,9 @@
 
 Ichnora gives coding agents local project memory with evidence. Use the
 [project policy](../AGENTS.md) for checkout rules, the [README](../README.md)
-for an overview, and the [operations guide](../docs/operations.md) for setup
-and maintenance. Open only the sections the task needs.
+for an overview and a runnable demo of checkpoint, resume and stale evidence,
+and the [operations guide](../docs/operations.md) for setup and maintenance.
+Open only the sections the task needs.
 
 ## Follow a request
 
