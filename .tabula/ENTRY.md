@@ -2,8 +2,9 @@
 
 Ichnora gives coding agents local project memory with evidence. Use the
 [project policy](../AGENTS.md) for checkout rules, the [README](../README.md)
-for an overview and a runnable demo of checkpoint, resume and stale evidence,
-and the [operations guide](../docs/operations.md) for setup and maintenance.
+for the agent workflow, MCP configuration, and a runnable checkpoint and
+resume demo. Use the [operations guide](../docs/operations.md) for setup and
+maintenance.
 Open only the sections the task needs.
 
 ## Follow a request
@@ -23,15 +24,17 @@ The [native hook client](../internal/hook/hook.go) forwards payloads to the serv
 the [OpenCode plugin](../adapters/opencode/index.js) uses that same command.
 The [hook handler](../internal/core/hooks.go) resolves scope before recording a
 boundary and ingesting permitted data. [Transcript policy](../internal/policy/policy.go)
-opens a confined file descriptor for ingestion. Collection and automatic recall
-are separate opt-ins. Capture-only requests still collect when enabled, but skip
-recall. The [adapter guide](../docs/adapters.md) lists the supported boundaries.
+opens a confined file descriptor for ingestion without listing source directories.
+Collection and automatic recall are separate opt-ins. Capture-only requests
+still collect when enabled, but skip recall. The [adapter guide](../docs/adapters.md)
+lists the supported boundaries.
 
 ## Follow remembered evidence
 
 [Search](../internal/core/search.go) retrieves and ranks scoped claims and
-source turns. Shared claims are visible only while the grant and the owning
-project are active. [Applicability checks](../internal/core/applicability.go)
+source turns. Read and resume omit checkpoint decision IDs outside the current
+scope. Shared claims are visible only while the grant and the owning project
+are active. [Applicability checks](../internal/core/applicability.go)
 revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,

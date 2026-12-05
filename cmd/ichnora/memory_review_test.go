@@ -163,6 +163,16 @@ func TestClaimTreePreviewAndSelectiveForgetting(t *testing.T) {
 	if item == nil || item.Status != "unsupported" {
 		t.Fatalf("foreign derivative should survive as unsupported: %+v", item)
 	}
+	read := e.must(e.beta, "", "read", foreign)
+	if !strings.Contains(read.Raw, `"lost_reason":"source claim deleted"`) || strings.Contains(read.Raw, mid) {
+		t.Fatalf("read should explain the loss without exposing the deleted claim ID: %s", read.Raw)
+	}
+	var evidence contract.EvidenceResult
+	evidenceRead := e.must(e.beta, "", "evidence", foreign)
+	evidenceRead.into(t, &evidence)
+	if !slices.Contains(evidence.Gaps, "source claim deleted") || strings.Contains(evidenceRead.Raw, mid) {
+		t.Fatalf("evidence should explain the loss without exposing the deleted claim ID: %s", evidenceRead.Raw)
+	}
 }
 
 func TestObservedAttemptCanSupportReusableRule(t *testing.T) {

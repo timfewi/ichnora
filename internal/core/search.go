@@ -81,22 +81,44 @@ func loadRefs(ctx context.Context, q querier, id string) ([]refRow, error) {
 	return out, rows.Err()
 }
 
-// Claim premises may become unavailable after a derivative was captured.
-// Keep those refs for applicability, but omit their identifiers and details
-// from recall responses.
-func visibleRefs(ctx context.Context, q querier, s Scope, refs []refRow) ([]refRow, error) {
+const deletedClaimSupport = "source claim deleted"
+
+// projectRefs omits hidden premises and preserves the deletion reason without
+// the lost premise's ID or details.
+func projectRefs(ctx context.Context, q querier, s Scope, refs []refRow) ([]refRow, error) {
 	var out []refRow
 	for _, r := range refs {
 		if r.Kind == "claim" {
-			if _, ok, err := inScopeClaim(ctx, q, s, r.Ref); err != nil {
+			_, visible, err := inScopeClaim(ctx, q, s, r.Ref)
+			if err != nil {
 				return nil, err
-			} else if !ok {
+			}
+			if !visible {
+				if r.State == "lost" && r.Lost == deletedClaimSupport {
+					out = append(out, refRow{Role: r.Role, Kind: r.Kind, State: r.State, Lost: r.Lost})
+				}
 				continue
 			}
 		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// projectCheckpoint filters only the decoded response, not the stored history.
+func projectCheckpoint(ctx context.Context, q querier, s Scope, cp *contract.Checkpoint) error {
+	visible := cp.Decisions[:0]
+	for _, id := range cp.Decisions {
+		_, ok, err := inScopeClaim(ctx, q, s, id)
+		if err != nil {
+			return err
+		}
+		if ok {
+			visible = append(visible, id)
+		}
+	}
+	cp.Decisions = visible
+	return nil
 }
 
 func depsOf(refs []refRow) []contract.Ref {
@@ -538,7 +560,7 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
-		refs, err = visibleRefs(ctx, db, s, refs)
+		refs, err = projectRefs(ctx, db, s, refs)
 		if err != nil {
 			return contract.Record{}, false, err
 		}
@@ -581,6 +603,9 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
+		if err := projectCheckpoint(ctx, db, s, cp); err != nil {
+			return contract.Record{}, false, err
+		}
 		var children int
 		_ = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoints WHERE task_id = ? AND accepted = 0`, id).Scan(&children)
 		return contract.Record{ID: id, Type: "task", Data: raw(map[string]any{"task": t, "checkpoint": cp,
@@ -591,11 +616,21 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		var revision int64
 		err := db.QueryRowContext(ctx, `SELECT k.body, k.origin, k.created_at, k.task_id, t.project_id, k.accepted, k.revision
 			FROM checkpoints k JOIN tasks t ON t.id = k.task_id WHERE k.id = ?`, id).Scan(&body, &origin, &created, &task, &project, &accepted, &revision)
-		if err != nil || project != s.ProjectID {
+		if errors.Is(err, sql.ErrNoRows) || err == nil && project != s.ProjectID {
 			return contract.Record{}, false, nil
 		}
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		var cp contract.Checkpoint
+		if err := json.Unmarshal([]byte(body), &cp); err != nil {
+			return contract.Record{}, false, err
+		}
+		if err := projectCheckpoint(ctx, db, s, &cp); err != nil {
+			return contract.Record{}, false, err
+		}
 		return contract.Record{ID: id, Type: "checkpoint", Data: raw(map[string]any{"task_id": task, "revision": revision,
-			"accepted": accepted, "origin": originLabel(origin), "created_at": created, "checkpoint": json.RawMessage(body)})}, true, nil
+			"accepted": accepted, "origin": originLabel(origin), "created_at": created, "checkpoint": cp})}, true, nil
 	case strings.HasPrefix(id, "evt_"):
 		var e struct {
 			Session, Kind, Ingested, Source, Digest, Adapter, Flags, Tool, Outcome, Text, Invalid, Basis string
@@ -743,7 +778,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if shared {
 		res.Gaps = append(res.Gaps, "excerpts withheld: claim shared from another project")
 	}
-	projected, err := visibleRefs(ctx, db, s, refs)
+	projected, err := projectRefs(ctx, db, s, refs)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -757,7 +792,11 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 		}
 		chk := contract.SupportCheck{Role: r.Role, Kind: r.Kind, Ref: r.Ref, Stored: raw(detail), State: r.State}
 		if r.State == "lost" {
-			res.Gaps = append(res.Gaps, r.Kind+" "+r.Ref+": "+r.Lost)
+			gap := r.Lost
+			if r.Ref != "" {
+				gap = r.Kind + " " + r.Ref + ": " + gap
+			}
+			res.Gaps = append(res.Gaps, gap)
 		}
 		switch r.Kind {
 		case "attempt":
@@ -794,6 +833,10 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 				}
 			}
 		case "claim":
+			if r.State == "lost" {
+				chk.Validation = r.Lost
+				break
+			}
 			sv, err := ev.premise(db, s, cl, r.Ref, 1)
 			if err != nil {
 				return nil, 0, err
@@ -801,9 +844,6 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 			chk.Validation = "source applicability: " + sv.state
 			if !shared && len(sv.reasons) > 0 {
 				chk.Validation += " (" + sv.reasons[0] + ")"
-			}
-			if r.State == "lost" {
-				chk.Validation = r.Lost
 			}
 		case "file", "ast":
 			c.fileEvidence(ctx, ev, root, r, req.ExcerptLines, !shared, &chk, res)

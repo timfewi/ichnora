@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -16,10 +17,10 @@ func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
 		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: blue"},
 		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: amber"})
 	shared, revoked := owned[0], owned[1]
-	e.must(e.root, "", "share", shared, "--to", recipient)
-	var grant struct {
+	var sharedGrant, grant struct {
 		ID string `json:"id"`
 	}
+	e.must(e.root, "", "share", shared, "--to", recipient).into(t, &sharedGrant)
 	e.must(e.root, "", "share", revoked, "--to", recipient).into(t, &grant)
 	e.must(e.root, "", "revoke", grant.ID)
 	local := e.captureIDs(e.beta,
@@ -62,6 +63,26 @@ func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
 		} else if out := e.cli(e.beta, "", "evidence", shared); out.errCode() != contract.CodeNotFound {
 			t.Fatalf("unexpected evidence visibility: %s", out.Raw)
 		}
+		var taskRead contract.ReadResult
+		e.must(e.beta, "", "read", task.Task.ID, task.CheckpointID).into(t, &taskRead)
+		wantDecisions := []string{local[0]}
+		if visible {
+			wantDecisions = []string{shared, local[0]}
+		}
+		if len(taskRead.Records) != 2 {
+			t.Fatalf("expected the task and checkpoint: %+v", taskRead)
+		}
+		for _, rec := range taskRead.Records {
+			var data struct {
+				Checkpoint contract.Checkpoint `json:"checkpoint"`
+			}
+			if err := json.Unmarshal(rec.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(data.Checkpoint.Decisions, wantDecisions) {
+				t.Fatalf("unexpected %s decisions: got %v, want %v", rec.Type, data.Checkpoint.Decisions, wantDecisions)
+			}
+		}
 		var resume contract.ResumeResult
 		e.must(e.beta, "", "resume", task.Task.ID).into(t, &resume)
 		if has := slices.ContainsFunc(resume.Lines, func(line contract.Line) bool { return line.Ref == shared }); has != visible {
@@ -83,4 +104,6 @@ func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
 		t.Fatalf("re-enrollment changed owner identity: got %s want %s", restored, owner)
 	}
 	check(true)
+	e.must(e.root, "", "revoke", sharedGrant.ID)
+	check(false)
 }

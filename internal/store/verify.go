@@ -146,6 +146,11 @@ func migrationPrefix(ctx context.Context, db schemaReader, all []migration) (int
 
 type schemaObject struct{ kind, name, table, definition string }
 
+// SQLite strips IF NOT EXISTS but preserves the indentation of the body.
+// Older stores created the same migration ledger with two tabs.
+const legacyLedgerDefinition = `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`
+
 // Compare SQLite's stored definitions, not physical layout, planner statistics
 // or implicit indexes. The declared constraints already define those indexes.
 func schemaManifest(ctx context.Context, db schemaReader) ([]schemaObject, error) {
@@ -160,6 +165,9 @@ func schemaManifest(ctx context.Context, db schemaReader) ([]schemaObject, error
 		var obj schemaObject
 		if err := rows.Scan(&obj.kind, &obj.name, &obj.table, &obj.definition); err != nil {
 			return nil, err
+		}
+		if obj.kind == "table" && obj.name == "schema_migrations" && obj.definition == legacyLedgerDefinition {
+			obj.definition = "CREATE TABLE " + migrationLedgerTable
 		}
 		result = append(result, obj)
 	}
