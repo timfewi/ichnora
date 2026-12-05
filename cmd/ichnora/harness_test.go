@@ -218,14 +218,14 @@ func init() {
 }
 
 // hook sends a native hook payload through `ichnora hook HARNESS` from dir.
-func (e *testEnv) hook(dir, harness string, payload map[string]any) string {
+func (e *testEnv) hook(dir, harness string, payload map[string]any, flags ...string) string {
 	e.t.Helper()
 	data, _ := json.Marshal(payload)
 	if err := os.Chdir(dir); err != nil {
 		e.t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
-	if code := run([]string{"hook", harness}, bytes.NewReader(data), &out, &errb); code != 0 {
+	if code := run(append([]string{"hook", harness}, flags...), bytes.NewReader(data), &out, &errb); code != 0 {
 		e.t.Fatalf("hook exit %d", code)
 	}
 	return out.String()

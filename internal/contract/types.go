@@ -396,8 +396,9 @@ func (r *ResumeResult) Trim() bool {
 
 // HookRequest carries a native hook payload to the service.
 type HookRequest struct {
-	Harness string          `json:"harness"`
-	Payload json.RawMessage `json:"payload"`
+	Harness   string          `json:"harness"`
+	Payload   json.RawMessage `json:"payload"`
+	NoContext bool            `json:"no_context,omitempty"`
 }
 
 // HookResult reports what was recorded and the optional context to inject.

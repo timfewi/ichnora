@@ -263,9 +263,14 @@ func TestUnavailableServiceAndHostileInputs(t *testing.T) {
 		t.Fatalf("CLI must report service_unavailable: %s", r.Raw)
 	}
 	begin = time.Now()
-	out = e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "h2", "cwd": e.alpha})
+	start := map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "h2", "cwd": e.alpha}
+	out = e.hook(e.alpha, "claude", start)
 	if !strings.Contains(out, "no remembered context was loaded") || !strings.Contains(out, "systemMessage") || time.Since(begin) > 4*time.Second {
 		t.Fatalf("hook must degrade visibly and quickly: %q after %v", out, time.Since(begin))
+	}
+	out = e.hook(e.alpha, "claude", start, "--no-context")
+	if !strings.Contains(out, "systemMessage") || !strings.Contains(out, "service_unavailable") || strings.Contains(out, "hookSpecificOutput") {
+		t.Errorf("capture-only failure must report the error without model-facing context: %q", out)
 	}
 	if out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": "h2", "cwd": e.alpha}); out != "" {
 		t.Fatalf("frequent events stay quiet when unavailable: %q", out)
@@ -286,22 +291,48 @@ func TestUnavailableServiceAndHostileInputs(t *testing.T) {
 	}
 }
 
-// When native memory owns recall, hooks still capture but never inject.
+// The task-index fault makes an attempted recall fail without affecting ingestion.
 func TestHookNoContextKeepsCapture(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha, "--collect", "--recall")
-	t.Setenv("ICHNORA_HOOK_CONTEXT", "off")
-	out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "nc", "cwd": e.alpha})
-	if out != "" {
-		t.Fatalf("no context may be injected: %q", out)
+	db, err := sql.Open(driverForTests, "file:"+filepath.Join(e.state, "ichnora.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	out = e.hook(e.alpha, "opencode", map[string]any{"event": "context", "sessionID": "oc-nc", "directory": e.alpha, "want_context": true, "messages": []any{}})
-	if strings.Contains(out, "ichnora-context") || !strings.Contains(out, `"recorded":true`) {
-		t.Fatalf("OpenCode capture without context: %s", out)
+	defer db.Close()
+	if _, err := db.ExecContext(context.Background(), `ALTER TABLE tasks RENAME COLUMN updated_at TO hidden_updated_at`); err != nil {
+		t.Fatalf("disable the task index in the synthetic database: %v", err)
 	}
-	if count(e.must(e.alpha, "", "status").Raw, "sessions") != 2 {
-		t.Fatal("events were not captured")
+	out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "recall-control"})
+	if !strings.Contains(out, "Ichnora memory is unavailable (internal)") {
+		t.Fatalf("unsuppressed hook must hit the recall fault: %q", out)
 	}
+	t.Run("flag", func(t *testing.T) {
+		session := "capture-only"
+		transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, session+".jsonl"), session, e.alpha)
+		out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup",
+			"session_id": session, "cwd": e.alpha, "transcript_path": transcript}, "--no-context")
+		if out != "" {
+			t.Errorf("capture-only hook must not query the broken task index or emit context: %q", out)
+		}
+		if found := e.search(e.alpha, "cache invalidation parser"); found.Totals.Sources == 0 {
+			t.Error("capture-only hook did not ingest the transcript")
+		}
+	})
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("ICHNORA_HOOK_CONTEXT", "off")
+		out := e.hook(e.alpha, "opencode", map[string]any{"event": "context", "sessionID": "oc-capture-only", "directory": e.alpha,
+			"want_context": true, "messages": []any{map[string]any{"id": "m1", "role": "user", "text": "synthetic capture-only message"}}})
+		var reply result
+		if err := json.Unmarshal([]byte(out), &reply); err != nil || !reply.OK {
+			t.Fatalf("capture-only OpenCode hook must not query the broken task index: %s", out)
+		}
+		var captured contract.HookResult
+		reply.into(t, &captured)
+		if !captured.Recorded || captured.Ingested != 1 || captured.AcceptedMessages != 1 || captured.Context != "" {
+			t.Fatalf("OpenCode hook must acknowledge capture without context: %s", out)
+		}
+	})
 }
 
 // TestMain lets helper scripts run the CLI from the test binary itself.

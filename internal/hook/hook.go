@@ -22,8 +22,8 @@ const maxInput = 1 << 20
 var quiet = map[string]bool{"Stop": true, "PostToolUse": true, "UserPromptSubmit": true}
 
 // Run forwards one hook payload and writes the harness-native output. With
-// noContext the event is still captured but nothing is injected, for hosts
-// where native memory owns automatic recall.
+// noContext the event is still captured, but recall is skipped and nothing is
+// injected, for hosts where native memory owns automatic recall.
 func Run(ctx context.Context, client server.Client, harness string, noContext bool, in io.Reader, out io.Writer) {
 	payload, err := io.ReadAll(io.LimitReader(in, maxInput+1))
 	var native struct {
@@ -35,7 +35,7 @@ func Run(ctx context.Context, client server.Client, harness string, noContext bo
 		return
 	}
 	client.Timeout = Timeout
-	raw, perr := client.Call(ctx, "hook", contract.HookRequest{Harness: harness, Payload: payload})
+	raw, perr := client.Call(ctx, "hook", contract.HookRequest{Harness: harness, Payload: payload, NoContext: noContext})
 	if harness == "opencode" {
 		// The plugin parses the contract response itself.
 		if raw == nil {
@@ -55,7 +55,7 @@ func Run(ctx context.Context, client server.Client, harness string, noContext bo
 	if perr != nil {
 		msg := "Ichnora did not record this event (" + string(perr.Code) + ")."
 		ctxText := ""
-		if native.Event == "SessionStart" {
+		if !noContext && native.Event == "SessionStart" {
 			ctxText = "Ichnora memory is unavailable (" + string(perr.Code) + "); no remembered context was loaded."
 		}
 		if !quiet[native.Event] {

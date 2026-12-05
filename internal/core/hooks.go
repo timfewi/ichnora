@@ -182,7 +182,7 @@ func (c *Core) Hook(ctx context.Context, caller Caller, req contract.HookRequest
 			}
 		}
 	}
-	if s.Recall && b.context != "" {
+	if !req.NoContext && s.Recall && b.context != "" {
 		enabled, err := recallEnabled(ctx, c.store.Read(), s.ProjectID)
 		if err != nil {
 			return out, err
