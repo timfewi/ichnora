@@ -57,15 +57,14 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 		}
 	}
 	text := cl.Title + " " + cl.Body
+	// A claim without a body is fully described by its title.
 	pv, trunc := preview(cl.Body)
-	if pv == "" {
-		pv, trunc = preview(cl.Title)
-	}
 	item := contract.Item{ID: cl.ID, Group: group, Kind: cl.Kind, Title: cl.Title, Preview: pv, Truncated: trunc,
 		Status: cl.Status, Applicability: v.state, Reasons: []string{}, TaskID: cl.Task, ReplacedBy: cl.SupersededBy,
 		ConflictsWith: conflicts,
-		Provenance: contract.Provenance{Origin: originLabel(cl.Origin), CreatedAt: cl.Created, EventTime: cl.EventTime,
-			ValidatedAt: cl.Validated, Support: support, LostSupport: lost, Derivation: cl.Transform}}
+		Provenance: contract.Provenance{Origin: originLabel(cl.Origin), CreatedAt: contract.Seconds(cl.Created),
+			EventTime: contract.Seconds(cl.EventTime), ValidatedAt: contract.Seconds(cl.Validated), Support: support,
+			LostSupport: lost, Derivation: cl.Transform}}
 	if cl.Project != s.ProjectID {
 		item.Provenance.SharedFrom = "shared claim from another project"
 	} else if cl.Worktree != s.Worktree {
@@ -86,7 +85,10 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 	}
 	if n, ok := coverage(terms, text); ok {
 		score += 4 * float64(n) / float64(len(terms))
-		item.Reasons = append(item.Reasons, "terms matched: "+itoa(n)+"/"+itoa(len(terms)))
+		if n < len(terms) {
+			// A full match is the expected case; only a partial one explains a rank.
+			item.Reasons = append(item.Reasons, "terms matched: "+itoa(n)+"/"+itoa(len(terms)))
+		}
 		if hit, _ := coverage(terms, cl.Title); hit > 0 {
 			score++
 		}
@@ -97,7 +99,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 	case ApDurable:
 		score += 1.5
 	}
-	item.Reasons = append(item.Reasons, "applicability "+v.state)
+	// applicability is its own field; reasons carry only what explains it.
 	item.Reasons = append(item.Reasons, firstN(v.reasons, 3)...)
 	if t, err := time.Parse(contract.TimeFormat, cl.Created); err == nil {
 		days := now.Sub(t).Hours() / 24

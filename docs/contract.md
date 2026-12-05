@@ -44,8 +44,12 @@ history, omission counts, next cursor) is bounded to fit the minimum; tests
 check the worst case with a 64-byte project name. Whole items are then kept in
 priority order (conflicts, working results, leads, sources, history) and the
 rest are omitted and counted. Previews are truncated at a UTF-8 boundary to at
-most 280 bytes and flagged. As a last resort `resume` shortens its free-text
-header fields to 96 bytes with an ellipsis. `complete` is `false` whenever
+most 280 bytes and flagged. A claim without a body has no `preview`; its
+`title` is the whole statement. Zero `totals` and `omitted` counts are left
+out, output timestamps have whole-second precision, and `reasons` explain a
+verdict or rank without repeating `applicability` or a full term match. As a
+last resort `resume` shortens its free-text header fields to 96 bytes with an
+ellipsis. `complete` is `false` whenever
 anything was omitted. Byte counts are bytes, not tokens; no token estimate is
 reported. `insufficient_budget` is reserved for a skeleton that still does not
 fit, which the bounds above are designed to prevent. Improvement history also uses
@@ -76,8 +80,8 @@ Roles: R = reader, C = capture, A = admin.
 | `update`                                | C    | `id`, `status` (`disputed`, `invalidated`), `reason`                                                                                                                                                                                    | claim status and recomputed dependants                                                                                                                             |
 | `task`                                  | C    | `action`: `create` (`title`, `progress_ref`, optional `checkpoint` fields such as `objective`), `checkpoint` (`task_id`, `expected_revision`, checkpoint fields), `transition` (`task_id`, `expected_revision`, `to`, `reason`), `list` | task with `revision`                                                                                                                                               |
 | `resume`                                | R    | `task_id`, `max_bytes`                                                                                                                                                                                                                  | working context: objective, constraints, current decisions, remaining work, blockers, applicable checks, next action, child conclusions, conflicts, gaps, refs     |
-| `status`                                | R    | `max_bytes`                                                                                                                                                                                                                             | service health, scope, adapter coverage, cursors, gaps, storage, environment                                                                                       |
-| `hook`                                  | C    | `harness`, `payload` (native hook JSON), optional `no_context`                                                                                                                                                                          | `recorded`, `ingested`, `context` (optional text for the harness)                                                                                                  |
+| `status`                                | R    | `max_bytes`, `detail`                                                                                                                                                                                                                   | service health, scope, observed adapter coverage, counts, gaps, storage, environment                                                                               |
+| `hook`                                  | C    | `harness`, `payload` (native hook JSON), optional `no_context`                                                                                                                                                                          | `recorded`, `ingested`, `context` (optional plain text for the harness)                                                                                            |
 | `projects`                              | A    | —                                                                                                                                                                                                                                       | enrolled projects and roots                                                                                                                                        |
 | `discover`                              | A    | —                                                                                                                                                                                                                                       | candidate repositories (not read)                                                                                                                                  |
 | `enroll`                                | A    | `path`, `name`, `worktree_of`, `collect`, `recall`                                                                                                                                                                                      | project                                                                                                                                                            |
@@ -95,12 +99,21 @@ accepted values of `view`, `kinds`, claim `kind` and `status`, reference
 `kind`, update `status`, task `action` and `to`, verification `outcome` and the
 improvement `action`. Another value produces an MCP tool validation error
 before the bridge contacts the service; an optional field may still be sent
-empty. Socket clients receive `invalid_request`.
+empty. Socket clients receive `invalid_request`. The bridge fills in the
+`session` attribution hint itself, so no MCP schema advertises it.
 
 For `hook`, `no_context: true` skips recall without changing scope checks or
 collection. Omitting it or setting it to `false` keeps the event's usual recall
 behavior. Update the service before using a newer capture-only client: older
-services reject the unknown field.
+services reject the unknown field. Injected `context` is plain text inside the
+context markers: a task header, `Next:`, `Authority:`, one `[section] text
+(ref, state: reasons)` line per working-context entry, totals and a budget
+note. Stored text is flattened to one line, and context markers in it are
+replaced, so remembered data cannot end the block early.
+
+`status` reports only the adapter boundaries this project has observed and
+leaves zero counters out, except `collect` and `recall`. `detail: true` (CLI
+`status --detail`) adds the static adapter declarations and all counters.
 
 ### Improvement attempts
 

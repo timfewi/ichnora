@@ -43,6 +43,9 @@ var Coverage = map[string]map[string]string{
 	},
 }
 
+// ContextRefresh describes when injected context can be replaced.
+const ContextRefresh = "supported at SessionStart(resume|compact) and OpenCode compaction; text already in a running conversation cannot be removed"
+
 // StatusResult is the bounded health and coverage report.
 type StatusResult struct {
 	Service     map[string]any            `json:"service"`
@@ -146,6 +149,14 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		if res.Counts["unattributed_events"] > 0 {
 			res.Gaps = append(res.Gaps, "some session events could not be attributed to this project and are excluded from retrieval")
 		}
+		if !req.Detail {
+			// Zero counters say nothing; collect and recall report opt-in state.
+			for name, n := range res.Counts {
+				if n == 0 && name != "collect" && name != "recall" {
+					delete(res.Counts, name)
+				}
+			}
+		}
 		for harness, boundaries := range Coverage {
 			observed := map[string]int{}
 			rows, err := db.QueryContext(ctx, `SELECT j.key, sum(j.value) FROM sessions x, json_each(x.boundaries) j
@@ -161,8 +172,15 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 				}
 			}
 			rows.Close()
-			res.Adapters[harness] = map[string]any{"declared": boundaries, "observed_boundaries": observed,
-				"context_refresh": "supported at SessionStart(resume|compact) and OpenCode compaction; text already in a running conversation cannot be removed"}
+			switch {
+			case req.Detail:
+				res.Adapters[harness] = map[string]any{"declared": boundaries, "observed_boundaries": observed,
+					"context_refresh": ContextRefresh}
+			case len(observed) > 0:
+				// The default report keeps only what this project has seen;
+				// static declarations cost every caller the same bytes.
+				res.Adapters[harness] = map[string]any{"observed_boundaries": observed}
+			}
 		}
 	}
 	if res.Storage["ingestion_paused"] == true {

@@ -136,19 +136,21 @@ func TestStaleContextAcrossBoundaries(t *testing.T) {
 		t.Fatalf("hook output is not native JSON: %s", out)
 	}
 	ctxText := hookOut.Specific.Context
-	i := strings.Index(ctxText, "{")
-	j := strings.LastIndex(ctxText, "}")
-	if i < 0 || j < i {
+	if !strings.Contains(ctxText, "Task "+task+" ") || !strings.Contains(ctxText, "(completed, revision") {
 		t.Fatalf("compaction context lacks the rebuilt task: %s", ctxText)
 	}
-	var env struct {
-		Result json.RawMessage `json:"result"`
+	if strings.Contains(ctxText, "[remaining]") || strings.Contains(ctxText, "Next:") || strings.Contains(ctxText, "[check]") ||
+		!strings.Contains(ctxText, "checks_not_applicable=1") {
+		t.Fatalf("compaction: completed task resurrected work or an old check: %s", ctxText)
 	}
-	if err := json.Unmarshal([]byte(ctxText[i:j+1]), &env); err != nil {
-		t.Fatalf("compaction context JSON: %v", err)
+	for _, line := range strings.Split(ctxText, "\n") {
+		if strings.Contains(line, "("+a) && !strings.HasPrefix(line, "[history]") {
+			t.Fatalf("compaction: superseded decision A is not history: %s", line)
+		}
 	}
-	res, by = resumeLines(t, env.Result)
-	assertStale("compaction", res, by)
+	if strings.Contains(ctxText, `{"contract"`) {
+		t.Fatalf("compaction context should be plain lines, not the JSON envelope: %s", ctxText)
+	}
 
 	// Replay and duplicate delivery of the same transcript change nothing.
 	before := e.must(e.alpha, "", "status").Raw
@@ -193,11 +195,12 @@ func itoaT(n int64) string {
 }
 
 // count extracts a numeric "name":N field from raw JSON.
+// count reads a numeric field; status leaves zero counters out.
 func count(raw, name string) int {
 	key := `"` + name + `":`
 	i := strings.Index(raw, key)
 	if i < 0 {
-		return -1
+		return 0
 	}
 	n := 0
 	for _, c := range raw[i+len(key):] {

@@ -495,7 +495,12 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		if group == "working" && cl.Kind != "decision" {
 			section = "fact"
 		}
-		reasons := append([]string{"status " + cl.Status, "applicability " + v.state}, firstN(v.reasons, 2)...)
+		// state carries applicability; only an unusual status needs a reason.
+		var reasons []string
+		if cl.Status != "observed" {
+			reasons = append(reasons, "status "+cl.Status)
+		}
+		reasons = append(reasons, firstN(v.reasons, 2)...)
 		if cl.SupersededBy != "" {
 			reasons = append(reasons, "replaced by "+cl.SupersededBy)
 		}

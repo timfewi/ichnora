@@ -27,7 +27,8 @@ The project does not install or pin the harnesses themselves.
 | Session end        | `SessionEnd` marker; not required (next hook or `reconcile` continues the cursor)                                                            | same                                                       | unsupported: no end hook; next `context` call reconciles             |
 | Child sessions     | `SubagentStop` ingests `agent_transcript_path` as `parent/agent_id`                                                                          | same; a null `agent_transcript_path` is a reported gap     | forwarded `parentID` marks a child session                           |
 
-Status reports the declared matrix plus observed boundary counts per project.
+Status reports observed boundary counts per project; `status --detail` (MCP
+`detail: true`) adds the declared matrix.
 
 OpenCode forwards messages in order, using at most 200 messages and 512 KiB of
 escaped UTF-8 JSON per batch. A callback sends at most four batches within a

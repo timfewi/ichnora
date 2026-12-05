@@ -39,7 +39,7 @@ type ScopeInfo struct {
 // Provenance summarizes where a record came from.
 type Provenance struct {
 	Origin         string `json:"origin"`
-	CreatedAt      string `json:"created_at"`
+	CreatedAt      string `json:"created_at,omitempty"`
 	EventTime      string `json:"event_time,omitempty"`
 	ValidatedAt    string `json:"validated_at,omitempty"`
 	Support        int    `json:"independent_support"`
@@ -56,7 +56,7 @@ type Item struct {
 	Group         string     `json:"group"`
 	Kind          string     `json:"kind"`
 	Title         string     `json:"title,omitempty"`
-	Preview       string     `json:"preview"`
+	Preview       string     `json:"preview,omitempty" jsonschema:"body excerpt; omitted when the title is the whole claim"`
 	Truncated     bool       `json:"truncated,omitempty"`
 	Status        string     `json:"status"`
 	Applicability string     `json:"applicability"`
@@ -69,23 +69,25 @@ type Item struct {
 }
 
 // Totals preserve the existence of each group even when items are omitted.
+// A group without records is left out.
 type Totals struct {
-	Working   int `json:"working"`
-	Conflicts int `json:"conflicts"`
-	Leads     int `json:"leads"`
-	Unknown   int `json:"unknown"`
-	Sources   int `json:"sources"`
-	History   int `json:"history"`
+	Working   int `json:"working,omitempty"`
+	Conflicts int `json:"conflicts,omitempty"`
+	Leads     int `json:"leads,omitempty"`
+	Unknown   int `json:"unknown,omitempty"`
+	Sources   int `json:"sources,omitempty"`
+	History   int `json:"history,omitempty"`
 }
 
-// Omitted counts exclusions. It never names inaccessible projects.
+// Omitted counts exclusions; zero counts are left out. It never names
+// inaccessible projects.
 type Omitted struct {
-	Budget       int `json:"budget"`
-	Page         int `json:"page"`
-	Stale        int `json:"stale"`
-	Replaced     int `json:"replaced"`
-	Duplicates   int `json:"duplicates"`
-	Unattributed int `json:"unattributed"`
+	Budget       int `json:"budget,omitempty"`
+	Page         int `json:"page,omitempty"`
+	Stale        int `json:"stale,omitempty"`
+	Replaced     int `json:"replaced,omitempty"`
+	Duplicates   int `json:"duplicates,omitempty"`
+	Unattributed int `json:"unattributed,omitempty"`
 }
 
 // BudgetInfo labels the byte limit.
@@ -437,7 +439,8 @@ type HookResult struct {
 
 // StatusRequest is the `status` operation.
 type StatusRequest struct {
-	MaxBytes int `json:"max_bytes,omitempty"`
+	MaxBytes int  `json:"max_bytes,omitempty"`
+	Detail   bool `json:"detail,omitempty" jsonschema:"also report static adapter declarations"`
 }
 
 // AdminRequest covers the owner-facing operations.
