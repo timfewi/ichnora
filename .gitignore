@@ -3,7 +3,8 @@
 .devenv.flake.nix
 devenv.local.nix
 devenv.local.yaml
-.tabula/
+/.tabula/state.json
+/.tabula/index.html
 result
 result-*
 __pycache__/

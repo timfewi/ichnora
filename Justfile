@@ -36,3 +36,7 @@ test *args:
 # Compile all packages without writing artifacts.
 build *args:
     @go build -tags libsqlite3 "$@" ./...
+
+# Refresh and open the local Tabula overview.
+tabula-view:
+    @tabula view . --open

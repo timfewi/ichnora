@@ -9,6 +9,11 @@ Ichnora is a local memory service for coding agents: one Go executable
   evidence in [docs/adapters.md](docs/adapters.md), and scenario coverage in
   [docs/acceptance.md](docs/acceptance.md). Keep these accurate rather than
   appending local deployment or verification reports.
+- Read the [Tabula source map](.tabula/ENTRY.md) before editing. When changing a
+  card or cited source, run `tabula check .` if Tabula is installed. Review and
+  correct affected explanations before `tabula update .`, then check again.
+  If the checkout has no `.tabula/state.json`, review all cards before recording
+  the first baseline. Commit the cards, not the generated receipt or HTML.
 - Use Go with `github.com/mattn/go-sqlite3` linked to the Nix SQLite
   (`libsqlite3` tag, CGo). Do not add a second driver, an ORM, a web framework,
   a model client or any Node.js dependency. The OpenCode adapter is a thin

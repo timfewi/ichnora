@@ -1,0 +1,33 @@
+# Ichnora
+
+Ichnora gives coding agents local project memory with evidence. Start with the
+[project policy](../AGENTS.md) and [README](../README.md); use the
+[operations guide](../docs/operations.md) for setup and maintenance.
+
+## Follow a request
+
+The [CLI](../cmd/ichnora/main.go) routes commands to the service. The
+[MCP bridge](../internal/mcpbridge/mcpbridge.go) exposes agent tools over stdio,
+but uses the same [Unix socket client](../internal/server/client.go) as the CLI.
+The [service startup](../cmd/ichnora/serve.go) owns database access and the
+agent and admin listeners. The [server](../internal/server/server.go) derives
+scope from the peer's working directory; a payload cannot choose its project.
+Read the [contract](../docs/contract.md) before changing request fields or results.
+
+## Follow a hook
+
+The [native hook client](../internal/hook/hook.go) forwards payloads to the service;
+the [OpenCode plugin](../adapters/opencode/index.js) uses that same command.
+The [hook handler](../internal/core/hooks.go) resolves scope before recording a
+boundary and ingesting permitted data. Collection and automatic recall are
+separate opt-ins. Capture-only requests still collect when enabled, but skip
+recall. The [adapter guide](../docs/adapters.md) lists the supported boundaries.
+
+## Follow remembered evidence
+
+[Search](../internal/core/search.go) retrieves and ranks scoped claims and
+source turns. [Applicability checks](../internal/core/applicability.go)
+revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
+rebuilds the selected task from its accepted checkpoint and current evidence.
+Read the [architecture](../docs/architecture.md) for storage and trust boundaries,
+and the [acceptance inventory](../docs/acceptance.md) for what the tests cover.
