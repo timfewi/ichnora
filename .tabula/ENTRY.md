@@ -30,4 +30,5 @@ source turns. [Applicability checks](../internal/core/applicability.go)
 revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,
-and the [acceptance inventory](../docs/acceptance.md) for what the tests cover.
+and the [acceptance inventory](../docs/acceptance.md) for paired Linux recall
+tests, including the optional `question` lookup in the shipped search service.

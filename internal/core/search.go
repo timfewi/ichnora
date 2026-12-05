@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -167,6 +168,9 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	default:
 		return nil, 0, contract.Errf(contract.CodeInvalid, "view must be working, history, all or review")
 	}
+	if len(req.Question) > 2048 {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "question must be at most 2048 UTF-8 bytes")
+	}
 	if req.Limit == 0 {
 		req.Limit = 10
 	}
@@ -194,28 +198,63 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 		return nil, 0, err
 	}
 	defer snapshot.Rollback()
-	ev, err := c.evaluator(ctx, snapshot)
+	question := strings.TrimSpace(req.Question)
+	req.Question = ""
+	res, err := c.searchPage(ctx, snapshot, caller, req, budget, since, until)
+	if err != nil || question == "" || req.Query == "" || req.View != "working" || req.Cursor != "" || !res.Complete {
+		return res, budget, err
+	}
+	probe, ref := planRecall(question, req.Query, res.Items)
+	if probe.Query == "" {
+		return res, budget, nil
+	}
+	req.Query, req.View = probe.Query, probe.View
+	probeCtx, cancel := context.WithTimeout(ctx, recallProbeTimeout)
+	defer cancel()
+	extra, err := c.searchPage(probeCtx, snapshot, caller, req, budget, since, until)
+	if ctx.Err() != nil {
+		return nil, 0, ctx.Err()
+	}
+	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) {
+		return res, budget, nil
+	}
 	if err != nil {
 		return nil, 0, err
+	}
+	primaryIDs := make(map[string]bool, len(res.Items))
+	for _, item := range res.Items {
+		primaryIDs[item.ID] = true
+	}
+	extra.Items = slices.DeleteFunc(extra.Items, func(item contract.Item) bool { return primaryIDs[item.ID] })
+	if len(extra.Items) > 0 {
+		res.Followup = &contract.SearchFollowup{Query: req.Query, View: req.View, ReferringClaimID: ref, Items: extra.Items, Complete: extra.Complete}
+	}
+	return res, budget, nil
+}
+
+func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, caller Caller, req contract.SearchRequest, budget int, since, until string) (*contract.SearchResult, error) {
+	ev, err := c.evaluator(ctx, snapshot)
+	if err != nil {
+		return nil, err
 	}
 	// Enrollment and sharing must come from the same snapshot as the data.
 	s, ok, err := c.resolvePath(ctx, snapshot, caller.Cwd)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if !ok {
-		return nil, 0, errNoScope
+		return nil, errNoScope
 	}
 	if req.DerivedFrom != "" {
 		if _, visible, err := inScopeClaim(ctx, snapshot, s, req.DerivedFrom); err != nil {
-			return nil, 0, err
+			return nil, err
 		} else if !visible {
-			return nil, 0, errRef
+			return nil, errRef
 		}
 	}
 	gen, err := c.scopeGeneration(ctx, snapshot, s)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	scopeKey := c.sign("scope", s.ProjectID, s.Worktree)[:16]
 	norm := req
@@ -223,7 +262,7 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	queryKey := c.sign("query", mustJSON(norm))[:16]
 	terms, match := ftsQuery(req.Query)
 	if req.Query != "" && match == "" {
-		return nil, 0, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
+		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
@@ -251,15 +290,15 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 		return nil
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
 		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if len(all)+len(turns) > maxSearchCandidates {
-			return nil, 0, errSearchTooBroad
+			return nil, errSearchTooBroad
 		}
 		all = append(all, turns...)
 	}
@@ -330,7 +369,7 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	}
 	if err := snapshot.QueryRowContext(ctx, `SELECT count(*) FROM events e JOIN sessions x ON x.id = e.session_id
 		WHERE x.project_id = ? AND e.project_id IS NULL`, s.ProjectID).Scan(&res.Omitted.Unattributed); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	// Files, environment epochs and expiry can change eligibility or ordering
 	// without writing the database. Bind offset cursors to the evaluated order
@@ -343,11 +382,11 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	offset := 0
 	if req.Cursor != "" {
 		if offset, err = c.decodeCursor(req.Cursor, gen, scopeKey, queryKey); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 	if offset > len(visible) {
-		return nil, 0, errCursor
+		return nil, errCursor
 	}
 	end := offset + req.Limit
 	if end > len(visible) {
@@ -363,7 +402,7 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 		res.Complete = false
 		res.NextCursor = res.Cursor(end)
 	}
-	return res, budget, nil
+	return res, nil
 }
 
 func appendOnce(list []string, s string) []string {

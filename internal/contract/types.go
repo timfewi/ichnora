@@ -96,6 +96,7 @@ type BudgetInfo struct {
 
 // SearchRequest is the `search` operation.
 type SearchRequest struct {
+	Question    string       `json:"question,omitempty" jsonschema:"optional English question for one bounded local lookup on the first working search page (at most 2048 UTF-8 bytes)"`
 	DerivedFrom string       `json:"derived_from,omitempty" jsonschema:"return claims directly derived from this visible claim ID"`
 	Query       string       `json:"query" jsonschema:"words to match; empty lists the project's claims"`
 	View        string       `json:"view,omitempty" jsonschema:"working (default) includes current claims, leads, conflicts and sources; history returns conflicts and historical claims; review lists claims needing attention"`
@@ -111,17 +112,27 @@ type SearchRequest struct {
 	Session     *SessionHint `json:"session,omitempty" jsonschema:"attribution hint set by the client; omit"`
 }
 
+// SearchFollowup contains evidence from one optional local lookup.
+type SearchFollowup struct {
+	Query            string `json:"query"`
+	View             string `json:"view"`
+	ReferringClaimID string `json:"referring_claim_id,omitempty"`
+	Items            []Item `json:"items"`
+	Complete         bool   `json:"complete"`
+}
+
 // SearchResult is the `search` result.
 type SearchResult struct {
-	Scope      ScopeInfo  `json:"scope"`
-	View       string     `json:"view"`
-	Items      []Item     `json:"items"`
-	Totals     Totals     `json:"totals"`
-	Omitted    Omitted    `json:"omitted"`
-	Complete   bool       `json:"complete"`
-	NextCursor string     `json:"next_cursor,omitempty"`
-	Notice     string     `json:"notice"`
-	Budget     BudgetInfo `json:"budget"`
+	Followup   *SearchFollowup `json:"followup,omitempty"`
+	Scope      ScopeInfo       `json:"scope"`
+	View       string          `json:"view"`
+	Items      []Item          `json:"items"`
+	Totals     Totals          `json:"totals"`
+	Omitted    Omitted         `json:"omitted"`
+	Complete   bool            `json:"complete"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+	Notice     string          `json:"notice"`
+	Budget     BudgetInfo      `json:"budget"`
 
 	Start  int              `json:"-"`
 	Cursor func(int) string `json:"-"`
@@ -129,6 +140,15 @@ type SearchResult struct {
 
 // Trim drops the lowest-priority item; totals keep its existence visible.
 func (r *SearchResult) Trim() bool {
+	if extra := r.Followup; extra != nil {
+		if len(extra.Items) <= 1 {
+			r.Followup = nil
+		} else {
+			extra.Items = extra.Items[:len(extra.Items)-1]
+			extra.Complete = false
+		}
+		return true
+	}
 	if len(r.Items) == 0 {
 		return false
 	}

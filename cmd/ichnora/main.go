@@ -185,6 +185,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		var req contract.SearchRequest
 		var kinds, files list
 		fs.StringVar(&req.View, "view", "", "working|history|all|review")
+		fs.StringVar(&req.Question, "question", "", "optional question for one targeted local lookup")
 		fs.StringVar(&req.DerivedFrom, "derived-from", "", "direct derivatives of a visible claim")
 		fs.StringVar(&req.TaskID, "task", "", "task filter")
 		fs.StringVar(&req.SessionID, "session", "", "session filter")

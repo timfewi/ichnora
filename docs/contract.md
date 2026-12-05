@@ -125,6 +125,37 @@ The CLI exposes this operation as `ichnora sim`, MCP as `memory_sim`.
   continue. Histories preserve whole attempts within `max_bytes`; a single
   attempt larger than the budget returns `insufficient_budget`.
 
+### Optional question-directed search
+
+Pass `question` (at most 2,048 UTF-8 bytes) with a focused query to opt into
+one additional local lookup. For example:
+
+```json
+{
+  "query": "subscription grace",
+  "question": "What was the previous value before the change?"
+}
+```
+
+The CLI equivalent is `ichnora search --question 'What was the previous value before the change?' 'subscription grace'`.
+Without a question, search and pagination are unchanged. Only a nonempty
+first-page working query with no further primary pages can trigger a lookup.
+English past-state phrases select history; a miss can select new terms from
+the question; an unambiguous named reference in a working item can select its
+target. No model is called. Both lookups use the same read snapshot, project,
+filters and per-page limit. A 250 ms deadline applies to the optional lookup,
+not the whole request. A timeout or overly broad optional query leaves the
+primary result intact.
+
+`result.followup`, when present, has `query`, `view`, `items`, `complete` and
+an optional `referring_claim_id`. The latter identifies the claim that named
+the target; cite it alongside the value's source when both establish the
+answer. Historical items are not current. Primary counts, `complete` and
+cursors still describe the primary search. The complete response shares one
+`max_bytes` budget: supplemental items are dropped before primary items, and
+the block is absent if no new item fits. Omission does not prove that no
+other evidence exists.
+
 ### Search traversal
 
 An empty `query` returns the project claim index. A nonempty query must contain
