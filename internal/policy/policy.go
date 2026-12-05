@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Denied explains a refusal without echoing file content.
@@ -202,33 +203,102 @@ func (p *Policy) Source(root, rel string) (string, error) {
 	return resolved, nil
 }
 
-// Transcript validates a native transcript path for a harness: a regular,
-// non-symlink JSON/JSONL file whose resolved location is inside a configured
-// session-source root. Membership in a root grants no other file.
+// Transcript checks the native transcript path policy without opening the file.
 func (p *Policy) Transcript(harness, path string) (string, error) {
+	resolved, _, _, err := p.transcriptPath(harness, path)
+	return resolved, err
+}
+
+// transcriptPath accepts only regular, non-symlink JSON/JSONL leaves inside
+// the harness's configured roots. An ancestor may be an alias into a root.
+func (p *Policy) transcriptPath(harness, path string) (string, string, fs.FileInfo, error) {
 	if !filepath.IsAbs(path) {
-		return "", deny("transcript path must be absolute")
+		return "", "", nil, deny("transcript path must be absolute")
 	}
 	st, err := os.Lstat(path)
 	if err != nil {
-		return "", deny("transcript does not exist")
+		return "", "", nil, deny("transcript does not exist")
 	}
-	if st.Mode()&fs.ModeSymlink != 0 || !st.Mode().IsRegular() {
-		return "", deny("transcript must be a regular file, not a symlink")
+	if !st.Mode().IsRegular() {
+		return "", "", nil, deny("transcript must be a regular file, not a symlink")
 	}
-	if ext := filepath.Ext(path); ext != ".jsonl" && ext != ".json" {
-		return "", deny("transcript must be a .jsonl or .json file")
+	dir, leaf := filepath.Split(path)
+	if ext := filepath.Ext(leaf); ext != ".jsonl" && ext != ".json" {
+		return "", "", nil, deny("transcript must be a .jsonl or .json file")
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", deny("transcript does not resolve")
+		return "", "", nil, deny("transcript does not resolve")
 	}
+	resolved := filepath.Join(resolvedDir, leaf)
 	for _, root := range p.SessionSources[harness] {
 		if Within(root, resolved) && resolved != root {
-			return resolved, nil
+			return resolved, root, st, nil
 		}
 	}
-	return "", deny("transcript lies outside the configured session-source roots")
+	return "", "", nil, deny("transcript lies outside the configured session-source roots")
+}
+
+// linuxOpenPath is Linux O_PATH, a descriptor that does not open the file for I/O.
+const linuxOpenPath = 0x200000
+
+// OpenTranscript returns a confined read-only descriptor whose Name is the
+// canonical transcript path. The caller owns the descriptor.
+func (p *Policy) OpenTranscript(harness, path string) (*os.File, error) {
+	resolved, root, expected, err := p.transcriptPath(harness, path)
+	if err != nil {
+		return nil, err
+	}
+	r, err := openTranscriptRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return nil, deny("transcript cannot be opened within its session-source root")
+	}
+	entry, err := r.OpenFile(rel, linuxOpenPath|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, deny("transcript cannot be opened within its session-source root")
+	}
+	defer entry.Close()
+	st, err := entry.Stat()
+	if err != nil || !st.Mode().IsRegular() || !os.SameFile(expected, st) {
+		return nil, deny("transcript path changed during validation")
+	}
+	fdPath := procFD(entry)
+	if actual, err := os.Readlink(fdPath); err != nil || actual != resolved {
+		return nil, deny("transcript path changed during validation")
+	}
+	fd, err := syscall.Open(fdPath, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, deny("transcript cannot be opened for reading")
+	}
+	return os.NewFile(uintptr(fd), resolved), nil
+}
+
+func procFD(f *os.File) string {
+	return "/proc/self/fd/" + strconv.FormatUint(uint64(f.Fd()), 10)
+}
+
+// openTranscriptRoot verifies the configured canonical root on the pinned
+// directory descriptor, then creates the os.Root from that same directory.
+func openTranscriptRoot(path string) (*os.Root, error) {
+	dir, err := os.OpenFile(path, syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, deny("session-source root cannot be opened")
+	}
+	defer dir.Close()
+	fdPath := procFD(dir)
+	if actual, err := os.Readlink(fdPath); err != nil || actual != path {
+		return nil, deny("session-source root changed during validation")
+	}
+	r, err := os.OpenRoot(fdPath)
+	if err != nil {
+		return nil, deny("session-source root cannot be opened")
+	}
+	return r, nil
 }
 
 // OpenSource revalidates the opened file descriptor against the resolved

@@ -117,11 +117,21 @@ func TestCleanRedactsAndStripsInjectedContext(t *testing.T) {
 	}
 }
 
+func incrementFixture(t *testing.T, path string, cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	return Increment(f, cur, maxBytes, maxLine)
+}
+
 func TestIncrementHandlesPartialRotationAndOversize(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "t.jsonl")
 	os.WriteFile(path, []byte("{\"a\":1}\n{\"b\":2}\n{\"partial\":"), 0o600)
-	lines, cur, err := Increment(Cursor{Path: path}, 1<<20, 1024)
+	lines, cur, err := incrementFixture(t, path, Cursor{}, 1<<20, 1024)
 	if err != nil || len(lines) != 2 || cur.LineNo != 2 {
 		t.Fatalf("first read: %v %d %+v", err, len(lines), cur)
 	}
@@ -129,40 +139,34 @@ func TestIncrementHandlesPartialRotationAndOversize(t *testing.T) {
 	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("3}\n" + strings.Repeat("x", 2000) + "\n{\"c\":4}\n")
 	f.Close()
-	lines, cur, _ = Increment(cur, 1<<20, 1024)
+	lines, cur, _ = incrementFixture(t, path, cur, 1<<20, 1024)
 	if len(lines) != 2 || string(lines[0].Data) != `{"partial":3}` || cur.Oversized != 1 {
 		t.Fatalf("after append: %d lines, %+v", len(lines), cur)
 	}
-	again, same, _ := Increment(cur, 1<<20, 1024)
+	again, same, _ := incrementFixture(t, path, cur, 1<<20, 1024)
 	if len(again) != 0 || same.Offset != cur.Offset {
 		t.Fatal("re-reading at EOF must be empty")
 	}
 	// Rotation: a replaced file restarts at zero and is counted.
 	os.Remove(path)
 	os.WriteFile(path, []byte("{\"a\":1}\n{\"d\":5}\n"), 0o600)
-	lines, cur, _ = Increment(cur, 1<<20, 1024)
+	lines, cur, _ = incrementFixture(t, path, cur, 1<<20, 1024)
 	if cur.Rotations != 1 || len(lines) != 2 {
 		t.Fatalf("rotation: %+v %d", cur, len(lines))
 	}
 	// An oversized line still being written is skipped through its newline.
 	os.WriteFile(path, []byte(strings.Repeat("y", 3000)), 0o600)
-	cur = Cursor{Path: path}
-	lines, cur, _ = Increment(cur, 1<<20, 1024)
+	cur = Cursor{}
+	lines, cur, _ = incrementFixture(t, path, cur, 1<<20, 1024)
 	if len(lines) != 0 || !cur.Skipping || cur.Oversized != 1 {
 		t.Fatalf("oversized partial: %+v", cur)
 	}
 	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("tail\n{\"e\":6}\n")
 	f.Close()
-	lines, cur, _ = Increment(cur, 1<<20, 1024)
+	lines, cur, _ = incrementFixture(t, path, cur, 1<<20, 1024)
 	if len(lines) != 1 || string(lines[0].Data) != `{"e":6}` || cur.Skipping {
 		t.Fatalf("after oversized line: %d %+v", len(lines), cur)
-	}
-	// Symlinks are never followed.
-	link := filepath.Join(dir, "link.jsonl")
-	os.Symlink(path, link)
-	if _, _, err := Increment(Cursor{Path: link}, 1<<20, 1024); err == nil {
-		t.Fatal("symlinked transcript was read")
 	}
 }
 
@@ -172,15 +176,23 @@ func TestIncrementFinalAcceptsStableUnterminatedRecord(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	lines, cur, err := Increment(Cursor{Path: path}, 1<<20, 1024)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	lines, cur, err := Increment(f, Cursor{}, 1<<20, 1024)
 	if err != nil || len(lines) != 1 || string(lines[0].Data) != `{"first":1}` {
 		t.Fatalf("live read: %v %+v", err, lines)
 	}
-	lines, cur, err = IncrementFinal(cur, 1<<20, 1024)
+	if err := os.Rename(path, path+".renamed"); err != nil {
+		t.Fatal(err)
+	}
+	lines, cur, err = IncrementFinal(f, cur, 1<<20, 1024)
 	if err != nil || len(lines) != 1 || string(lines[0].Data) != `{"final":2}` || cur.Offset != int64(len(content)) || cur.LineNo != 2 {
 		t.Fatalf("final import read: %v lines=%+v cursor=%+v", err, lines, cur)
 	}
-	lines, _, err = IncrementFinal(cur, 1<<20, 1024)
+	lines, _, err = IncrementFinal(f, cur, 1<<20, 1024)
 	if err != nil || len(lines) != 0 {
 		t.Fatalf("completed import reread: %v lines=%+v", err, lines)
 	}

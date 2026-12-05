@@ -263,10 +263,11 @@ func (c *Core) recordBoundary(ctx context.Context, harness string, adapter inges
 	// Identity includes the transcript size, so a duplicate delivery of the
 	// same boundary is idempotent while a later boundary is a new event.
 	size := int64(-1)
-	if resolved, err := c.pol.Transcript(harness, p.TranscriptPath); err == nil {
-		if st, err := os.Stat(resolved); err == nil {
+	if f, err := c.pol.OpenTranscript(harness, p.TranscriptPath); err == nil {
+		if st, err := f.Stat(); err == nil {
 			size = st.Size()
 		}
+		f.Close()
 	}
 	nativeEvent := fmt.Sprintf("hook:%s:%s:%s:%d:%d", b.label, p.AgentID, p.Trigger, size, len(p.Messages))
 	if harness == "opencode" {
@@ -411,14 +412,20 @@ func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Ad
 			return 0, nil
 		}
 	}
-	resolved, err := c.pol.Transcript(harness, path)
+	f, err := c.pol.OpenTranscript(harness, path)
 	if err != nil {
 		return 0, err
 	}
-	cur := ingest.Cursor{Path: resolved}
+	defer f.Close()
+	return c.ingestTranscript(ctx, adapter, s, sessionID, f, opts)
+}
+
+func (c *Core) ingestTranscript(ctx context.Context, adapter ingest.Adapter, s Scope, sessionID string, f *os.File, opts ingestOptions) (int, error) {
+	resolved := f.Name()
+	var cur ingest.Cursor
 	var state string
 	found := true
-	err = c.store.Read().QueryRowContext(ctx, `SELECT device, inode, offset, line_no, malformed, oversized, rotations, state
+	err := c.store.Read().QueryRowContext(ctx, `SELECT device, inode, offset, line_no, malformed, oversized, rotations, state
 		FROM cursors WHERE session_id = ? AND path = ?`, sessionID, resolved).
 		Scan(&cur.Device, &cur.Inode, &cur.Offset, &cur.LineNo, &cur.Malformed, &cur.Oversized, &cur.Rotations, &state)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -434,9 +441,9 @@ func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Ad
 	var lines []ingest.Line
 	var next ingest.Cursor
 	if opts.finishAtEOF {
-		lines, next, err = ingest.IncrementFinal(cur, c.cfg.Limits.IngestBytes, maxLine)
+		lines, next, err = ingest.IncrementFinal(f, cur, c.cfg.Limits.IngestBytes, maxLine)
 	} else {
-		lines, next, err = ingest.Increment(cur, c.cfg.Limits.IngestBytes, maxLine)
+		lines, next, err = ingest.Increment(f, cur, c.cfg.Limits.IngestBytes, maxLine)
 	}
 	if err != nil {
 		return 0, contract.Errf(contract.CodePolicyDenied, "transcript cannot be read")

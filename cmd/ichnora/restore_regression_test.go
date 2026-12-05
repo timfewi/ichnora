@@ -58,15 +58,14 @@ func TestRestorePreservesCommittedWALInPreviousSnapshot(t *testing.T) {
 	}
 }
 
-func TestRestoreMigrationFailureLeavesCanonicalDatabase(t *testing.T) {
+func TestRestoreRejectsSchemaThatDoesNotMatchMigrationLedger(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha)
-	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Keep original on migration failure"})[0]
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Keep original on migration mismatch"})[0]
 	backup := filepath.Join(e.root, "incompatible.db")
 	e.must(e.root, "", "backup", backup)
 	e.stop()
-	// The file has a recognized schema, but replaying migration 2 against
-	// its existing metadata must fail before the live database changes.
+	// A valid prefix does not describe this newer backup's schema.
 	db, err := sql.Open("ichnora_sqlite3", "file:"+backup+"?mode=rw")
 	if err != nil {
 		t.Fatal(err)
@@ -80,11 +79,11 @@ func TestRestoreMigrationFailureLeavesCanonicalDatabase(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	if code := restore(e.cfgPath, backup, &bytes.Buffer{}, &stderr); code == 0 {
-		t.Fatal("incompatible staged migration unexpectedly succeeded")
+		t.Fatal("backup schema did not match its ledger but was restored")
 	}
 	e.start()
 	if got := e.must(e.alpha, "", "read", claim); !strings.Contains(got.Raw, claim) {
-		t.Fatal("failed staged migration changed the live database")
+		t.Fatal("rejecting the mismatched schema changed the live database")
 	}
 }
 
@@ -116,6 +115,54 @@ func TestRestoreRejectsEmptyMigrationHistory(t *testing.T) {
 	e.start()
 	if got := e.must(e.alpha, "", "read", claim); !strings.Contains(got.Raw, claim) {
 		t.Fatal("rejecting the empty-schema backup changed the live database")
+	}
+}
+
+func TestRestoreRejectsDamagedBackupBeforePreservingCurrentState(t *testing.T) {
+	for _, tc := range []struct{ name, change, diagnostic string }{
+		{"missing index", `DROP INDEX claims_scope`, "unexpected schema"},
+		{"orphaned root", `PRAGMA foreign_keys=OFF;
+			INSERT INTO roots (path, project_id, worktree_id, kind, added_at) VALUES ('/fixture', 'missing', 'none', 'primary', '')`, "foreign key check failed"},
+		{"missing search data", `INSERT INTO claims_fts (claims_fts) VALUES ('delete-all')`, "FTS integrity check"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, nil)
+			e.enroll(e.alpha)
+			claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "note", Title: "Current searchable record"})[0]
+			backup := filepath.Join(e.root, "damaged.db")
+			e.must(e.root, "", "backup", backup)
+			e.stop()
+			db, err := sql.Open("ichnora_sqlite3", "file:"+backup+"?mode=rw")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if _, err := db.Exec(tc.change); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(e.state, dbName)
+			before, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			if code := restore(e.cfgPath, backup, &bytes.Buffer{}, &stderr); code == 0 || !strings.Contains(stderr.String(), tc.diagnostic) {
+				t.Fatalf("damaged backup was not rejected by the expected check: code=%d stderr=%s", code, &stderr)
+			}
+			if after, err := os.ReadFile(target); err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("backup rejection changed the current file: %v", err)
+			}
+			if previous, err := filepath.Glob(target + ".previous-*"); err != nil || len(previous) != 0 {
+				t.Fatalf("backup rejection reached current-state preservation: previous=%v err=%v", previous, err)
+			}
+			e.start()
+			if got := e.must(e.alpha, "", "read", claim); !strings.Contains(got.Raw, claim) {
+				t.Fatal("original claim missing after rejecting damaged backup")
+			}
+		})
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"sort"
 	"strings"
 
@@ -310,6 +311,9 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, sel.project); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM sim_attempts WHERE project_id = ?`, sel.project); err != nil {
+				return err
+			}
 		}
 		for _, id := range sel.claims {
 			if _, err := loseSupport(ctx, tx, "claim", id, "source claim deleted"); err != nil {
@@ -383,18 +387,12 @@ type ImportResult struct {
 
 // importTarget inspects the start of a transcript to find its session and
 // working directory, without storing anything.
-func (c *Core) importTarget(ctx context.Context, harness, path string) (ImportSession, Scope, string, error) {
+func (c *Core) importTarget(ctx context.Context, adapter ingest.Adapter, path string, f *os.File) (ImportSession, Scope, error) {
 	out := ImportSession{Path: path}
-	resolved, err := c.pol.Transcript(harness, path)
-	if err != nil {
-		out.Decision = "denied: " + reasonOf(err)
-		return out, Scope{}, "", nil
-	}
-	adapter := ingest.ForHarness(harness)
-	lines, _, err := ingest.IncrementFinal(ingest.Cursor{Path: resolved}, 1<<20, int(c.cfg.Limits.LineBytes))
+	lines, _, err := ingest.IncrementFinal(f, ingest.Cursor{}, 1<<20, int(c.cfg.Limits.LineBytes))
 	if err != nil {
 		out.Decision = "denied: unreadable"
-		return out, Scope{}, "", nil
+		return out, Scope{}, nil
 	}
 	var st ingest.State
 	cwd := ""
@@ -414,24 +412,24 @@ func (c *Core) importTarget(ctx context.Context, harness, path string) (ImportSe
 	out.Session = st.Session
 	if out.Session == "" {
 		out.Decision = "skipped: no session identity found"
-		return out, Scope{}, resolved, nil
+		return out, Scope{}, nil
 	}
 	s, ok, err := c.resolvePath(ctx, c.store.Read(), cwd)
 	if err != nil {
-		return out, Scope{}, "", err
+		return out, Scope{}, err
 	}
 	if !ok {
 		out.Decision = "skipped: working directory is not inside an enrolled project"
-		return out, Scope{}, resolved, nil
+		return out, Scope{}, nil
 	}
 	var dead int
-	_ = c.store.Read().QueryRowContext(ctx, `SELECT count(*) FROM tombstones WHERE key = ?`, tombstoneKey(harness, out.Session)).Scan(&dead)
+	_ = c.store.Read().QueryRowContext(ctx, `SELECT count(*) FROM tombstones WHERE key = ?`, tombstoneKey(adapter.Harness(), out.Session)).Scan(&dead)
 	if dead > 0 {
 		out.Decision = "skipped: session was deleted (tombstone)"
-		return out, Scope{}, resolved, nil
+		return out, Scope{}, nil
 	}
 	out.Project, out.Decision = s.Project, "import"
-	return out, s, resolved, nil
+	return out, s, nil
 }
 
 func reasonOf(err error) string {
@@ -457,17 +455,23 @@ func (c *Core) Import(ctx context.Context, caller Caller, req contract.AdminRequ
 	out := ImportResult{Harness: req.Harness, Sessions: []ImportSession{}}
 	type target struct {
 		scope Scope
-		path  string
+		file  *os.File
 		idx   int
 	}
 	var targets []target
 	for _, p := range req.Paths {
-		sess, s, resolved, err := c.importTarget(ctx, req.Harness, p)
+		f, err := c.pol.OpenTranscript(req.Harness, p)
+		if err != nil {
+			out.Sessions = append(out.Sessions, ImportSession{Path: p, Decision: "denied: " + reasonOf(err)})
+			continue
+		}
+		defer f.Close()
+		sess, s, err := c.importTarget(ctx, adapter, p, f)
 		if err != nil {
 			return out, err
 		}
 		if sess.Decision == "import" {
-			targets = append(targets, target{s, resolved, len(out.Sessions)})
+			targets = append(targets, target{s, f, len(out.Sessions)})
 		}
 		out.Sessions = append(out.Sessions, sess)
 	}
@@ -496,20 +500,20 @@ func (c *Core) Import(ctx context.Context, caller Caller, req contract.AdminRequ
 		// end with a complete JSONL record that has no final newline.
 		complete := false
 		for i := 0; i < 256; i++ {
-			n, err := c.ingestFile(ctx, req.Harness, adapter, t.scope, sessionID, t.path, ingestOptions{finishAtEOF: true})
+			n, err := c.ingestTranscript(ctx, adapter, t.scope, sessionID, t.file, ingestOptions{finishAtEOF: true})
 			if err != nil {
 				return out, err
 			}
 			sess.Ingested += n
 			var offset int64
-			if err := c.store.Read().QueryRowContext(ctx, `SELECT offset FROM cursors WHERE session_id = ? AND path = ?`, sessionID, t.path).Scan(&offset); err != nil {
+			if err := c.store.Read().QueryRowContext(ctx, `SELECT offset FROM cursors WHERE session_id = ? AND path = ?`, sessionID, t.file.Name()).Scan(&offset); err != nil {
 				return out, err
 			}
-			st, err := osStat(t.path)
+			st, err := t.file.Stat()
 			if err != nil {
 				return out, contract.Errf(contract.CodePolicyDenied, "transcript cannot be verified after import")
 			}
-			if offset >= st {
+			if offset >= st.Size() {
 				complete = true
 				break
 			}

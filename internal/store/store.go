@@ -153,31 +153,46 @@ func (s *Store) SQLiteVersion(ctx context.Context) string {
 	return v
 }
 
-func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.writer.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`); err != nil {
-		return err
-	}
+const createMigrationLedger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+	version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`
+
+type migration struct {
+	version int
+	name    string
+}
+
+func knownMigrations() ([]migration, error) {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
-		return err
-	}
-	type migration struct {
-		version int
-		name    string
+		return nil, err
 	}
 	var all []migration
 	for _, e := range entries {
 		prefix, _, ok := strings.Cut(e.Name(), "_")
 		v, err := strconv.Atoi(prefix)
 		if !ok || err != nil {
-			return fmt.Errorf("bad migration name %q", e.Name())
+			return nil, fmt.Errorf("bad migration name %q", e.Name())
 		}
 		all = append(all, migration{v, e.Name()})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].version < all[j].version })
+	return all, nil
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	all, err := knownMigrations()
+	if err != nil {
+		return err
+	}
+	return migrate(ctx, s.writer, all)
+}
+
+func migrate(ctx context.Context, db *sql.DB, all []migration) error {
+	if _, err := db.ExecContext(ctx, createMigrationLedger); err != nil {
+		return err
+	}
 	var current int
-	if err := s.writer.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&current); err != nil {
 		return err
 	}
 	if len(all) > 0 && current > all[len(all)-1].version {
@@ -191,7 +206,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		tx, err := s.writer.BeginTx(ctx, nil)
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
@@ -427,78 +442,4 @@ func IsFull(err error) bool {
 func IsCorrupt(err error) bool {
 	var se sqlite3.Error
 	return errors.As(err, &se) && (se.Code == sqlite3.ErrCorrupt || se.Code == sqlite3.ErrNotADB)
-}
-
-// Verify checks a database file offline: integrity, a known schema version
-// and FTS5 support. It opens the file read-only.
-func Verify(ctx context.Context, path string) (int, error) {
-	db, err := sql.Open(driverName, fileURI(path)+"?mode=ro")
-	if err != nil {
-		return 0, err
-	}
-	defer db.Close()
-	var check string
-	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&check); err != nil {
-		return 0, err
-	}
-	if check != "ok" {
-		return 0, errors.New("integrity check failed")
-	}
-	var v int
-	if err := db.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
-		return 0, errors.New("not an Ichnora database")
-	}
-	entries, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		return 0, err
-	}
-	if v > len(entries) {
-		return v, ErrNewerSchema
-	}
-	if v == 0 {
-		return 0, errors.New("not an Ichnora database")
-	}
-	rows, err := db.QueryContext(ctx, `SELECT version, name FROM schema_migrations ORDER BY version`)
-	if err != nil {
-		return 0, errors.New("not an Ichnora database")
-	}
-	defer rows.Close()
-	version := 0
-	for rows.Next() {
-		var applied int
-		var name string
-		if err := rows.Scan(&applied, &name); err != nil {
-			return 0, errors.New("not an Ichnora database")
-		}
-		if applied != version+1 || applied > len(entries) || name != entries[applied-1].Name() {
-			return 0, errors.New("not an Ichnora database")
-		}
-		version = applied
-	}
-	if err := rows.Err(); err != nil || version != v {
-		return 0, errors.New("not an Ichnora database")
-	}
-	// The migration ledger alone is not enough to identify a store. A valid
-	// ledger on an otherwise empty SQLite file would let Open bootstrap a new,
-	// empty store during restore.
-	var generation string
-	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'generation'`).Scan(&generation); err != nil {
-		return 0, errors.New("not an Ichnora database")
-	}
-	for _, query := range []string{
-		`SELECT id, name FROM projects LIMIT 0`,
-		`SELECT path, project_id FROM roots LIMIT 0`,
-		`SELECT id, project_id, title FROM tasks LIMIT 0`,
-		`SELECT id, harness, native_id FROM sessions LIMIT 0`,
-		`SELECT id, session_id, native_id FROM events LIMIT 0`,
-		`SELECT id, session_id FROM turns LIMIT 0`,
-		`SELECT id, project_id, title FROM claims LIMIT 0`,
-	} {
-		rows, err := db.QueryContext(ctx, query)
-		if err != nil {
-			return 0, errors.New("not an Ichnora database")
-		}
-		rows.Close()
-	}
-	return v, nil
 }

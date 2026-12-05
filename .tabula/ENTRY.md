@@ -21,14 +21,16 @@ Read the [contract](../docs/contract.md) before changing request fields or resul
 The [native hook client](../internal/hook/hook.go) forwards payloads to the service;
 the [OpenCode plugin](../adapters/opencode/index.js) uses that same command.
 The [hook handler](../internal/core/hooks.go) resolves scope before recording a
-boundary and ingesting permitted data. Collection and automatic recall are
-separate opt-ins. Capture-only requests still collect when enabled, but skip
+boundary and ingesting permitted data. [Transcript policy](../internal/policy/policy.go)
+opens a confined file descriptor for ingestion. Collection and automatic recall
+are separate opt-ins. Capture-only requests still collect when enabled, but skip
 recall. The [adapter guide](../docs/adapters.md) lists the supported boundaries.
 
 ## Follow remembered evidence
 
 [Search](../internal/core/search.go) retrieves and ranks scoped claims and
-source turns. [Applicability checks](../internal/core/applicability.go)
+source turns. Shared claims are visible only while the grant and the owning
+project are active. [Applicability checks](../internal/core/applicability.go)
 revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,

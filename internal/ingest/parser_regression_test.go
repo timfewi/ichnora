@@ -76,19 +76,19 @@ func TestIncrementAtReadLimitAndOversizedProgress(t *testing.T) {
 		if err := os.WriteFile(path, []byte("12345678"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cur := Cursor{Path: path}
-		lines, cur, err := Increment(cur, 8, lineLimit)
+		cur := Cursor{}
+		lines, cur, err := incrementFixture(t, path, cur, 8, lineLimit)
 		if err != nil || len(lines) != 0 || cur.Offset != 0 || cur.Oversized != 0 {
 			t.Fatalf("partial at limit: lines=%v cursor=%+v error=%v", lines, cur, err)
 		}
 		if err := os.WriteFile(path, []byte("12345678\nnext\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		lines, cur, err = Increment(cur, 8, lineLimit)
+		lines, cur, err = incrementFixture(t, path, cur, 8, lineLimit)
 		if err != nil || len(lines) != 1 || string(lines[0].Data) != "12345678" || cur.Offset != 9 {
 			t.Fatalf("complete at limit: lines=%v cursor=%+v error=%v", lines, cur, err)
 		}
-		lines, cur, err = Increment(cur, 8, lineLimit)
+		lines, cur, err = incrementFixture(t, path, cur, 8, lineLimit)
 		if err != nil || len(lines) != 1 || string(lines[0].Data) != "next" || cur.LineNo != 2 {
 			t.Fatalf("following line: lines=%v cursor=%+v error=%v", lines, cur, err)
 		}
@@ -98,10 +98,10 @@ func TestIncrementAtReadLimitAndOversizedProgress(t *testing.T) {
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", 31)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cur := Cursor{Path: path}
+	cur := Cursor{}
 	for cur.Offset < 31 {
 		before := cur.Offset
-		lines, next, err := Increment(cur, 8, 8)
+		lines, next, err := incrementFixture(t, path, cur, 8, 8)
 		if err != nil || len(lines) != 0 || next.Offset <= before || next.Oversized != 1 || !next.Skipping {
 			t.Fatalf("oversized progress: lines=%v cursor=%+v error=%v", lines, next, err)
 		}
@@ -117,7 +117,7 @@ func TestIncrementAtReadLimitAndOversizedProgress(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	lines, cur, err := Increment(cur, 8, 8)
+	lines, cur, err := incrementFixture(t, path, cur, 8, 8)
 	if err != nil || len(lines) != 1 || string(lines[0].Data) != "ok" || cur.LineNo != 2 || cur.Oversized != 1 || cur.Skipping {
 		t.Fatalf("after skipped line: lines=%v cursor=%+v error=%v", lines, cur, err)
 	}
@@ -128,7 +128,7 @@ func TestIncrementRejectsInvalidLimits(t *testing.T) {
 		bytes int64
 		line  int
 	}{{0, 8}, {-1, 8}, {8, 0}, {8, -1}, {int64(int(^uint(0) >> 1)), 8}} {
-		if _, _, err := Increment(Cursor{}, limits.bytes, limits.line); err == nil {
+		if _, _, err := Increment(nil, Cursor{}, limits.bytes, limits.line); err == nil {
 			t.Fatalf("accepted limits %+v", limits)
 		}
 	}

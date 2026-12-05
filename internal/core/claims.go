@@ -204,11 +204,18 @@ func (c *Core) prepareRef(s Scope, role string, r contract.Ref, fields *document
 	return pr, nil
 }
 
-// inScopeClaim reports whether a claim is visible to the scope: owned by the
-// project or shared into it by an unrevoked grant.
+// A share is effective only while its owner is enrolled. Keep grants and
+// revocations intact so re-enrollment restores only unrevoked shares.
+const activeSharesFromSQL = ` FROM shares sh JOIN claims shared ON shared.id = sh.claim_id
+	JOIN projects owner ON owner.id = shared.project_id
+	WHERE sh.to_project = ? AND sh.revoked_at IS NULL AND owner.enrolled = 1`
+
+// This predicate expects the claim alias c and the enrolled caller project twice.
+const visibleClaimSQL = `(c.project_id = ? OR c.id IN (SELECT sh.claim_id` + activeSharesFromSQL + `))`
+
 func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner string, ok bool, err error) {
-	err = q.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ? AND (project_id = ?
-		OR id IN (SELECT claim_id FROM shares WHERE to_project = ? AND revoked_at IS NULL))`, id, s.ProjectID, s.ProjectID).Scan(&owner)
+	err = q.QueryRowContext(ctx, `SELECT c.project_id FROM claims c WHERE c.id = ? AND `+visibleClaimSQL,
+		id, s.ProjectID, s.ProjectID).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -539,24 +546,37 @@ func (c *Core) hintedSession(ctx context.Context, q querier, s Scope, hint *cont
 // A top-level claim is still evaluated for history and status recomputation;
 // inactive claims never supply support to another claim.
 func supportRoots(ctx context.Context, q querier, id string, depth int, memo map[string][]string) ([]string, error) {
+	return claimSupportRoots(ctx, q, "", id, depth, memo)
+}
+
+// Recall counts only visible premises. Recomputation uses the underlying
+// provenance graph so access changes do not rewrite stored claim status.
+func claimSupportRoots(ctx context.Context, q querier, project, id string, depth int, memo map[string][]string) ([]string, error) {
 	if depth > 8 {
 		return nil, nil
 	}
+	// A request may reuse this memo across claims and their shared ancestors.
+	key := id + ":" + strconv.Itoa(depth)
+	if r, ok := memo[key]; ok {
+		return r, nil
+	}
+	query := `SELECT c.kind, c.status, c.created_at FROM claims c WHERE c.id = ?`
+	args := []any{id}
+	if project != "" && depth > 0 {
+		query += ` AND ` + visibleClaimSQL
+		args = append(args, project, project)
+	}
 	var kind, status, created string
-	if err := q.QueryRowContext(ctx, `SELECT kind, status, created_at FROM claims WHERE id = ?`, id).Scan(&kind, &status, &created); err != nil {
+	if err := q.QueryRowContext(ctx, query, args...).Scan(&kind, &status, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			memo[key] = nil
 			return nil, nil
 		}
 		return nil, err
 	}
 	if depth > 0 && !active(status) {
+		memo[key] = nil
 		return nil, nil
-	}
-	// Results depend on the remaining traversal depth. A request may reuse
-	// this memo across top-level claims as well as their shared ancestors.
-	key := id + ":" + strconv.Itoa(depth)
-	if r, ok := memo[key]; ok {
-		return r, nil
 	}
 	rows, err := q.QueryContext(ctx, `SELECT kind, ref, root, state FROM refs WHERE claim_id = ? AND role = 'support'`, id)
 	if err != nil {
@@ -587,7 +607,7 @@ func supportRoots(ctx context.Context, q querier, id string, depth int, memo map
 			continue
 		}
 		if r.kind == "claim" {
-			sub, err := supportRoots(ctx, q, r.ref, depth+1, memo)
+			sub, err := claimSupportRoots(ctx, q, project, r.ref, depth+1, memo)
 			if err != nil {
 				return nil, err
 			}

@@ -81,6 +81,24 @@ func loadRefs(ctx context.Context, q querier, id string) ([]refRow, error) {
 	return out, rows.Err()
 }
 
+// Claim premises may become unavailable after a derivative was captured.
+// Keep those refs for applicability, but omit their identifiers and details
+// from recall responses.
+func visibleRefs(ctx context.Context, q querier, s Scope, refs []refRow) ([]refRow, error) {
+	var out []refRow
+	for _, r := range refs {
+		if r.Kind == "claim" {
+			if _, ok, err := inScopeClaim(ctx, q, s, r.Ref); err != nil {
+				return nil, err
+			} else if !ok {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 func depsOf(refs []refRow) []contract.Ref {
 	var deps []contract.Ref
 	for _, r := range refs {
@@ -416,10 +434,9 @@ func appendOnce(list []string, s string) []string {
 
 // conflictsOf lists unresolved contradictions with other active, visible claims.
 func conflictsOf(ctx context.Context, q querier, s Scope, id string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT o.id FROM links l JOIN claims o ON o.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
-		WHERE l.relation = 'contradicts' AND (l.from_id = ? OR l.to_id = ?) AND o.status IN ('observed', 'inferred', 'disputed')
-		AND (o.project_id = ? OR o.id IN (SELECT claim_id FROM shares WHERE to_project = ? AND revoked_at IS NULL))
-		ORDER BY o.id`, id, id, id, s.ProjectID, s.ProjectID)
+	rows, err := q.QueryContext(ctx, `SELECT c.id FROM links l JOIN claims c ON c.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
+		WHERE l.relation = 'contradicts' AND (l.from_id = ? OR l.to_id = ?) AND c.status IN ('observed', 'inferred', 'disputed')
+		AND `+visibleClaimSQL+` ORDER BY c.id`, id, id, id, s.ProjectID, s.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +534,11 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
-		roots, err := supportRoots(ctx, db, id, 0, map[string][]string{})
+		roots, err := claimSupportRoots(ctx, db, s.ProjectID, id, 0, map[string][]string{})
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		refs, err = visibleRefs(ctx, db, s, refs)
 		if err != nil {
 			return contract.Record{}, false, err
 		}
@@ -703,7 +724,14 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if shared {
 		res.Gaps = append(res.Gaps, "excerpts withheld: claim shared from another project")
 	}
-	for _, r := range refs {
+	projected, err := visibleRefs(ctx, db, s, refs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(projected) != len(refs) {
+		res.Gaps = append(res.Gaps, "some claim support is unavailable in scope")
+	}
+	for _, r := range projected {
 		detail, err := r.stored(ctx, db, cl.Project, shared)
 		if err != nil {
 			return nil, 0, err
@@ -827,8 +855,7 @@ func (c *Core) scopeGeneration(ctx context.Context, q querier, s Scope) (string,
 		return "", err
 	}
 	parts := []string{itoa(int(policyGen)), itoa(int(store.ProjectGeneration(ctx, q, s.ProjectID)))}
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT c.project_id FROM shares sh JOIN claims c ON c.id = sh.claim_id
-		WHERE sh.to_project = ? AND sh.revoked_at IS NULL ORDER BY c.project_id`, s.ProjectID)
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT shared.project_id`+activeSharesFromSQL+` ORDER BY shared.project_id`, s.ProjectID)
 	if err != nil {
 		return "", err
 	}

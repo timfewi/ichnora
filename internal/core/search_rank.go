@@ -38,7 +38,7 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	if err != nil {
 		return ranked{}, err
 	}
-	roots, err := supportRoots(ctx, q, cl.ID, 0, supportMemo)
+	roots, err := claimSupportRoots(ctx, q, s.ProjectID, cl.ID, 0, supportMemo)
 	if err != nil {
 		return ranked{}, err
 	}

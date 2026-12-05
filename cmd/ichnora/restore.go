@@ -98,18 +98,7 @@ func stageRestore(ctx context.Context, stateDir, backup string) (stage restoreSt
 	if _, err = store.Snapshot(ctx, backup, stage.path); err != nil {
 		return stage, err
 	}
-	st, err := store.Open(ctx, stage.path, store.Options{})
-	if err != nil {
-		return stage, err
-	}
-	if err = st.Checkpoint(ctx); err != nil {
-		st.Close()
-		return stage, err
-	}
-	if err = st.Close(); err != nil {
-		return stage, err
-	}
-	stage.version, err = store.Verify(ctx, stage.path)
+	stage.version, err = store.PrepareRestore(ctx, stage.path)
 	if err != nil {
 		return stage, err
 	}

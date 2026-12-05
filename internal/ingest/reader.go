@@ -11,7 +11,6 @@ import (
 
 // Cursor is the durable position in one native transcript file.
 type Cursor struct {
-	Path      string
 	Device    int64
 	Inode     int64
 	Offset    int64
@@ -50,34 +49,29 @@ type Line struct {
 	Data   []byte
 }
 
-// Increment reads complete lines after the cursor, with at most maxBytes plus
-// one byte of lookahead. A trailing line without a newline stays unread because
-// a live transcript may still be appending it.
-func Increment(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
-	return increment(cur, maxBytes, maxLine, false)
+// Increment reads complete lines from an authorized transcript descriptor,
+// with at most maxBytes plus one byte of lookahead. A trailing line without a
+// newline stays unread because a live transcript may still be appending it.
+func Increment(f *os.File, cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
+	return increment(f, cur, maxBytes, maxLine, false)
 }
 
 // IncrementFinal includes a final unterminated record when the file is stable
 // through EOF. It is for explicit historical imports, not live collection.
-func IncrementFinal(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
-	return increment(cur, maxBytes, maxLine, true)
+func IncrementFinal(f *os.File, cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
+	return increment(f, cur, maxBytes, maxLine, true)
 }
 
 // increment caps lines and cannot let an oversized line prevent progress. A
 // replaced or truncated file restarts from zero; event identities make the
 // re-read idempotent.
-func increment(cur Cursor, maxBytes int64, maxLine int, finishAtEOF bool) ([]Line, Cursor, error) {
+func increment(f *os.File, cur Cursor, maxBytes int64, maxLine int, finishAtEOF bool) ([]Line, Cursor, error) {
 	if maxBytes <= 0 || maxBytes >= int64(int(^uint(0)>>1)) || maxLine <= 0 {
 		return nil, cur, errors.New("transcript read limits must be positive and fit in memory")
 	}
 	if int64(maxLine) > maxBytes {
 		maxLine = int(maxBytes)
 	}
-	f, err := os.OpenFile(cur.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return nil, cur, err
-	}
-	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
 		return nil, cur, err
@@ -95,14 +89,11 @@ func increment(cur Cursor, maxBytes int64, maxLine int, finishAtEOF bool) ([]Lin
 		next.Device, next.Inode = dev, ino
 	}
 	readStart := next.Offset
-	if _, err := f.Seek(readStart, io.SeekStart); err != nil {
-		return nil, cur, err
-	}
 	// The extra byte distinguishes a complete line exactly at the limit from
 	// an oversized one; neither should keep the cursor stuck at its start.
 	buf := make([]byte, int(maxBytes)+1)
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+	n, err := f.ReadAt(buf, readStart)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, cur, err
 	}
 	buf = buf[:n]

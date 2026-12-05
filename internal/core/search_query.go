@@ -26,7 +26,7 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 		where = append(where, `claims_fts MATCH ?`)
 		args = append(args, match)
 	}
-	where = append(where, `(c.project_id = ? OR c.id IN (SELECT claim_id FROM shares WHERE to_project = ? AND revoked_at IS NULL))`)
+	where = append(where, visibleClaimSQL)
 	args = append(args, s.ProjectID, s.ProjectID)
 	if len(req.Kinds) > 0 {
 		var kinds []string

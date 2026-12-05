@@ -1,0 +1,86 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/timfewi/ichnora/internal/contract"
+)
+
+func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
+	e := newEnv(t, nil)
+	owner := e.enroll(e.alpha)
+	recipient := e.enroll(e.beta)
+	owned := e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: blue"},
+		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: amber"})
+	shared, revoked := owned[0], owned[1]
+	e.must(e.root, "", "share", shared, "--to", recipient)
+	var grant struct {
+		ID string `json:"id"`
+	}
+	e.must(e.root, "", "share", revoked, "--to", recipient).into(t, &grant)
+	e.must(e.root, "", "revoke", grant.ID)
+	local := e.captureIDs(e.beta,
+		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: green", Contradicts: []string{shared}},
+		contract.ClaimInput{Kind: "summary", Title: "Fixture colors summary", DerivedFrom: []string{shared}})
+	var task contract.TaskResult
+	cp := checkpointJSON(t, contract.Checkpoint{Decisions: []string{shared, local[0]}})
+	e.must(e.beta, cp, "task", "create", "--title", "Fixture colors", "--checkpoint-stdin").into(t, &task)
+
+	check := func(visible bool) {
+		t.Helper()
+		result := e.search(e.beta, "fixture colors", "--view", "all")
+		if (find(result.Items, shared) != nil) != visible || find(result.Items, revoked) != nil {
+			t.Fatalf("unexpected shared search visibility: %+v", result.Items)
+		}
+		contradiction, derivative := find(result.Items, local[0]), find(result.Items, local[1])
+		wantRoots := 0
+		if visible {
+			wantRoots = 1
+		}
+		if contradiction == nil || slices.Contains(contradiction.ConflictsWith, shared) != visible || derivative == nil || derivative.Provenance.Support != wantRoots {
+			t.Fatalf("unexpected conflict or premise visibility: conflict=%+v derivative=%+v", contradiction, derivative)
+		}
+		var read contract.ReadResult
+		e.must(e.beta, "", "read", shared, local[1]).into(t, &read)
+		hasShared := slices.ContainsFunc(read.Records, func(rec contract.Record) bool { return rec.ID == shared })
+		if hasShared != visible || slices.Contains(read.Missing, shared) == visible || len(read.Records) == 0 {
+			t.Fatalf("unexpected read visibility: %+v", read)
+		}
+		if rec := read.Records[len(read.Records)-1]; rec.ID != local[1] || strings.Contains(string(rec.Data), shared) != visible {
+			t.Fatalf("unexpected read premise visibility: %+v", rec)
+		}
+		var evidence contract.EvidenceResult
+		e.must(e.beta, "", "evidence", local[1]).into(t, &evidence)
+		if (len(evidence.Checks) == 1 && evidence.Checks[0].Ref == shared) != visible || !visible && evidence.Applicability != "unknown" {
+			t.Fatalf("unexpected evidence premise visibility: %+v", evidence)
+		}
+		if visible {
+			e.must(e.beta, "", "evidence", shared)
+		} else if out := e.cli(e.beta, "", "evidence", shared); out.errCode() != contract.CodeNotFound {
+			t.Fatalf("unexpected evidence visibility: %s", out.Raw)
+		}
+		var resume contract.ResumeResult
+		e.must(e.beta, "", "resume", task.Task.ID).into(t, &resume)
+		if has := slices.ContainsFunc(resume.Lines, func(line contract.Line) bool { return line.Ref == shared }); has != visible {
+			t.Fatalf("unexpected resume visibility: %+v", resume.Lines)
+		}
+	}
+
+	check(true)
+	page := e.search(e.beta, "fixture colors", "--limit", "1")
+	if page.NextCursor == "" {
+		t.Fatal("expected a search cursor")
+	}
+	e.must(e.root, "", "withdraw", owner)
+	check(false)
+	if out := e.cli(e.beta, "", "search", "fixture colors", "--limit", "1", "--cursor", page.NextCursor); out.errCode() != contract.CodeCursorExpired {
+		t.Fatalf("expected withdrawal to expire the cursor: %s", out.Raw)
+	}
+	if restored := e.enroll(e.alpha); restored != owner {
+		t.Fatalf("re-enrollment changed owner identity: got %s want %s", restored, owner)
+	}
+	check(true)
+}
