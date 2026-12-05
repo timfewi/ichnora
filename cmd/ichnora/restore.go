@@ -23,17 +23,13 @@ func restore(configPath, backup string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ichnora restore:", err)
 		return 2
 	}
-	lock, err := prepareState(cfg)
+	stateDir, lock, err := prepareState(cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "ichnora restore:", err)
 		return 1
 	}
 	defer lock.Close()
-	cfg.StateDir, err = filepath.EvalSymlinks(cfg.StateDir)
-	if err != nil {
-		fmt.Fprintln(stderr, "ichnora restore:", err)
-		return 1
-	}
+	cfg.StateDir = stateDir
 	ctx := context.Background()
 	staged, err := stageRestore(ctx, cfg.StateDir, backup)
 	if err != nil {

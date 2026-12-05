@@ -149,9 +149,6 @@ func (c *Core) Hook(ctx context.Context, caller Caller, req contract.HookRequest
 		out.Skipped = "project has neither collection nor recall enabled"
 		return out, nil
 	}
-	if req.Harness == "opencode" && !s.Collect {
-		out.Skipped = "OpenCode collection is disabled for this project; messages were not recorded"
-	}
 	native := p.SessionID
 	if req.Harness == "opencode" && p.OCParent != "" {
 		b.label = "child:" + b.label

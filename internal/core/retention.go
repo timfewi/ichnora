@@ -391,7 +391,7 @@ func (c *Core) importTarget(ctx context.Context, harness, path string) (ImportSe
 		return out, Scope{}, "", nil
 	}
 	adapter := ingest.ForHarness(harness)
-	lines, _, err := ingest.Increment(ingest.Cursor{Path: resolved}, 1<<20, int(c.cfg.Limits.LineBytes))
+	lines, _, err := ingest.IncrementFinal(ingest.Cursor{Path: resolved}, 1<<20, int(c.cfg.Limits.LineBytes))
 	if err != nil {
 		out.Decision = "denied: unreadable"
 		return out, Scope{}, "", nil

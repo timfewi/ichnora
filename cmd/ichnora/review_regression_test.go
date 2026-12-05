@@ -11,6 +11,7 @@ import (
 
 	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
+	"github.com/timfewi/ichnora/internal/core"
 	"github.com/timfewi/ichnora/internal/ingest"
 )
 
@@ -86,6 +87,34 @@ func TestHistoricalImportReadsFinalUnterminatedRecord(t *testing.T) {
 	}
 	if got := e.search(e.alpha, "staging check"); got.Totals.Sources == 0 {
 		t.Fatalf("last unterminated record was not searchable: %+v", got.Items)
+	}
+}
+
+func TestHistoricalImportDiscoversSingleUnterminatedRecord(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	const session = "single-no-newline"
+	const text = "cobalt orchard field notes"
+	path := filepath.Join(e.claudeRoot, "p", session+".jsonl")
+	writeFile(t, path, fmt.Sprintf(`{"type":"user","uuid":"u1","sessionId":%q,"timestamp":"2026-10-19T08:00:00Z","cwd":%q,"version":"2.1.302","message":{"role":"user","content":%q}}`, session, e.alpha, text))
+
+	preview := e.must(e.root, "", "import", "preview", "--harness", "claude", path)
+	var selected core.ImportResult
+	preview.into(t, &selected)
+	if selected.Applied || selected.Confirm == "" || len(selected.Sessions) != 1 {
+		t.Fatalf("expected one previewed transcript and a confirmation token: %s", preview.Raw)
+	}
+	if s := selected.Sessions[0]; s.Decision != "import" || s.Session != session || s.Lines != 1 {
+		t.Fatalf("preview did not select the single unterminated record: %s", preview.Raw)
+	}
+	applied := e.must(e.root, "", "import", "apply", "--harness", "claude", "--confirm", selected.Confirm, path)
+	var result core.ImportResult
+	applied.into(t, &result)
+	if !result.Applied || len(result.Sessions) != 1 || result.Sessions[0].Ingested != 1 {
+		t.Fatalf("single unterminated record was not imported: %s", applied.Raw)
+	}
+	if got := e.search(e.alpha, text); got.Totals.Sources != 1 {
+		t.Fatalf("single unterminated record was not searchable: %+v", got.Items)
 	}
 }
 

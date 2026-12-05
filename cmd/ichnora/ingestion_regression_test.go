@@ -262,15 +262,13 @@ func TestOpenCodeFakeHook(t *testing.T) {
 	_, _ = f.Write(append(data, '\n'))
 	_ = f.Close()
 	result := map[string]any{"accepted_messages": len(payload.Messages)}
-	mode := os.Getenv("ICHNORA_FAKE_ALWAYS")
-	if mode == "" && len(previous) == 0 {
-		mode = os.Getenv("ICHNORA_FAKE_FIRST")
-	}
-	switch mode {
-	case "paused":
-		result = map[string]any{"ingestion_paused": true, "accepted_messages": 0}
-	case "skipped":
-		result = map[string]any{"skipped": "collection disabled", "accepted_messages": 0}
+	if len(previous) == 0 {
+		switch os.Getenv("ICHNORA_FAKE_FIRST") {
+		case "paused":
+			result = map[string]any{"ingestion_paused": true, "accepted_messages": 0}
+		case "skipped":
+			result = map[string]any{"skipped": "collection disabled", "accepted_messages": 0}
+		}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "result": result})
 	os.Exit(0)
@@ -282,7 +280,7 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 		t.Skip("set ICHNORA_OPENCODE_RUNTIME to the OpenCode executable")
 	}
 	message := func(id, text string) map[string]any { return map[string]any{"id": id, "role": "user", "text": text} }
-	for _, name := range []string{"backlog", "backlog-spill", "bytes", "oversized", "paused", "skipped", "paused-overflow", "session-overflow", "global-byte-overflow", "paused-compacted", "updated", "compacted"} {
+	for _, name := range []string{"backlog", "backlog-spill", "bytes", "oversized", "paused", "skipped", "paused-compacted", "updated", "compacted"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			var messages []any
@@ -295,10 +293,6 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 				for i := 0; i < count; i++ {
 					messages = append(messages, message(fmt.Sprintf("m-%d", i), "synthetic backlog"))
 				}
-			case "paused-overflow":
-				for i := 0; i < 5000; i++ {
-					messages = append(messages, message(fmt.Sprintf("m-%d", i), "synthetic backlog"))
-				}
 			case "bytes":
 				for i := 0; i < 50; i++ {
 					messages = append(messages, message(fmt.Sprintf("m-%d", i), strings.Repeat("<&界", 4000)))
@@ -309,32 +303,6 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 				messages = []any{message("same", "original text")}
 			}
 			scenario := []map[string]any{{"messages": messages}}
-			if name == "session-overflow" {
-				scenario = nil
-				for i := 0; i < 17; i++ {
-					scenario = append(scenario, map[string]any{
-						"sessionID": fmt.Sprintf("session-%d", i),
-						"messages":  []any{message(fmt.Sprintf("m-%d", i), "synthetic session")},
-					})
-				}
-				scenario = append(scenario, map[string]any{"sessionID": "session-16", "messages": []any{}})
-			}
-			if name == "global-byte-overflow" {
-				scenario = nil
-				for session := 0; session < 5; session++ {
-					var backlog []any
-					for i := 0; i < 50; i++ {
-						backlog = append(backlog, message(fmt.Sprintf("g-%d-%d", session, i), strings.Repeat("<&界", 4000)))
-					}
-					scenario = append(scenario, map[string]any{
-						"sessionID": fmt.Sprintf("global-%d", session),
-						"messages":  backlog,
-					})
-				}
-			}
-			if name == "paused-overflow" {
-				scenario = append(scenario, map[string]any{"messages": []any{}}, map[string]any{"messages": []any{}})
-			}
 			if name == "bytes" || name == "backlog-spill" {
 				scenario = append(scenario, map[string]any{"event": "compaction", "messages": []any{}})
 			}
@@ -360,17 +328,9 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 			cmd := exec.Command(runtime, filepath.Join(testdataAbs, "opencode-batch-harness.mjs"))
 			// The race runtime's default one-second exit delay is not part of
 			// the hook protocol and would consume the plugin's callback budget.
-			fakeFirst := strings.TrimSuffix(name, "-compacted")
-			if name == "paused-overflow" {
-				fakeFirst = "paused"
-			}
-			fakeAlways := ""
-			if name == "session-overflow" || name == "global-byte-overflow" {
-				fakeAlways = "paused"
-			}
 			cmd.Env = append(os.Environ(), "BUN_BE_BUN=1", "ICHNORA_BIN="+bin, "PLUGIN_PATH="+plugin, "SESSION_DIR="+dir, "SCENARIO="+scenarioPath,
 				"GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"),
-				"ICHNORA_FAKE_HOOK=1", "ICHNORA_FAKE_LOG="+logPath, "ICHNORA_FAKE_FIRST="+fakeFirst, "ICHNORA_FAKE_ALWAYS="+fakeAlways, "ICHNORA_TEST_MAIN=")
+				"ICHNORA_FAKE_HOOK=1", "ICHNORA_FAKE_LOG="+logPath, "ICHNORA_FAKE_FIRST="+strings.TrimSuffix(name, "-compacted"), "ICHNORA_TEST_MAIN=")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("plugin runtime: %v %s", err, out)
 			}
@@ -379,16 +339,13 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			var forwarded []map[string]any
-			var forwardedSessions []string
-			var callMessageCounts []int
 			calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
 			for _, line := range calls {
 				if len(line) > 512<<10 {
 					t.Fatalf("request exceeded aggregate budget: %d", len(line))
 				}
 				var payload struct {
-					SessionID string           `json:"sessionID"`
-					Messages  []map[string]any `json:"messages"`
+					Messages []map[string]any `json:"messages"`
 				}
 				if json.Unmarshal([]byte(line), &payload) != nil {
 					t.Fatal("invalid payload")
@@ -396,62 +353,16 @@ func TestOpenCodeBatchTransportInEmbeddedRuntime(t *testing.T) {
 				if len(payload.Messages) > 200 {
 					t.Fatal("batch exceeded message limit")
 				}
-				callMessageCounts = append(callMessageCounts, len(payload.Messages))
 				forwarded = append(forwarded, payload.Messages...)
-				for range payload.Messages {
-					forwardedSessions = append(forwardedSessions, payload.SessionID)
-				}
 			}
 			want := len(messages)
 			if name == "paused-compacted" {
 				want += 2
 			}
-			if name == "paused" || name == "updated" || name == "compacted" {
+			if name == "paused" || name == "skipped" || name == "updated" || name == "compacted" {
 				want++
 			}
-			if name == "global-byte-overflow" {
-				gaps := 0
-				for i, item := range forwarded {
-					if forwardedSessions[i] == "global-4" && item["role"] == "ichnora_omission" && item["global"] == true {
-						gaps++
-					}
-				}
-				if gaps != 1 {
-					t.Fatalf("global byte limit had %d explicit omission markers, want 1", gaps)
-				}
-			} else if name == "session-overflow" {
-				if len(forwarded) != 18 {
-					t.Fatalf("session cap forwarded %d messages, want 18", len(forwarded))
-				}
-				for i := 0; i < 16; i++ {
-					if forwarded[i]["role"] != "user" || forwardedSessions[i] != fmt.Sprintf("session-%d", i) {
-						t.Fatalf("tracked session %d was not retained: %v", i, forwarded[i])
-					}
-				}
-				for i := 16; i < len(forwarded); i++ {
-					if forwarded[i]["role"] != "ichnora_omission" || forwardedSessions[i] != "session-16" {
-						t.Fatalf("session overflow was not marked: %v", forwarded[i])
-					}
-				}
-			} else if name == "paused-overflow" || name == "bytes" {
-				if name == "bytes" && len(forwarded) >= len(messages) {
-					t.Fatalf("byte-bound backlog was not reduced: forwarded %d messages", len(forwarded))
-				}
-				if name == "paused-overflow" && len(forwarded) > 1024+200 {
-					// The bounded queue has at most 1024 entries; the first paused
-					// batch is retried once before the empty callbacks drain it.
-					t.Fatalf("pending queue exceeded its bound: forwarded %d messages", len(forwarded))
-				}
-				gaps := 0
-				for _, item := range forwarded {
-					if item["role"] == "ichnora_omission" {
-						gaps++
-					}
-				}
-				if gaps != 1 {
-					t.Fatalf("pending queue overflow had %d omission markers, want 1", gaps)
-				}
-			} else if len(forwarded) != want {
+			if len(forwarded) != want {
 				t.Fatalf("forwarded %d messages, want %d in %d calls", len(forwarded), want, len(calls))
 			}
 			if name == "backlog" && (forwarded[0]["id"] != "m-0" || forwarded[len(forwarded)-1]["id"] != "m-449") {

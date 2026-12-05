@@ -161,7 +161,7 @@ func TestRestoreInterruptedPreparationCanRestartAndRetry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		lock, err := prepareState(cfg)
+		_, lock, err := prepareState(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

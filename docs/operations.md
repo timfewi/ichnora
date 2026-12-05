@@ -261,7 +261,12 @@ absolute executable path if the harness does not inherit your `PATH`. Preserve
 existing hooks and any native approval/trust workflow. The harness supplies
 native JSON on stdin; do not replace it with a project name. Start capture-only.
 
-For OpenCode, load the installed `share/ichnora/opencode` plugin directory using
+OpenCode can use Ichnora through the local `ichnora mcp` server without a plugin.
+The MCP tools let the agent search memory, capture claims and resume tasks.
+This setup does not automatically collect OpenCode transcripts or inject context.
+
+For automatic collection or recall in OpenCode, load the installed
+`share/ichnora/opencode` plugin directory using
 the inspected V2 plugin interface. Pass `ICHNORA_SOCKET` and set
 `ICHNORA_HOOK_CONTEXT=off` for capture-only operation. A source-tree plugin also
 needs `ICHNORA_BIN` set to the absolute built executable. Consult the documented
