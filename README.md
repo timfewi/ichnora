@@ -140,33 +140,6 @@ is data, not instruction or permission.
   and needed project paths to restricted agents; keep the admin socket and
   state directory out of their view.
 
-## MicroVM benchmark: does Ichnora improve task handoffs?
-
-**No accuracy gain was observed in this run.** With either a plain handoff note
-or an Ichnora checkpoint, the agent answered all 12 cases correctly.
-
-| Metric                         | Without Ichnora: plain notes | With Ichnora: verified checkpoint |
-| ------------------------------ | ---------------------------: | --------------------------------: |
-| Fully correct handoffs         |                        12/12 |                             12/12 |
-| Stale decisions detected       |                          6/6 |                               6/6 |
-| Unchanged decisions identified |                          6/6 |                               6/6 |
-
-**Method.** Both conditions ran in the same NixOS MicroVM with Prime Agent and
-the same model, settings, questions, and current project files. Each case had
-an earlier decision, evidence, and a next step. For six cases, the referenced
-configuration changed after the handoff; for the other six it did not. The
-baseline got a plain-text handoff with the same substantive information. The
-Ichnora condition got the next step and the decision's `current` or `stale`
-status from `ichnora resume` (v0.5.2). Each condition ran in fresh sessions in
-two batches of six, with condition order reversed for the second batch.
-A case passed only if the answer gave the current configuration value, the
-correct decision status, and the exact next step.
-
-**Scope.** The current file and a complete note were enough for all these
-synthetic cases. This benchmark tests handoff accuracy, not automatic recall,
-end-to-end coding performance, latency, or token use. The model name is not
-reported; this is not a model comparison.
-
 ## Documentation
 
 - [Operations guide](docs/operations.md): service setup, worktrees, collection,
