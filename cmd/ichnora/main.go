@@ -36,7 +36,7 @@ Agent commands (agent socket):
   update ID               --status disputed|invalidated --reason TEXT
   task list|create|checkpoint|transition   (see docs/contract.md)
   resume TASK_ID          working context of an explicitly selected task
-  status                  health, scope, storage and adapter coverage
+  status                  health, scope, storage and observed adapter coverage (--detail adds declarations)
   hook claude|codex|opencode   native hook adapter (payload on stdin)
   mcp                     stdio MCP bridge (--role reader|reader,capture)
 
@@ -295,10 +295,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return call(false, "resume", contract.ResumeRequest{TaskID: pos[0], MaxBytes: c.maxBytes, Session: sessionHint()})
 	case "status":
+		var detail bool
+		fs.BoolVar(&detail, "detail", false, "also report static adapter declarations")
 		if _, ok := parse(); !ok {
 			return 2
 		}
-		return call(false, "status", contract.StatusRequest{MaxBytes: c.maxBytes})
+		return call(false, "status", contract.StatusRequest{MaxBytes: c.maxBytes, Detail: detail})
 	case "hook":
 		var noContext bool
 		fs.BoolVar(&noContext, "no-context", false, "capture only; never inject context (native memory owns recall)")

@@ -128,3 +128,12 @@ func TestAdvertisedValues(t *testing.T) {
 		}
 	}
 }
+
+// The bridge fills in the session hint, so no tool advertises it.
+func TestSchemasHideClientSetSession(t *testing.T) {
+	for name, s := range map[string]*jsonschema.Schema{"search": searchSchema(), "capture": captureSchema(), "task": taskSchema()} {
+		if _, ok := s.Properties["session"]; ok {
+			t.Errorf("%s schema advertises session", name)
+		}
+	}
+}

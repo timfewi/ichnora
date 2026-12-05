@@ -147,10 +147,12 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 			n, _ := coverage(terms, text)
 			pv, trunc := preview(text)
 			item := contract.Item{ID: id, Group: "source", Kind: "turn", Preview: pv, Truncated: trunc || truncated,
-				Status: "observed", Applicability: "historical", Reasons: []string{"terms matched: " + itoa(n) + "/" + itoa(len(terms)),
-					"historical session record; not validated as current"},
-				Provenance: contract.Provenance{Origin: "ingest:" + harness + " " + session, CreatedAt: at, EventTime: at,
+				Status: "observed", Applicability: "historical", Reasons: []string{"historical session record; not validated as current"},
+				Provenance: contract.Provenance{Origin: "ingest:" + harness + " " + session, CreatedAt: contract.Seconds(at),
 					Support: 1, SourceDigest: digest}}
+			if n < len(terms) {
+				item.Reasons = append([]string{"terms matched: " + itoa(n) + "/" + itoa(len(terms))}, item.Reasons...)
+			}
 			for _, nb := range []string{prev, next} {
 				if nb != "" {
 					item.Neighbors = append(item.Neighbors, nb)

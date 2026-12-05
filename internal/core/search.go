@@ -560,11 +560,11 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		}
 		var alts []string
 		_ = json.Unmarshal([]byte(c.claimAlternatives(ctx, db, id)), &alts)
-		data := map[string]any{"kind": cl.Kind, "title": cl.Title, "body": cl.Body, "rationale": cl.Rationale,
+		data := withoutEmpty(map[string]any{"kind": cl.Kind, "title": cl.Title, "body": cl.Body, "rationale": cl.Rationale,
 			"alternatives": alts, "task_id": cl.Task, "status_reason": cl.Reason, "replaced_by": cl.SupersededBy,
 			"conflicts_with": conflicts, "refs": outRefs, "independent_support": len(roots), "derivation": cl.Transform,
-			"provenance": map[string]string{"origin": originLabel(cl.Origin), "created_at": cl.Created, "event_time": cl.EventTime,
-				"validated_at": cl.Validated, "expires_at": cl.Expires}}
+			"provenance": withoutEmpty(map[string]any{"origin": originLabel(cl.Origin), "created_at": contract.Seconds(cl.Created),
+				"event_time": contract.Seconds(cl.EventTime), "validated_at": contract.Seconds(cl.Validated), "expires_at": cl.Expires})})
 		if cl.Project != s.ProjectID {
 			data["shared_from"] = "another project"
 		} else if cl.Worktree != s.Worktree {
@@ -648,6 +648,25 @@ func (c *Core) claimAlternatives(ctx context.Context, q querier, id string) stri
 	var a string
 	_ = q.QueryRowContext(ctx, `SELECT alternatives FROM claims WHERE id = ?`, id).Scan(&a)
 	return a
+}
+
+// withoutEmpty drops absent values, so a record lists only what it holds.
+func withoutEmpty(m map[string]any) map[string]any {
+	for k, v := range m {
+		switch x := v.(type) {
+		case nil:
+			delete(m, k)
+		case string:
+			if x == "" {
+				delete(m, k)
+			}
+		case []string:
+			if len(x) == 0 {
+				delete(m, k)
+			}
+		}
+	}
+	return m
 }
 
 func raw(v any) json.RawMessage {

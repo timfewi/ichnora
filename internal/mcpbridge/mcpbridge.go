@@ -75,8 +75,15 @@ func enum(parent *jsonschema.Schema, name string, values ...string) {
 	}
 }
 
+// clientSet removes properties the bridge fills in itself, so agents neither
+// pay for nor try to supply them.
+func clientSet(s *jsonschema.Schema) *jsonschema.Schema {
+	delete(s.Properties, "session")
+	return s
+}
+
 func searchSchema() *jsonschema.Schema {
-	s := schema[contract.SearchRequest]()
+	s := clientSet(schema[contract.SearchRequest]())
 	enum(s, "view", "working", "history", "all", "review")
 	allow(s.Properties["kinds"].Items, "observation", "decision", "summary", "note", "source")
 	budget := s.Properties["max_bytes"]
@@ -89,7 +96,7 @@ func searchSchema() *jsonschema.Schema {
 }
 
 func captureSchema() *jsonschema.Schema {
-	s := schema[contract.CaptureRequest]()
+	s := clientSet(schema[contract.CaptureRequest]())
 	claim := s.Properties["claims"].Items
 	enum(claim, "kind", "observation", "decision", "summary", "note")
 	enum(claim, "status", "observed", "inferred")
@@ -105,7 +112,7 @@ func updateSchema() *jsonschema.Schema {
 }
 
 func taskSchema() *jsonschema.Schema {
-	s := schema[TaskInput]()
+	s := clientSet(schema[TaskInput]())
 	enum(s, "action", "list", "create", "checkpoint", "transition", "resume")
 	enum(s, "to", "active", "blocked", "completed", "cancelled", "reopened")
 	enum(s.Properties["checkpoint"].Properties["verification"].Items, "outcome", "passed", "failed", "skipped")
@@ -166,7 +173,7 @@ func Server(version string, client server.Client, hint func() *contract.SessionH
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SimRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "sim", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_status", Description: "Call with {} to check this MCP bridge's project before searching. A null result.scope and its scope_gap explain an unresolved working directory. Also reports service health, storage, environment and adapter coverage."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_status", Description: "Call with {} to check this MCP bridge's project before searching. A null result.scope and its scope_gap explain an unresolved working directory. Also reports service health, storage, environment and observed adapter coverage; detail adds static adapter declarations."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.StatusRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "status", in)
 		})

@@ -157,6 +157,15 @@ func EncodeError(op string, e *Error) []byte {
 	return out
 }
 
+// Seconds shortens a stored TimeFormat timestamp to whole seconds for output.
+// Storage keeps full precision for ordering; other values pass unchanged.
+func Seconds(s string) string {
+	if len(s) == len("2006-01-02T15:04:05.000000000Z") && s[19] == '.' && s[len(s)-1] == 'Z' {
+		return s[:19] + "Z"
+	}
+	return s
+}
+
 // Truncate cuts s to at most n bytes at a UTF-8 boundary.
 func Truncate(s string, n int) (string, bool) {
 	if len(s) <= n {

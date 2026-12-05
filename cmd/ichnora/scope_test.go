@@ -309,6 +309,7 @@ func TestBudgetsAcrossOperations(t *testing.T) {
 		append([]string{"read"}, ids...),
 		{"evidence", ids[0]},
 		{"resume", task.Task.ID},
+		{"status", "--detail"},
 		{"status"},
 	} {
 		for _, budget := range []string{"1024", "1500", "4096"} {
@@ -316,7 +317,8 @@ func TestBudgetsAcrossOperations(t *testing.T) {
 			if len(r.Raw) > atoiT(budget) || !json.Valid([]byte(r.Raw)) {
 				t.Fatalf("%s at %s: %d bytes", args[0], budget, len(r.Raw))
 			}
-			if budget == "1024" && strings.Contains(r.Raw, `"complete":true`) && args[0] != "evidence" {
+			// The default status fits the minimum budget; --detail must trim.
+			if budget == "1024" && strings.Contains(r.Raw, `"complete":true`) && args[0] != "evidence" && len(args) > 1 {
 				t.Fatalf("%s at 1024 claims completeness: %s", args[0], r.Raw)
 			}
 		}

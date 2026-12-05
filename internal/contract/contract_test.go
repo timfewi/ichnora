@@ -74,3 +74,15 @@ func TestEncodeTrimsLargeResumeResult(t *testing.T) {
 		t.Fatalf("expected more than 4096 trimmed lines and an incomplete result: omitted=%d complete=%t", res.Omitted, res.Complete)
 	}
 }
+
+func TestSecondsShortensStoredTimes(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-12-05T22:36:20.527415550Z": "2026-12-05T22:36:20Z",
+		"2026-12-05T22:36:20Z":           "2026-12-05T22:36:20Z",
+		"":                               "",
+	} {
+		if got := Seconds(in); got != want {
+			t.Errorf("Seconds(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -30,7 +30,11 @@ func planRecall(question, initial string, visible []contract.Item) (lookup contr
 		if item.Group != "working" || item.Truncated {
 			continue
 		}
-		matches := namedTarget.FindAllStringSubmatch(item.Preview, 2)
+		text := item.Preview
+		if text == "" {
+			text = item.Title
+		}
+		matches := namedTarget.FindAllStringSubmatch(text, 2)
 		if len(matches) == 0 {
 			continue
 		}
