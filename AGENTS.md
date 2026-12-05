@@ -3,12 +3,12 @@
 Ichnora is a local memory service for coding agents: one Go executable
 (service, CLI, MCP bridge, hook adapter) over SQLite/FTS5.
 
-- Start with [README.md](README.md) and [docs/operations.md](docs/operations.md).
-  Design decisions live in [docs/architecture.md](docs/architecture.md), the
-  versioned contract in [docs/contract.md](docs/contract.md), native-interface
-  evidence in [docs/adapters.md](docs/adapters.md), and scenario coverage in
-  [docs/acceptance.md](docs/acceptance.md). Keep these accurate rather than
-  appending local deployment or verification reports.
+- Read only the sections the task needs. Use the [README](README.md) for an
+  overview, [operations](docs/operations.md) for setup and maintenance,
+  [architecture](docs/architecture.md) for design, the [contract](docs/contract.md)
+  for interfaces, [adapters](docs/adapters.md) for native hooks, and
+  [acceptance](docs/acceptance.md) for test coverage. Keep local deployment and
+  verification reports out of these documents.
 - Read the [Tabula source map](.tabula/ENTRY.md) before editing. When changing a
   card or cited source, run `tabula check .` if Tabula is installed. Review and
   correct affected explanations before `tabula update .`, then check again.
@@ -23,10 +23,11 @@ Ichnora is a local memory service for coding agents: one Go executable
 - Collection, automatic recall and historical imports require explicit opt-in.
   Preserve project scope, evidence provenance and the distinction between
   application roles and same-UID isolation.
-- Before the first project memory lookup in a session, or after switching
-  projects or reconnecting the MCP bridge, call `memory_status({})`. Search
-  only if `result.scope` identifies the intended project. Otherwise use the
-  checkout or an explicitly requested source. Omit `max_bytes` for the default.
+- Skip recall for self-contained tasks. Before the first needed lookup in a
+  session or after switching projects or worktrees or reconnecting the MCP
+  bridge, call `memory_status({})`. Proceed only if `result.scope` matches the
+  intended project and worktree. Otherwise use the checkout or an explicitly
+  requested source.
 - Tests use synthetic fixtures only. Never import real sessions, read native
   transcript directories or put runtime databases, raw sessions, measurements,
   deployment identities or credentials in Git or the Nix store.

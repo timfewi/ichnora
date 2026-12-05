@@ -1,6 +1,6 @@
 ---
 name: ichnora-memory
-description: Use when Ichnora memory tools (memory_*) are available and you start or resume work in a project, settle a decision or verified finding, pause a task for a later session, or retry a recurring fault.
+description: Use when Ichnora memory tools (memory_*) are available and prior project decisions or unfinished work matter, or when recording a verified finding, a task checkpoint, or a recurring trial.
 ---
 
 # Keep project memory verifiable
@@ -10,11 +10,15 @@ lead is not a fact until current source or live state confirms it.
 
 ## Recall
 
-Call `memory_status({})` once per session and continue only if
-`result.scope.project` is the intended project. List tasks with `memory_task`
-and `resume` the one that matches the request. Search before changing course:
-`working` items are validated now; leads, sources and history are not. Run
-`memory_evidence` on a claim before relying on it.
+Skip recall for self-contained tasks. Before the first needed lookup, or
+when switching projects or worktrees or reconnecting the bridge, call
+`memory_status({})` and check `result.scope` against the intended project
+and worktree.
+
+To continue work, resume the selected task. List tasks only if its ID is
+unknown. For prior decisions or findings, search with a focused query and a
+small limit. Only items in the `working` group are currently applicable by
+their declared checks. Inspect `memory_evidence` before relying on a claim.
 
 ## Record
 
