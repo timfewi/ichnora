@@ -24,7 +24,10 @@ type RetentionResult struct {
 	Erasure    string         `json:"erasure"`
 }
 
-const erasureNote = "Rows, FTS entries and WAL frames are removed and freed pages zeroed (secure_delete). Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed. Tombstones stop replays from re-importing deleted sessions."
+const (
+	erasureNote              = "Rows, FTS entries and WAL frames are removed and freed pages zeroed (secure_delete). Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed. Tombstones stop replays from re-importing deleted sessions."
+	erasureCheckpointPending = "Rows and FTS entries were deleted and freed database pages zeroed (secure_delete), but the WAL checkpoint did not complete; deleted content may remain in the WAL until it succeeds. Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed. Tombstones stop replays from re-importing deleted sessions."
+)
 
 type selection struct {
 	claims, sessions []string
@@ -354,6 +357,7 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 	out.Applied = true
 	if err := c.store.Checkpoint(ctx); err != nil {
 		c.log.Warn("wal checkpoint after deletion failed", "error_type", errorType(err))
+		out.Erasure = erasureCheckpointPending
 	}
 	return out, nil
 }
@@ -387,7 +391,7 @@ func (c *Core) importTarget(ctx context.Context, harness, path string) (ImportSe
 		return out, Scope{}, "", nil
 	}
 	adapter := ingest.ForHarness(harness)
-	lines, _, err := ingest.Increment(ingest.Cursor{Path: resolved}, 1<<20, int(c.cfg.Limits.LineBytes))
+	lines, _, err := ingest.IncrementFinal(ingest.Cursor{Path: resolved}, 1<<20, int(c.cfg.Limits.LineBytes))
 	if err != nil {
 		out.Decision = "denied: unreadable"
 		return out, Scope{}, "", nil
@@ -488,18 +492,30 @@ func (c *Core) Import(ctx context.Context, caller Caller, req contract.AdminRequ
 		if sessionID == "" {
 			continue
 		}
-		// Bounded increments until the file is consumed.
+		// Bounded increments until the file is consumed. Historical files may
+		// end with a complete JSONL record that has no final newline.
+		complete := false
 		for i := 0; i < 256; i++ {
-			n, err := c.ingestFile(ctx, req.Harness, adapter, t.scope, sessionID, t.path)
+			n, err := c.ingestFile(ctx, req.Harness, adapter, t.scope, sessionID, t.path, ingestOptions{finishAtEOF: true})
 			if err != nil {
 				return out, err
 			}
 			sess.Ingested += n
 			var offset int64
-			_ = c.store.Read().QueryRowContext(ctx, `SELECT offset FROM cursors WHERE session_id = ? AND path = ?`, sessionID, t.path).Scan(&offset)
-			if st, err := osStat(t.path); err != nil || offset >= st {
+			if err := c.store.Read().QueryRowContext(ctx, `SELECT offset FROM cursors WHERE session_id = ? AND path = ?`, sessionID, t.path).Scan(&offset); err != nil {
+				return out, err
+			}
+			st, err := osStat(t.path)
+			if err != nil {
+				return out, contract.Errf(contract.CodePolicyDenied, "transcript cannot be verified after import")
+			}
+			if offset >= st {
+				complete = true
 				break
 			}
+		}
+		if !complete {
+			return out, contract.Errf(contract.CodeInvalid, "historical import reached its per-request limit; preview and apply again to continue from the saved cursor")
 		}
 	}
 	out.Applied = true
@@ -548,7 +564,7 @@ func (c *Core) Reconcile(ctx context.Context, caller Caller) (ReconcileResult, e
 			out.Skipped++
 			continue
 		}
-		n, err := c.ingestFile(ctx, k.harness, ingest.ForHarness(k.harness), s, k.session, k.path)
+		n, err := c.ingestFile(ctx, k.harness, ingest.ForHarness(k.harness), s, k.session, k.path, ingestOptions{requireCollection: true})
 		if err != nil {
 			out.Skipped++
 			continue

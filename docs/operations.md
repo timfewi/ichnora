@@ -261,7 +261,12 @@ absolute executable path if the harness does not inherit your `PATH`. Preserve
 existing hooks and any native approval/trust workflow. The harness supplies
 native JSON on stdin; do not replace it with a project name. Start capture-only.
 
-For OpenCode, load the installed `share/ichnora/opencode` plugin directory using
+OpenCode can use Ichnora through the local `ichnora mcp` server without a plugin.
+The MCP tools let the agent search memory, capture claims and resume tasks.
+This setup does not automatically collect OpenCode transcripts or inject context.
+
+For automatic collection or recall in OpenCode, load the installed
+`share/ichnora/opencode` plugin directory using
 the inspected V2 plugin interface. Pass `ICHNORA_SOCKET` and set
 `ICHNORA_HOOK_CONTEXT=off` for capture-only operation. A source-tree plugin also
 needs `ICHNORA_BIN` set to the absolute built executable. Consult the documented
@@ -295,7 +300,10 @@ ichnora retention apply --selector session --target SESSION_ID --confirm TOKEN
 
 Replace `TOKEN` with the corresponding preview's confirmation token and
 `SESSION_ID` with an actual `ses_...` identifier. Review affected records before
-applying; changes can invalidate a token. `reconcile` advances known transcript
+applying; changes can invalidate a token. If an import reaches its bounded
+per-request read limit, it returns an error instead of claiming completion; run
+preview and apply again to continue from its saved cursor. A stable final JSONL
+record without a newline is included. `reconcile` advances known transcript
 cursors; it is not a blanket historical scan. Automatic retention is disabled.
 
 To forget a claim together with its linked restatements, use
@@ -305,7 +313,9 @@ follows claim-support links within the target's project and accepts up to
 1,000 claims. A summary drawing on several sources is selected in full.
 Unrelated claims survive. Direct derivatives in other projects are reported
 as losing support and keep their text. Free-text copies without links,
-checkpoints, source files and backups require separate review. Use the
+checkpoints, source files and backups require separate review. A failed WAL
+checkpoint is reported in the apply result; logical deletion stays committed,
+but deleted content may remain in the WAL until checkpoint succeeds. Use the
 single-claim selector when historical derivatives should remain readable.
 
 ## Backup and restore

@@ -51,11 +51,22 @@ type Line struct {
 }
 
 // Increment reads complete lines after the cursor, with at most maxBytes plus
-// one byte of lookahead. maxLine is capped at maxBytes so a configured line
-// limit cannot prevent progress. A trailing line without a newline is a partial
-// write and stays unread. A replaced or truncated file restarts from zero;
-// event identities make the re-read idempotent.
+// one byte of lookahead. A trailing line without a newline stays unread because
+// a live transcript may still be appending it.
 func Increment(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
+	return increment(cur, maxBytes, maxLine, false)
+}
+
+// IncrementFinal includes a final unterminated record when the file is stable
+// through EOF. It is for explicit historical imports, not live collection.
+func IncrementFinal(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) {
+	return increment(cur, maxBytes, maxLine, true)
+}
+
+// increment caps lines and cannot let an oversized line prevent progress. A
+// replaced or truncated file restarts from zero; event identities make the
+// re-read idempotent.
+func increment(cur Cursor, maxBytes int64, maxLine int, finishAtEOF bool) ([]Line, Cursor, error) {
 	if maxBytes <= 0 || maxBytes >= int64(int(^uint(0)>>1)) || maxLine <= 0 {
 		return nil, cur, errors.New("transcript read limits must be positive and fit in memory")
 	}
@@ -83,7 +94,8 @@ func Increment(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) 
 		}
 		next.Device, next.Inode = dev, ino
 	}
-	if _, err := f.Seek(next.Offset, io.SeekStart); err != nil {
+	readStart := next.Offset
+	if _, err := f.Seek(readStart, io.SeekStart); err != nil {
 		return nil, cur, err
 	}
 	// The extra byte distinguishes a complete line exactly at the limit from
@@ -94,6 +106,11 @@ func Increment(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) 
 		return nil, cur, err
 	}
 	buf = buf[:n]
+	stableEOF := false
+	if finishAtEOF && readStart+int64(n) >= st.Size() {
+		after, statErr := f.Stat()
+		stableEOF = statErr == nil && after.Size() == st.Size() && after.ModTime().Equal(st.ModTime())
+	}
 	var lines []Line
 	pos := 0
 	for pos < len(buf) {
@@ -105,6 +122,16 @@ func Increment(cur Cursor, maxBytes int64, maxLine int) ([]Line, Cursor, error) 
 					next.Oversized++
 				}
 				next.Skipping = true
+				pos = len(buf)
+			} else if stableEOF && len(buf) > pos {
+				data := buf[pos:]
+				start := readStart + int64(pos)
+				next.LineNo++
+				if len(data) > maxLine {
+					next.Oversized++
+				} else if len(bytes.TrimSpace(data)) > 0 {
+					lines = append(lines, Line{No: next.LineNo, Offset: start, Data: data})
+				}
 				pos = len(buf)
 			}
 			break

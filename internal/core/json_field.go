@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"os"
 	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -71,13 +70,9 @@ func (c *Core) readDocument(root, path string) jsonDocument {
 	if root == "" {
 		return jsonDocument{}
 	}
-	absolute, err := c.pol.Source(root, path)
+	file, err := c.pol.OpenSource(root, path)
 	if err != nil {
 		return jsonDocument{err: err}
-	}
-	file, err := os.Open(absolute)
-	if err != nil {
-		return jsonDocument{}
 	}
 	defer file.Close()
 	const limit = 1 << 20

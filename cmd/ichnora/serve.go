@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -24,32 +23,54 @@ import (
 const dbName = "ichnora.db"
 
 // prepareState creates the private state directory and takes its exclusive
-// lock, shared by the service and offline maintenance.
-func prepareState(cfg config.Config) (*os.File, error) {
+// lock, shared by the service and offline maintenance. The returned path is
+// the canonical directory that was validated and locked.
+func prepareState(cfg config.Config) (string, *os.File, error) {
 	dir := filepath.Clean(cfg.StateDir)
-	if strings.HasPrefix(dir, "/nix/store") {
-		return nil, errors.New("state directory must be outside the Nix store")
+	if !filepath.IsAbs(dir) {
+		return "", nil, errors.New("state directory must be absolute")
+	}
+	if policy.Within("/nix/store", dir) {
+		return "", nil, errors.New("state directory must be outside the Nix store")
 	}
 	for _, w := range cfg.WorkspaceRoots {
-		if policy.Within(filepath.Clean(w), dir) {
-			return nil, errors.New("state directory must be outside the workspace roots")
+		w = filepath.Clean(w)
+		if policy.Within(w, dir) || policy.Within(dir, w) {
+			return "", nil, errors.New("state directory must be outside the workspace roots")
 		}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, err
+		return "", nil, err
+	}
+	if policy.Within("/nix/store", resolved) {
+		return "", nil, errors.New("state directory must be outside the Nix store")
+	}
+	for _, w := range cfg.WorkspaceRoots {
+		if canonical, err := filepath.EvalSymlinks(w); err == nil {
+			w = canonical
+		} else {
+			w = filepath.Clean(w)
+		}
+		if policy.Within(w, resolved) || policy.Within(resolved, w) {
+			return "", nil, errors.New("state directory must be outside the workspace roots")
+		}
+	}
+	if err := os.Chmod(resolved, 0o700); err != nil {
+		return "", nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(resolved, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", nil, err
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
-		return nil, errors.New("the state directory is locked by a running service or maintenance command")
+		return "", nil, errors.New("the state directory is locked by a running service or maintenance command")
 	}
-	return lock, nil
+	return resolved, lock, nil
 }
 
 func serve(configPath string, stderr io.Writer) int {
@@ -71,11 +92,12 @@ func serve(configPath string, stderr io.Writer) int {
 // runService owns the state lock, database and sockets until ctx ends.
 // ready, if set, is closed once both sockets accept connections.
 func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready chan<- struct{}) error {
-	lock, err := prepareState(cfg)
+	stateDir, lock, err := prepareState(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	cfg.StateDir = stateDir
 	if err := checkRestoreState(cfg.StateDir); err != nil {
 		return err
 	}

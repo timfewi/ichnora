@@ -448,9 +448,57 @@ func Verify(ctx context.Context, path string) (int, error) {
 	if err := db.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&v); err != nil {
 		return 0, errors.New("not an Ichnora database")
 	}
-	entries, _ := fs.ReadDir(migrations, "migrations")
+	entries, err := fs.ReadDir(migrations, "migrations")
+	if err != nil {
+		return 0, err
+	}
 	if v > len(entries) {
 		return v, ErrNewerSchema
+	}
+	if v == 0 {
+		return 0, errors.New("not an Ichnora database")
+	}
+	rows, err := db.QueryContext(ctx, `SELECT version, name FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return 0, errors.New("not an Ichnora database")
+	}
+	defer rows.Close()
+	version := 0
+	for rows.Next() {
+		var applied int
+		var name string
+		if err := rows.Scan(&applied, &name); err != nil {
+			return 0, errors.New("not an Ichnora database")
+		}
+		if applied != version+1 || applied > len(entries) || name != entries[applied-1].Name() {
+			return 0, errors.New("not an Ichnora database")
+		}
+		version = applied
+	}
+	if err := rows.Err(); err != nil || version != v {
+		return 0, errors.New("not an Ichnora database")
+	}
+	// The migration ledger alone is not enough to identify a store. A valid
+	// ledger on an otherwise empty SQLite file would let Open bootstrap a new,
+	// empty store during restore.
+	var generation string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'generation'`).Scan(&generation); err != nil {
+		return 0, errors.New("not an Ichnora database")
+	}
+	for _, query := range []string{
+		`SELECT id, name FROM projects LIMIT 0`,
+		`SELECT path, project_id FROM roots LIMIT 0`,
+		`SELECT id, project_id, title FROM tasks LIMIT 0`,
+		`SELECT id, harness, native_id FROM sessions LIMIT 0`,
+		`SELECT id, session_id, native_id FROM events LIMIT 0`,
+		`SELECT id, session_id FROM turns LIMIT 0`,
+		`SELECT id, project_id, title FROM claims LIMIT 0`,
+	} {
+		rows, err := db.QueryContext(ctx, query)
+		if err != nil {
+			return 0, errors.New("not an Ichnora database")
+		}
+		rows.Close()
 	}
 	return v, nil
 }

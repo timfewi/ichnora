@@ -169,11 +169,11 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			return out, err
 		}
 		if req.ProgressRef != "" {
-			abs, err := c.pol.Source(s.Root, req.ProgressRef)
+			file, err := c.pol.OpenSource(s.Root, req.ProgressRef)
 			if err != nil {
 				return out, err
 			}
-			d, err := digestFile(abs)
+			d, err := digestFile(file)
 			if err != nil {
 				return out, contract.Errf(contract.CodeInvalid, "progress file cannot be digested")
 			}
@@ -181,6 +181,9 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 		}
 	}
 	err = c.write(ctx, func(tx *sql.Tx) error {
+		if err := c.checkCapacity(); err != nil {
+			return err
+		}
 		session, child := c.sessionInfo(ctx, tx, s, req.Session)
 		origin := mustJSON(map[string]string{"role": "capture", "session": session})
 		if req.Checkpoint != nil {
