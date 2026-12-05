@@ -43,6 +43,29 @@ type boundary struct {
 	context     string // "", "index" or "resume"
 }
 
+type ingestOptions struct {
+	requireCollection bool
+	finishAtEOF       bool
+}
+
+func collectionEnabled(ctx context.Context, q querier, project string) (bool, error) {
+	var enabled bool
+	err := q.QueryRowContext(ctx, `SELECT enrolled = 1 AND collect = 1 FROM projects WHERE id = ?`, project).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return enabled, err
+}
+
+func recallEnabled(ctx context.Context, q querier, project string) (bool, error) {
+	var enabled bool
+	err := q.QueryRowContext(ctx, `SELECT enrolled = 1 AND recall = 1 FROM projects WHERE id = ?`, project).Scan(&enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return enabled, err
+}
+
 func boundaryOf(harness string, p hookPayload) (boundary, error) {
 	if harness == "opencode" {
 		switch p.OCEvent {
@@ -126,6 +149,9 @@ func (c *Core) Hook(ctx context.Context, caller Caller, req contract.HookRequest
 		out.Skipped = "project has neither collection nor recall enabled"
 		return out, nil
 	}
+	if req.Harness == "opencode" && !s.Collect {
+		out.Skipped = "OpenCode collection is disabled for this project; messages were not recorded"
+	}
 	native := p.SessionID
 	if req.Harness == "opencode" && p.OCParent != "" {
 		b.label = "child:" + b.label
@@ -139,22 +165,45 @@ func (c *Core) Hook(ctx context.Context, caller Caller, req contract.HookRequest
 			return out, err
 		}
 		out.Recorded = recorded
-		if sessionID != "" {
+		if sessionID == "" {
+			out.Skipped = "collection was disabled or the session was deleted before recording"
+		} else {
 			n, err := c.ingestHook(ctx, req.Harness, adapter, s, sessionID, native, p)
 			if err != nil {
 				return out, err
 			}
 			out.Ingested = n
-			if req.Harness == "opencode" {
+			enabled, err := collectionEnabled(ctx, c.store.Read(), s.ProjectID)
+			if err != nil {
+				return out, err
+			}
+			if !enabled {
+				out.Skipped = "collection was disabled while processing this event"
+			} else if req.Harness == "opencode" {
 				out.AcceptedMessages = len(p.Messages)
 				out.OmittedMessages = openCodeOmissions(p.Messages)
 			}
 		}
 	}
 	if s.Recall && b.context != "" {
-		out.Context, err = c.hookContext(ctx, s, req.Harness, native, b.context)
+		enabled, err := recallEnabled(ctx, c.store.Read(), s.ProjectID)
 		if err != nil {
 			return out, err
+		}
+		if enabled {
+			out.Context, err = c.hookContext(ctx, s, req.Harness, native, b.context)
+			if err != nil {
+				return out, err
+			}
+			// A withdrawal may race with context construction; do not inject a
+			// result after recall has been disabled.
+			enabled, err = recallEnabled(ctx, c.store.Read(), s.ProjectID)
+			if err != nil {
+				return out, err
+			}
+			if !enabled {
+				out.Context = ""
+			}
 		}
 	}
 	return out, nil
@@ -231,7 +280,13 @@ func (c *Core) recordBoundary(ctx context.Context, harness string, adapter inges
 	var sessionID string
 	recorded := false
 	err := c.write(ctx, func(tx *sql.Tx) error {
-		var err error
+		enabled, err := collectionEnabled(ctx, tx, s.ProjectID)
+		if err != nil || !enabled {
+			return err
+		}
+		if c.ingestionPaused() {
+			return contract.Errf(contract.CodeStorageFull, "ingestion is paused at the storage limit")
+		}
 		sessionID, err = c.ensureSession(ctx, tx, harness, native, p.OCParent, s.ProjectID, s.Worktree, "", p.Version, false)
 		if err != nil || sessionID == "" {
 			return err
@@ -273,7 +328,7 @@ func (c *Core) ingestHook(ctx context.Context, harness string, adapter ingest.Ad
 			lines = append(lines, ingest.Line{No: int64(i + 1), Data: line})
 		}
 		// recordBoundary already linked a child session to its parent.
-		return c.storeEvents(ctx, adapter, s, sessionID, "plugin:"+harness, lines, &ingest.State{}, func(tx *sql.Tx, malformed int64) error {
+		return c.storeEvents(ctx, adapter, s, sessionID, "plugin:"+harness, lines, &ingest.State{}, ingestOptions{requireCollection: true}, func(tx *sql.Tx, malformed int64) error {
 			if malformed == 0 && openCodeOmissions(p.Messages) == 0 {
 				return nil
 			}
@@ -301,14 +356,17 @@ func (c *Core) ingestHook(ctx context.Context, harness string, adapter ingest.Ad
 		child := native + "/" + p.AgentID
 		var childID string
 		if err := c.write(ctx, func(tx *sql.Tx) error {
-			var err error
+			enabled, err := collectionEnabled(ctx, tx, s.ProjectID)
+			if err != nil || !enabled {
+				return err
+			}
 			childID, err = c.ensureSession(ctx, tx, harness, child, native, s.ProjectID, s.Worktree, p.AgentType, "", false)
 			return err
 		}); err != nil {
 			return 0, err
 		}
 		if childID != "" {
-			n, err := c.ingestFile(ctx, harness, adapter, s, childID, p.AgentPath)
+			n, err := c.ingestFile(ctx, harness, adapter, s, childID, p.AgentPath, ingestOptions{requireCollection: true})
 			if err != nil {
 				return total, err
 			}
@@ -321,7 +379,7 @@ func (c *Core) ingestHook(ctx context.Context, harness string, adapter ingest.Ad
 		if _, err := os.Lstat(p.TranscriptPath); p.Event == "SessionStart" && errors.Is(err, os.ErrNotExist) {
 			return total, nil
 		}
-		n, err := c.ingestFile(ctx, harness, adapter, s, sessionID, p.TranscriptPath)
+		n, err := c.ingestFile(ctx, harness, adapter, s, sessionID, p.TranscriptPath, ingestOptions{requireCollection: true})
 		if err != nil {
 			return total, err
 		}
@@ -346,7 +404,16 @@ func openCodeOmissions(messages []json.RawMessage) int {
 // ingestFile reads one bounded increment of a native transcript. The file is
 // read outside any transaction; the cursor only advances if no concurrent
 // ingestion moved it, and event identities make retries idempotent.
-func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Adapter, s Scope, sessionID, path string) (int, error) {
+func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Adapter, s Scope, sessionID, path string, opts ingestOptions) (int, error) {
+	if opts.requireCollection {
+		enabled, err := collectionEnabled(ctx, c.store.Read(), s.ProjectID)
+		if err != nil {
+			return 0, err
+		}
+		if !enabled {
+			return 0, nil
+		}
+	}
 	resolved, err := c.pol.Transcript(harness, path)
 	if err != nil {
 		return 0, err
@@ -367,7 +434,13 @@ func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Ad
 	if int64(maxLine) > c.cfg.Limits.IngestBytes {
 		maxLine = int(c.cfg.Limits.IngestBytes)
 	}
-	lines, next, err := ingest.Increment(cur, c.cfg.Limits.IngestBytes, maxLine)
+	var lines []ingest.Line
+	var next ingest.Cursor
+	if opts.finishAtEOF {
+		lines, next, err = ingest.IncrementFinal(cur, c.cfg.Limits.IngestBytes, maxLine)
+	} else {
+		lines, next, err = ingest.Increment(cur, c.cfg.Limits.IngestBytes, maxLine)
+	}
 	if err != nil {
 		return 0, contract.Errf(contract.CodePolicyDenied, "transcript cannot be read")
 	}
@@ -390,7 +463,7 @@ func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Ad
 		}
 		return nil
 	}
-	return c.storeEvents(ctx, adapter, s, sessionID, "file:"+ingest.Digest([]byte(resolved))[:16], lines, &next.State, func(tx *sql.Tx, malformed int64) error {
+	return c.storeEvents(ctx, adapter, s, sessionID, "file:"+ingest.Digest([]byte(resolved))[:16], lines, &next.State, opts, func(tx *sql.Tx, malformed int64) error {
 		next.Malformed += malformed
 		return update(tx)
 	})
@@ -398,7 +471,7 @@ func (c *Core) ingestFile(ctx context.Context, harness string, adapter ingest.Ad
 
 // storeEvents parses lines and stores events and turns in one short write.
 func (c *Core) storeEvents(ctx context.Context, adapter ingest.Adapter, s Scope, sessionID, source string, lines []ingest.Line,
-	state *ingest.State, cursor func(*sql.Tx, int64) error) (int, error) {
+	state *ingest.State, opts ingestOptions, cursor func(*sql.Tx, int64) error) (int, error) {
 	var events []ingest.Event
 	var malformed int64
 	for _, l := range lines {
@@ -448,6 +521,15 @@ func (c *Core) storeEvents(ctx context.Context, adapter ingest.Adapter, s Scope,
 	}
 	inserted := 0
 	err := c.write(ctx, func(tx *sql.Tx) error {
+		if opts.requireCollection {
+			enabled, err := collectionEnabled(ctx, tx, s.ProjectID)
+			if err != nil || !enabled {
+				return err
+			}
+			if c.ingestionPaused() {
+				return contract.Errf(contract.CodeStorageFull, "ingestion is paused at the storage limit")
+			}
+		}
 		var dead int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM tombstones t JOIN sessions x ON t.key = 'session:'||x.harness||':'||x.native_id
 			WHERE x.id = ?`, sessionID).Scan(&dead); err != nil {

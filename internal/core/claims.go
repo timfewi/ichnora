@@ -147,11 +147,11 @@ func (c *Core) prepareRef(s Scope, role string, r contract.Ref, fields *document
 	case r.Kind == "json_field":
 		return c.prepareField(s.Root, role, r, fields)
 	case r.Kind == "file" || r.Kind == "ast":
-		abs, err := c.pol.Source(s.Root, r.Path)
+		file, err := c.pol.OpenSource(s.Root, r.Path)
 		if err != nil {
 			return pr, err
 		}
-		cur, err := digestFile(abs)
+		cur, err := digestFile(file)
 		if err != nil {
 			return pr, contract.Errf(contract.CodeInvalid, "file cannot be digested")
 		}
@@ -435,6 +435,9 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 		}
 	}
 	err = c.write(ctx, func(tx *sql.Tx) error {
+		if err := c.checkCapacity(); err != nil {
+			return err
+		}
 		session := c.hintedSession(ctx, tx, s, req.Session)
 		origin := mustJSON(map[string]string{"role": "capture", "session": session, "via": "service"})
 		var touched []string
@@ -762,8 +765,17 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 				return contract.Errf(contract.CodeInvalid, "source records can only be invalidated")
 			}
 			table, kind := "events", "event"
+			var turnID sql.NullString
 			if strings.HasPrefix(req.ID, "trn_") {
 				table, kind = "turns", "turn"
+			} else {
+				err := tx.QueryRowContext(ctx, `SELECT turn_id FROM events WHERE id = ? AND project_id = ?`, req.ID, s.ProjectID).Scan(&turnID)
+				if errors.Is(err, sql.ErrNoRows) {
+					return errRef
+				}
+				if err != nil {
+					return err
+				}
 			}
 			res, err := tx.ExecContext(ctx, `UPDATE `+table+` SET invalid = ? WHERE id = ? AND project_id = ?`, req.Reason, req.ID, s.ProjectID)
 			if err != nil {
@@ -772,9 +784,19 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 			if n, _ := res.RowsAffected(); n == 0 {
 				return errRef
 			}
-			var err2 error
-			if affected, err2 = loseSupport(ctx, tx, kind, req.ID, "source invalidated: "+req.Reason); err2 != nil {
-				return err2
+			if affected, err = loseSupport(ctx, tx, kind, req.ID, "source invalidated: "+req.Reason); err != nil {
+				return err
+			}
+			if kind == "event" && turnID.Valid {
+				if _, err := tx.ExecContext(ctx, `UPDATE turns SET invalid = CASE WHEN invalid = '' THEN ? ELSE invalid END
+					WHERE id = ? AND project_id = ?`, req.Reason, turnID.String, s.ProjectID); err != nil {
+					return err
+				}
+				turnAffected, err := loseSupport(ctx, tx, "turn", turnID.String, "source event invalidated: "+req.Reason)
+				if err != nil {
+					return err
+				}
+				affected = append(affected, turnAffected...)
 			}
 			out.Status = "invalidated"
 		default:

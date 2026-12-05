@@ -141,6 +141,45 @@ func TestMigrationsAndVerify(t *testing.T) {
 	}
 }
 
+func TestVerifyRejectsEmptyOrUnrecognizedSchema(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name      string
+		version   int
+		migration string
+	}{
+		{name: "empty migration history"},
+		{name: "unknown migration", version: 1, migration: "foreign.sql"},
+		{name: "migration history without store schema", version: 1, migration: "0001_init.sql"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "foreign.db")
+			db, err := sql.Open(driverName, "file:"+path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`CREATE TABLE schema_migrations (
+				version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			if tt.version != 0 {
+				if _, err := db.Exec(`INSERT INTO schema_migrations VALUES (?, ?, 'now')`, tt.version, tt.migration); err != nil {
+					db.Close()
+					t.Fatal(err)
+				}
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if version, err := Verify(ctx, path); err == nil {
+				t.Fatalf("unrecognized SQLite file passed verification at version %d", version)
+			}
+		})
+	}
+}
+
 func TestSupportRootFormatMigrationPreservesLegacyData(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "legacy.db")

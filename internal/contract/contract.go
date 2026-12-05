@@ -129,7 +129,12 @@ func Marshal(v any) ([]byte, error) {
 // trimming whole units from a Trimmable result until it fits.
 func Encode(op string, result any, maxBytes int) ([]byte, error) {
 	resp := Response{Contract: Version, OK: true, Op: op, Result: result}
-	// The bound guarantees termination even if a Trim implementation regresses.
+	// Keep a bound for general trimmable results, but allow a resume result
+	// enough attempts to remove every line and shorten its three text headers.
+	maxAttempts := 4096
+	if resume, ok := result.(*ResumeResult); ok && len(resume.Lines)+3 > maxAttempts {
+		maxAttempts = len(resume.Lines) + 3
+	}
 	for attempt := 0; ; attempt++ {
 		out, err := Marshal(resp)
 		if err != nil {
@@ -139,7 +144,7 @@ func Encode(op string, result any, maxBytes int) ([]byte, error) {
 			return out, nil
 		}
 		t, ok := result.(Trimmable)
-		if !ok || attempt >= 4096 || !t.Trim() {
+		if !ok || attempt >= maxAttempts || !t.Trim() {
 			return Marshal(Response{Contract: Version, OK: false, Op: op,
 				Error: &Error{Code: CodeInsufficientBudget, Message: "result skeleton exceeds max_bytes", MinBytes: len(out)}})
 		}
@@ -171,7 +176,7 @@ func Decode(r io.Reader, v any) error {
 	if err := dec.Decode(v); err != nil {
 		return Errf(CodeInvalid, "request is not valid JSON for this operation")
 	}
-	if dec.More() {
+	if err := dec.Decode(new(any)); err != io.EOF {
 		return Errf(CodeInvalid, "trailing data after request")
 	}
 	return nil

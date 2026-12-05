@@ -14,7 +14,7 @@ await plugin.setup({
 });
 for (const entry of JSON.parse(readFileSync(process.env.SCENARIO, "utf8"))) {
   await hooks[entry.event ?? "context"]({
-    sessionID: "batch-fixture",
+    sessionID: entry.sessionID ?? "batch-fixture",
     messages: entry.messages,
     system: [],
   });

@@ -166,6 +166,26 @@ func TestIncrementHandlesPartialRotationAndOversize(t *testing.T) {
 	}
 }
 
+func TestIncrementFinalAcceptsStableUnterminatedRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.jsonl")
+	content := "{\"first\":1}\n{\"final\":2}"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, cur, err := Increment(Cursor{Path: path}, 1<<20, 1024)
+	if err != nil || len(lines) != 1 || string(lines[0].Data) != `{"first":1}` {
+		t.Fatalf("live read: %v %+v", err, lines)
+	}
+	lines, cur, err = IncrementFinal(cur, 1<<20, 1024)
+	if err != nil || len(lines) != 1 || string(lines[0].Data) != `{"final":2}` || cur.Offset != int64(len(content)) || cur.LineNo != 2 {
+		t.Fatalf("final import read: %v lines=%+v cursor=%+v", err, lines, cur)
+	}
+	lines, _, err = IncrementFinal(cur, 1<<20, 1024)
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("completed import reread: %v lines=%+v", err, lines)
+	}
+}
+
 func contains(list []string, s string) bool {
 	for _, v := range list {
 		if v == s {

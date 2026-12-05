@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -53,6 +54,9 @@ type Policy struct {
 
 // New resolves the configured roots. Missing roots are dropped, not created.
 func New(workspaces []string, sessions map[string][]string, stateDir string) *Policy {
+	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
+		stateDir = resolved
+	}
 	p := &Policy{SessionSources: map[string][]string{}, StateDir: stateDir}
 	for _, w := range workspaces {
 		if r, err := resolveDir(w); err == nil {
@@ -225,6 +229,33 @@ func (p *Policy) Transcript(harness, path string) (string, error) {
 		}
 	}
 	return "", deny("transcript lies outside the configured session-source roots")
+}
+
+// OpenSource revalidates the opened file descriptor against the resolved
+// project path. It prevents a path swap between Source's policy check and the
+// caller's read from redirecting the service outside the project.
+func (p *Policy) OpenSource(root, rel string) (*os.File, error) {
+	abs, err := p.Source(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return nil, deny("source file cannot be opened")
+	}
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, deny("source path is not a regular file")
+	}
+	target, err := os.Readlink("/proc/self/fd/" + strconv.FormatUint(uint64(f.Fd()), 10))
+	rootPath, rootErr := filepath.EvalSymlinks(root)
+	if err != nil || rootErr != nil || !filepath.IsAbs(target) || strings.HasSuffix(target, " (deleted)") ||
+		filepath.Clean(target) != filepath.Clean(abs) || !Within(rootPath, filepath.Clean(target)) {
+		f.Close()
+		return nil, deny("source path changed during validation")
+	}
+	return f, nil
 }
 
 // Candidate is a discovered, unread repository.

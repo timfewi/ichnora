@@ -35,3 +35,42 @@ func TestBudgetBounds(t *testing.T) {
 		t.Fatal("above maximum must be invalid")
 	}
 }
+
+func TestDecodeRejectsTrailingData(t *testing.T) {
+	type request struct {
+		Value string `json:"value"`
+	}
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{name: "whitespace", input: "{\"value\":\"ok\"} \n\t"},
+		{name: "second value", input: `{"value":"ok"} {}`, wantErr: true},
+		{name: "trailing garbage", input: `{"value":"ok"} trailing`, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got request
+			err := Decode(strings.NewReader(tt.input), &got)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Decode error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestEncodeTrimsLargeResumeResult(t *testing.T) {
+	res := &ResumeResult{Lines: make([]Line, 5000)}
+	for i := range res.Lines {
+		res.Lines[i] = Line{Section: "section", Text: "value"}
+	}
+
+	out, err := Encode("resume", res, MinBudget)
+	if err != nil || len(out) > MinBudget || !json.Valid(out) {
+		t.Fatalf("encode: %d bytes, %v", len(out), err)
+	}
+	if res.Omitted <= 4096 || res.Complete {
+		t.Fatalf("expected more than 4096 trimmed lines and an incomplete result: omitted=%d complete=%t", res.Omitted, res.Complete)
+	}
+}

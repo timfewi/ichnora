@@ -21,7 +21,7 @@ import (
 // The service resolves scope from this process's working directory, so
 // cli() changes directory before each call; tests in this package are serial.
 type testEnv struct {
-	t                     *testing.T
+	t                     testing.TB
 	root, ws, state       string
 	alpha, beta           string
 	claudeRoot, codexRoot string
@@ -49,7 +49,7 @@ func (s *syncBuffer) String() string {
 	return s.buf.String()
 }
 
-func writeFile(t *testing.T, path, content string) {
+func writeFile(t testing.TB, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -60,12 +60,12 @@ func writeFile(t *testing.T, path, content string) {
 }
 
 // mkRepo creates a minimal Git layout that gitHead can read without git.
-func mkRepo(t *testing.T, dir, head string) {
+func mkRepo(t testing.TB, dir, head string) {
 	writeFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
 	writeFile(t, filepath.Join(dir, ".git", "refs", "heads", "main"), head+"\n")
 }
 
-func newEnv(t *testing.T, mutate func(*config.Config)) *testEnv {
+func newEnv(t testing.TB, mutate func(*config.Config)) *testEnv {
 	t.Helper()
 	root, err := os.MkdirTemp("", "ich")
 	if err != nil {
@@ -146,7 +146,7 @@ type result struct {
 	Error  *contract.Error `json:"error"`
 }
 
-func (r result) into(t *testing.T, v any) {
+func (r result) into(t testing.TB, v any) {
 	t.Helper()
 	if err := json.Unmarshal(r.Result, v); err != nil {
 		t.Fatalf("decode result: %v\n%s", err, r.Raw)
@@ -231,7 +231,7 @@ func (e *testEnv) hook(dir, harness string, payload map[string]any) string {
 	return out.String()
 }
 
-func capture(t *testing.T, claims ...contract.ClaimInput) string {
+func capture(t testing.TB, claims ...contract.ClaimInput) string {
 	t.Helper()
 	data, _ := json.Marshal(contract.CaptureRequest{Claims: claims})
 	return string(data)
@@ -273,7 +273,7 @@ func find(items []contract.Item, id string) *contract.Item {
 	return nil
 }
 
-func sha(t *testing.T, path string) string {
+func sha(t testing.TB, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {

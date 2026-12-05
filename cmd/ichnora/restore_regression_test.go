@@ -65,13 +65,14 @@ func TestRestoreMigrationFailureLeavesCanonicalDatabase(t *testing.T) {
 	backup := filepath.Join(e.root, "incompatible.db")
 	e.must(e.root, "", "backup", backup)
 	e.stop()
-	// The file passes integrity/version checks, but replaying migration 1
-	// against its existing tables must fail before the live database changes.
+	// The file has a recognized schema, but replaying migration 2 against
+	// its existing metadata must fail before the live database changes.
 	db, err := sql.Open("ichnora_sqlite3", "file:"+backup+"?mode=rw")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`DELETE FROM schema_migrations`); err != nil {
+	if _, err := db.Exec(`DELETE FROM schema_migrations;
+		INSERT INTO schema_migrations VALUES (1, '0001_init.sql', '2026-01-01')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -84,6 +85,37 @@ func TestRestoreMigrationFailureLeavesCanonicalDatabase(t *testing.T) {
 	e.start()
 	if got := e.must(e.alpha, "", "read", claim); !strings.Contains(got.Raw, claim) {
 		t.Fatal("failed staged migration changed the live database")
+	}
+}
+
+func TestRestoreRejectsEmptyMigrationHistory(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Keep original when backup schema is empty"})[0]
+	e.stop()
+	backup := filepath.Join(e.root, "empty-schema.db")
+	db, err := sql.Open("ichnora_sqlite3", "file:"+backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	if code := restore(e.cfgPath, backup, &bytes.Buffer{}, &stderr); code == 0 {
+		t.Fatal("backup with an empty migration history was restored")
+	}
+	if !strings.Contains(stderr.String(), "backup rejected") {
+		t.Fatalf("empty-schema backup was not rejected by verification: %s", stderr.String())
+	}
+	e.start()
+	if got := e.must(e.alpha, "", "read", claim); !strings.Contains(got.Raw, claim) {
+		t.Fatal("rejecting the empty-schema backup changed the live database")
 	}
 }
 

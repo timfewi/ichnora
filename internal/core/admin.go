@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -387,30 +388,19 @@ func (c *Core) environment() (*Environment, string) {
 		return nil, "environment descriptor unavailable"
 	}
 	defer f.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, "environment descriptor is invalid"
+	}
 	var e Environment
-	dec := json.NewDecoder(&limitReader{f, 64 << 10})
+	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&e) != nil || e.Format != contract.EnvironmentSpec || e.ActivationEpoch == "" || len(e.ActivationEpoch) > 128 {
+	if dec.Decode(&e) != nil || dec.Decode(new(any)) != io.EOF || e.Format != contract.EnvironmentSpec ||
+		e.ActivationEpoch == "" || len(e.ActivationEpoch) > 128 {
 		return nil, "environment descriptor is invalid"
 	}
 	return &e, ""
-}
-
-type limitReader struct {
-	f interface{ Read([]byte) (int, error) }
-	n int
-}
-
-func (l *limitReader) Read(p []byte) (int, error) {
-	if l.n <= 0 {
-		return 0, errors.New("descriptor too large")
-	}
-	if len(p) > l.n {
-		p = p[:l.n]
-	}
-	n, err := l.f.Read(p)
-	l.n -= n
-	return n, err
 }
 
 // EnvironmentResult reports the current descriptor.
@@ -444,11 +434,7 @@ func (c *Core) EnvironmentStatus(ctx context.Context, caller Caller) (Environmen
 }
 
 // digestFile hashes a policy-checked file, bounded to 16 MiB.
-func digestFile(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
+func digestFile(f *os.File) (string, error) {
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 16<<20+1))
 	if err != nil {

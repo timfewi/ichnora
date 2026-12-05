@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -21,6 +22,8 @@ import (
 )
 
 var version = "dev"
+
+const stdinJSONLimit = 1 << 20
 
 const usage = `usage: ichnora <command> [flags] [args]
 
@@ -105,6 +108,17 @@ type list []string
 
 func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func decodeStdinJSON(stdin io.Reader, dst any) error {
+	data, err := io.ReadAll(io.LimitReader(stdin, stdinJSONLimit+1))
+	if err != nil {
+		return contract.Errf(contract.CodeInvalid, "request is not valid JSON for this operation")
+	}
+	if len(data) > stdinJSONLimit {
+		return contract.Errf(contract.CodeInvalid, "stdin JSON exceeds the %d-byte limit", stdinJSONLimit)
+	}
+	return contract.Decode(bytes.NewReader(data), dst)
+}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -225,7 +239,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		var req contract.CaptureRequest
-		if err := contract.Decode(io.LimitReader(stdin, 1<<20), &req); err != nil {
+		if err := decodeStdinJSON(stdin, &req); err != nil {
 			fmt.Fprintln(stdout, string(contract.EncodeError("capture", err.(*contract.Error))))
 			return 2
 		}
@@ -261,7 +275,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		if stdinJSON {
 			var cp contract.Checkpoint
-			if err := contract.Decode(io.LimitReader(stdin, 1<<20), &cp); err != nil {
+			if err := decodeStdinJSON(stdin, &cp); err != nil {
 				fmt.Fprintln(stdout, string(contract.EncodeError("task", err.(*contract.Error))))
 				return 2
 			}

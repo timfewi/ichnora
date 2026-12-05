@@ -35,9 +35,13 @@ three-second total deadline. Remaining versions stay in the plugin's pending
 queue even if a later callback compacts or replaces the message list. Only
 `accepted_messages` from a committed service response advances that queue;
 paused, skipped, failed and timed-out calls retain their pending messages.
-Messages over 64 KiB are replaced with explicit omission markers. The service
-reports committed `oversized_messages` and `malformed_messages` coverage counts
-under OpenCode's observed boundaries; retries do not inflate these counts.
+Messages over 64 KiB are replaced with explicit omission markers. The pending
+queue is bounded per session and globally; overflow is represented by a retryable
+omission marker. A `skipped` response (for example, collection is disabled or the
+session is out of scope) clears that session's pending contents; paused, failed
+and timed-out calls retain bounded retries. The service reports committed
+`oversized_messages` and `malformed_messages` coverage counts under OpenCode's
+observed boundaries; retries do not inflate these counts.
 
 ## Hook registration
 

@@ -76,12 +76,12 @@ func (e *evaluator) file(root, rel string) fileCheck {
 		return f
 	}
 	var f fileCheck
-	abs, err := e.c.pol.Source(root, rel)
+	file, err := e.c.pol.OpenSource(root, rel)
 	switch {
 	case err != nil:
 		f.reason = "file unavailable: " + rel
 	default:
-		if d, err := digestFile(abs); err != nil {
+		if d, err := digestFile(file); err != nil {
 			f.reason = "file cannot be digested: " + rel
 		} else {
 			f.digest = d

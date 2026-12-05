@@ -64,6 +64,9 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 		return nil, 0, contract.Errf(contract.CodeInvalid, "action must be propose, observe or history")
 	}
 	err = c.write(ctx, func(tx *sql.Tx) error {
+		if err := c.checkCapacity(); err != nil {
+			return err
+		}
 		current, ok, err := c.resolvePath(ctx, tx, caller.Cwd)
 		if err != nil {
 			return err

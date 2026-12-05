@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,9 @@ func Load(path string) (Config, error) {
 			dec := json.NewDecoder(strings.NewReader(string(data)))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&c); err != nil {
+				return c, errors.New("configuration is not valid JSON for this version")
+			}
+			if err := dec.Decode(new(any)); err != io.EOF {
 				return c, errors.New("configuration is not valid JSON for this version")
 			}
 		}
