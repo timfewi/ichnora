@@ -55,7 +55,7 @@ and limits. Test names below are in `cmd/ichnora/` unless otherwise noted.
 | Live harness registration, process working directories, Codex hook trust and OpenCode plugin loader                                                       | No full live harness test                                                                                                                                                                           | Open                     |
 | Historical imports include stable final records without newlines and do not claim success after a bounded partial scan                                    | `TestHistoricalImportReadsFinalUnterminatedRecord`, `TestHistoricalImportDiscoversSingleUnterminatedRecord`, `TestHistoricalImportDoesNotClaimSuccessAtIncrementLimit`                              | Fixture                  |
 | Historical import against real user sessions                                                                                                              | Intentionally excluded from the synthetic test suite                                                                                                                                                | Open                     |
-| Model task quality, provider cost and comparison with a baseline                                                                                          | No such evaluation claimed                                                                                                                                                                          | Open                     |
+| Bounded follow-up recall on Linux: evidence coverage for paraphrases, separate sources, history, conflicts and missing evidence                           | `TestBoundedRecallFixtures`, `TestRecallScoringRejectsStaleAndMissingSources`; optional solver via `TestPairedBoundedRecall`                                                                        | Fixture / Optional tool  |
 | Inactive claim support is consistent before and after capture, across recursive summaries and project sharing                                             | `TestInactiveClaimSupportIsIndependentOfCaptureOrder`, `TestInactiveSharedClaimSupportRespectsProjectScope`                                                                                         | Fixture                  |
 | Streamed and legacy message versions do not add independent corroboration; schema upgrades preserve old records                                           | `TestOpenCodeStreamingVersionsDoNotAddIndependentSupport`, `internal/core` `TestLegacyAndVersionedSupportSharePersistedRoots`, `internal/store` `TestSupportRootFormatMigrationPreservesLegacyData` | Fixture                  |
 | Searches and resume include older records beyond the former candidate limits; scopes and cursors remain valid                                             | `TestSearchAndResumeTraverseAllCandidateBatches`, `TestSearchSourceTaskFilterAndNormalizedQueries`, `TestSearchCursorExpiresWhenSourceChangesBetweenPages`, `internal/core` search tests            | Fixture                  |
@@ -98,6 +98,56 @@ environment. Each command has its own process group and bounded pipe waits.
 Use the same model, tool limits and sampling settings across conditions.
 Read the per-task scores from the test log; unsuccessful agent solutions are
 reported as outcomes. Keep model runs and measurements outside the repository.
+
+### Paired recall questions
+
+[`recall_cases_test.go`](../cmd/ichnora/recall_cases_test.go) labels expected
+answers, their applicability and required sources independently of the solver.
+`TestBoundedRecallFixtures` checks what the actual MCP search returns for the
+fixed first query and scripted probes. It does not invoke a model.
+
+`TestPairedBoundedRecall` uses the same question, recall skill guidance, first
+MCP response and context limits in both arms. One arm answers immediately;
+the other can request up to two `memory_search` or `memory_evidence` follow-ups
+to resolve stated gaps. The test checks scope before timing, rotates arm order
+and uses a fresh solver directory per arm. Both arms have a 6,144-byte
+cumulative memory ceiling and a 2,048-byte limit per MCP response.
+
+To opt into model calls, point `ICHNORA_RECALL_RUNNER` at an absolute executable.
+For example, in a disposable Linux environment with a provisioned Codex login,
+create a private wrapper outside the repository:
+
+```sh
+#!/bin/sh
+export CODEX_HOME=/absolute/path/to/runner-auth
+exec python3 /absolute/path/to/ichnora/cmd/ichnora/testdata/recall-codex.py gpt-6-luna
+```
+
+In the development shell, run:
+
+```sh
+ICHNORA_RECALL_RUNNER=/absolute/path/to/wrapper \
+  go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedBoundedRecall$' \
+  -count=1 -timeout=35m -v
+```
+
+The runner gets the same model settings in each arm, a minimal environment
+and a scratch working directory outside the synthetic evidence checkout.
+It reads one JSON input per invocation (`task`, `recall_skill`, optional `note`,
+`mcp_results`, `followups_remaining`) and returns a JSON object with `model`,
+`model_calls`, `input_tokens`, `output_tokens` and `decision`. Use provider
+usage, not bytes or estimated tokens. The supplied adapter disables native
+lookup tools and includes the accumulated MCP responses in each request.
+No provider is used by a default test run.
+
+Compare correctness with and without the labelled citations, stale facts
+asserted as current, summed provider input and output tokens (including
+replayed results), model rounds, MCP calls, memory payload UTF-8 bytes and
+elapsed wall time. Scope checks and fixture setup are not timed. These are
+small paired synthetic tasks, not estimates of general model quality or
+provider billing. Set `ICHNORA_RECALL_BASELINES=1` and increase the test timeout
+to `50m` to add no-memory and short-note arms. A note can support an answer in
+prose but does not supply claim IDs. Keep logs and measurements outside Git.
 
 ## Optional checks and interpretation
 
