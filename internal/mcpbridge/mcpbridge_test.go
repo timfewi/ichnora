@@ -97,22 +97,22 @@ func TestAdvertisedValues(t *testing.T) {
 		tool, field string
 		args        func(string) map[string]any
 		values      string
-		optional    bool
+		omitted     map[string]any
 	}{
-		{"memory_search", "view", func(v string) map[string]any { return map[string]any{"query": "", "view": v} }, "working history all review", true},
-		{"memory_search", "kinds", func(v string) map[string]any { return map[string]any{"query": "", "kinds": []any{v}} }, "observation decision summary note source", false},
-		{"memory_capture", "kind", func(v string) map[string]any { return claim("kind", v) }, "observation decision summary note", false},
-		{"memory_capture", "status", func(v string) map[string]any { return claim("status", v) }, "observed inferred", true},
-		{"memory_capture", "support", ref("support"), "file ast json_field tabula event turn claim checkpoint attempt check external", false},
-		{"memory_capture", "depends", ref("depends"), "file ast json_field tabula revision environment", false},
-		{"memory_update", "status", func(v string) map[string]any { return map[string]any{"id": "clm_x", "status": v, "reason": "r"} }, "disputed invalidated", false},
-		{"memory_task", "action", func(v string) map[string]any { return map[string]any{"action": v} }, "list create checkpoint transition resume", false},
-		{"memory_task", "to", task("to"), "active blocked completed cancelled reopened", true},
+		{"memory_search", "view", func(v string) map[string]any { return map[string]any{"query": "", "view": v} }, "working history all review", map[string]any{"query": ""}},
+		{"memory_search", "kinds", func(v string) map[string]any { return map[string]any{"query": "", "kinds": []any{v}} }, "observation decision summary note source", nil},
+		{"memory_capture", "kind", func(v string) map[string]any { return claim("kind", v) }, "observation decision summary note", nil},
+		{"memory_capture", "status", func(v string) map[string]any { return claim("status", v) }, "observed inferred", map[string]any{"claims": []any{map[string]any{"kind": "decision", "title": "t"}}}},
+		{"memory_capture", "support", ref("support"), "file ast json_field tabula event turn claim checkpoint attempt check external", nil},
+		{"memory_capture", "depends", ref("depends"), "file ast json_field tabula revision environment", nil},
+		{"memory_update", "status", func(v string) map[string]any { return map[string]any{"id": "clm_x", "status": v, "reason": "r"} }, "disputed invalidated", nil},
+		{"memory_task", "action", func(v string) map[string]any { return map[string]any{"action": v} }, "list create checkpoint transition resume", nil},
+		{"memory_task", "to", task("to"), "active blocked completed cancelled reopened", map[string]any{"action": "list"}},
 		{"memory_task", "outcome", func(v string) map[string]any {
 			check := map[string]any{"check": "c", "outcome": v, "inputs": map[string]any{}}
 			return map[string]any{"action": "checkpoint", "checkpoint": map[string]any{"verification": []any{check}}}
-		}, "passed failed skipped", false},
-		{"memory_sim", "action", func(v string) map[string]any { return map[string]any{"action": v, "problem": "p"} }, "history propose observe", false},
+		}, "passed failed skipped", nil},
+		{"memory_sim", "action", func(v string) map[string]any { return map[string]any{"action": v, "problem": "p"} }, "history propose observe", nil},
 	} {
 		schema := schemas[c.tool]
 		for _, value := range strings.Fields(c.values) {
@@ -123,8 +123,13 @@ func TestAdvertisedValues(t *testing.T) {
 		if err := schema.Validate(c.args("unlisted")); err == nil {
 			t.Errorf("%s %s accepts an unlisted value", c.tool, c.field)
 		}
-		if err := schema.Validate(c.args("")); (err == nil) != c.optional {
-			t.Errorf("%s %s empty string: optional %v, schema error %v", c.tool, c.field, c.optional, err)
+		if err := schema.Validate(c.args("")); err == nil {
+			t.Errorf("%s %s accepts an empty string", c.tool, c.field)
+		}
+		if c.omitted != nil {
+			if err := schema.Validate(c.omitted); err != nil {
+				t.Errorf("%s rejects omitted %s: %v", c.tool, c.field, err)
+			}
 		}
 	}
 }
