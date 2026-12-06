@@ -29,6 +29,7 @@ let
     }).config;
   plain = mkConfig { };
   pruned = mkConfig { pruneMissingProjects = true; };
+  excluded = mkConfig { excludedProjects = [ "/home/alice/code/private" ]; };
   described = mkConfig {
     environmentDescriptor = {
       enable = true;
@@ -109,6 +110,8 @@ if
   && generated.agent_socket == "/run/ichnora/agent.sock"
   && generated.admin_socket == "/run/ichnora/admin.sock"
   && generated.workspace_roots == [ "/home/alice/code" ]
+  && !(generated ? excluded_projects)
+  && excluded.services.ichnora.generatedConfig.excluded_projects == [ "/home/alice/code/private" ]
   && generated.tools == { tabula = "/run/current-system/sw/bin/tabula"; }
   && !(generated ? prune_missing_projects)
   && pruned.services.ichnora.generatedConfig.prune_missing_projects

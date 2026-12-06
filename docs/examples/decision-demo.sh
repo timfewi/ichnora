@@ -10,6 +10,10 @@ if ! command -v jq >/dev/null; then
   printf 'This demo needs jq to display selected CLI results.\n' >&2
   exit 127
 fi
+if ! command -v git >/dev/null; then
+  printf 'This demo needs Git to initialize the example project.\n' >&2
+  exit 127
+fi
 unset ICHNORA_SOCKET ICHNORA_ADMIN_SOCKET
 
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ichnora-demo.XXXXXX")
@@ -26,6 +30,7 @@ trap 'exit 143' TERM
 export ICHNORA_CONFIG="$demo_dir/config.json"
 project="$demo_dir/workspace/example"
 mkdir -p "$project"
+git -C "$project" init --quiet
 jq -n --arg dir "$demo_dir" '{
   state_dir: ($dir + "/state"),
   agent_socket: ($dir + "/state/agent.sock"),
@@ -44,7 +49,6 @@ if [[ ! -S $demo_dir/state/admin.sock || ! -S $demo_dir/state/agent.sock ]]; the
   exit 1
 fi
 
-"$ichnora" enroll "$project" >/dev/null
 cd "$project"
 
 printf '01  Save a decision\n'

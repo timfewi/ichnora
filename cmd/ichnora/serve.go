@@ -114,7 +114,7 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	var binding *server.WorktreeBinding
 	agentRoles := []contract.Role{contract.RoleReader, contract.RoleCapture}
 	if prototype {
-		pol := policy.New(cfg.WorkspaceRoots, cfg.StateDir)
+		pol := policy.New(cfg.WorkspaceRoots, cfg.StateDir, cfg.ExcludedProjects...)
 		binding, err = server.BindWorktree(pol, cfg.ReadOnlyWorktree)
 		if err != nil {
 			return err

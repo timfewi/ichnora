@@ -64,7 +64,7 @@ func (c *Core) PruneMissingProjects(ctx context.Context) (int, error) {
 	}
 	removed := 0
 	for _, project := range projects {
-		if !c.missingRoots(project.Roots) {
+		if !project.Enrolled || !c.missingRoots(project.Roots) {
 			continue
 		}
 		req := contract.AdminRequest{Selector: "project", Target: project.ID}

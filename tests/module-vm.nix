@@ -47,8 +47,8 @@ pkgs.testers.runNixOSTest {
     client("git init -q")
     assert client('printf %s "$ICHNORA_SOCKET"') == "/run/custom-memory/agent/reader.sock"
     assert client('printf %s "$ICHNORA_ADMIN_SOCKET"') == "/run/custom-memory/admin/owner.sock"
-    enrolled = json.loads(client("ichnora enroll /home/alice/code/example"))
-    assert enrolled["ok"], enrolled
+    status = json.loads(client("ichnora status"))
+    assert status["ok"] and status["result"]["scope"]["project"] == "example", status
     payload = json.dumps({"claims": [{"kind": "decision", "title": "Runtime fixture decision"}]})
     captured = json.loads(client("printf %s " + shlex.quote(payload) + " | ichnora capture"))
     assert captured["ok"], captured

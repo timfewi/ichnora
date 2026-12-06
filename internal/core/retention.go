@@ -248,7 +248,7 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			if err != nil {
 				return err
 			}
-			if !c.cfg.PruneMissingProjects || !c.missingRoots(project.Roots) {
+			if !c.cfg.PruneMissingProjects || !project.Enrolled || !c.missingRoots(project.Roots) {
 				return contract.Errf(contract.CodeConflict, "project roots changed before cleanup; nothing deleted")
 			}
 		}

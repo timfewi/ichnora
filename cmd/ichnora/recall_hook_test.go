@@ -11,8 +11,7 @@ import (
 
 func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 	e := newEnv(t, nil)
-	alpha := e.enroll(e.alpha)
-	e.enroll(e.beta)
+	alpha := checkoutScope(t, e, e.alpha).ProjectID
 	valid := filepath.Join(e.alpha, "fresh.txt")
 	stale := filepath.Join(e.alpha, "stale.txt")
 	writeFile(t, valid, "before")
@@ -26,7 +25,7 @@ func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 	e.must(e.root, "", "share", other, "--to", alpha)
 	e.seedStoredTurn(alpha, "mauve", "", "Mauve widget private historical transcript")
 
-	got := e.cli(e.alpha, `{"query":"Mauve widget"}`, "recall", "--project", alpha)
+	got := e.cli(e.alpha, `{"query":"Mauve widget"}`, "recall")
 	var basic recallReply
 	if got.Code != 0 || json.Unmarshal([]byte(got.Raw), &basic) != nil {
 		t.Fatalf("recall returned %d: %s", got.Code, got.Raw)
@@ -42,7 +41,7 @@ func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 	}
 
 	prompt := `{"hook_event_name":"UserPromptSubmit","prompt":"Mauve widget","transcript_path":"/not/read","cwd":"` + e.alpha + `"}`
-	got = e.cli(e.alpha, prompt, "recall", "--format", "prompt-hook", "--project", alpha)
+	got = e.cli(e.alpha, prompt, "recall", "--format", "prompt-hook")
 	var hook promptHookReply
 	if got.Code != 0 || json.Unmarshal([]byte(got.Raw), &hook) != nil || hook.Output == nil ||
 		hook.Output.Event != "UserPromptSubmit" || hook.Output.Context != basic.Context {
@@ -53,14 +52,12 @@ func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 		name, dir, input, want string
 		args                   []string
 	}{
-		{"no opt-in", e.alpha, `{"query":"Mauve widget"}`, `{"context":""}`, nil},
-		{"different project", e.beta, `{"query":"Mauve widget"}`, `{"context":""}`, []string{"--project", alpha}},
-		{"enrollment missing", e.ws, `{"query":"Mauve widget"}`, `{"context":""}`, []string{"--project", alpha}},
-		{"mismatched hook cwd", e.alpha, strings.ReplaceAll(prompt, e.alpha, e.beta), `{}`, []string{"--project", alpha, "--format", "prompt-hook"}},
-		{"wrong event", e.alpha, `{"hook_event_name":"Stop","prompt":"Mauve widget"}`, `{}`, []string{"--project", alpha, "--format", "prompt-hook"}},
-		{"unavailable socket", e.alpha, prompt, `{}`, []string{"--project", alpha, "--format", "prompt-hook", "--socket", filepath.Join(e.root, "missing.sock")}},
-		{"invalid input", e.alpha, `{"query":["Mauve widget"]}`, `{"context":""}`, []string{"--project", alpha}},
-		{"oversized input", e.alpha, `{"query":"` + strings.Repeat("q", recallInputBytes) + `"}`, `{"context":""}`, []string{"--project", alpha}},
+		{"workspace boundary", e.ws, hookPrompt(t, e.ws, "Mauve widget"), `{}`, []string{"--format", "prompt-hook"}},
+		{"mismatched hook cwd", e.alpha, strings.ReplaceAll(prompt, e.alpha, e.beta), `{}`, []string{"--format", "prompt-hook"}},
+		{"wrong event", e.alpha, `{"hook_event_name":"Stop","prompt":"Mauve widget"}`, `{}`, []string{"--format", "prompt-hook"}},
+		{"unavailable socket", e.alpha, prompt, `{}`, []string{"--format", "prompt-hook", "--socket", filepath.Join(e.root, "missing.sock")}},
+		{"invalid input", e.alpha, `{"query":["Mauve widget"]}`, `{"context":""}`, nil},
+		{"oversized input", e.alpha, `{"query":"` + strings.Repeat("q", recallInputBytes) + `"}`, `{"context":""}`, nil},
 	} {
 		t.Run(check.name, func(t *testing.T) {
 			got := e.cli(check.dir, check.input, append([]string{"recall"}, check.args...)...)
@@ -68,5 +65,12 @@ func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 				t.Fatalf("want %s, got %s (exit %d)", check.want, got.Raw, got.Code)
 			}
 		})
+	}
+	if got := e.cli(e.beta, `{"query":"Mauve widget"}`, "recall"); got.Code != 0 ||
+		!strings.Contains(got.Raw, other) || strings.Contains(got.Raw, claims[0]) {
+		t.Fatalf("recall did not stay in the caller's project: %s", got.Raw)
+	}
+	if got := e.cli(e.alpha, prompt, "recall", "--project", alpha); got.Code != 2 || got.Raw != "" {
+		t.Fatalf("old hook arguments should fail closed: %+v", got)
 	}
 }

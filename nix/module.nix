@@ -29,6 +29,7 @@ let
     };
     inherit (cfg) limits;
   }
+  // lib.optionalAttrs (cfg.excludedProjects != [ ]) { excluded_projects = cfg.excludedProjects; }
   // lib.optionalAttrs cfg.pruneMissingProjects { prune_missing_projects = true; }
   // lib.optionalAttrs cfg.environmentDescriptor.enable { environment_descriptor = descriptorPath; };
   configFile = json.generate "ichnora-config.json" settings;
@@ -128,12 +129,19 @@ in
       type = lib.types.listOf absolute;
       default = [ ];
       description = ''
-        Directories inside which projects may be enrolled. They are
-        boundaries, not a corpus: nothing is read until a project is enrolled.
+        Directories below which Git checkouts get project memory on first use.
+        These roots are not scanned for memory or transcripts.
       '';
     };
 
-    pruneMissingProjects = lib.mkEnableOption "delete memory and enrollment when all project roots are missing beneath an available workspace";
+    excludedProjects = lib.mkOption {
+      type = lib.types.listOf absolute;
+      default = [ ];
+      example = [ "/home/alice/code/private" ];
+      description = "Checkout paths or directory trees to exclude from project scope and prompt recall.";
+    };
+
+    pruneMissingProjects = lib.mkEnableOption "delete memory and enrollment when all roots of an active project are missing beneath an available workspace";
 
     tools = {
       tabula = lib.mkOption {

@@ -39,6 +39,7 @@ type Config struct {
 	AdminSocket          string   `json:"admin_socket,omitempty"`
 	ReadOnlyWorktree     string   `json:"read_only_worktree,omitempty"`
 	WorkspaceRoots       []string `json:"workspace_roots"`
+	ExcludedProjects     []string `json:"excluded_projects,omitempty"`
 	// EnvironmentDescriptor is an optional host-generated JSON file.
 	EnvironmentDescriptor string `json:"environment_descriptor,omitempty"`
 	Tools                 Tools  `json:"tools"`
@@ -92,6 +93,11 @@ func (c Config) WithDefaults() (Config, error) {
 	for _, p := range paths {
 		if p != "" && !filepath.IsAbs(p) {
 			return c, errors.New("configuration paths must be absolute")
+		}
+	}
+	for _, p := range c.ExcludedProjects {
+		if !filepath.IsAbs(p) {
+			return c, errors.New("excluded_projects paths must be absolute")
 		}
 	}
 	if c.AgentSocket == "" || c.AdminSocket == "" {

@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"database/sql"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,7 +25,7 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	if err := validateContextRequest(req); err != nil {
 		return nil, 0, err
 	}
-	db, err := c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	db, err := c.beginScopedRead(ctx, caller)
 	if err != nil {
 		return nil, 0, err
 	}

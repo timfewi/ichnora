@@ -50,14 +50,12 @@ type promptHookOutput struct {
 	Context string `json:"additionalContext"`
 }
 
-func runRecall(ctx context.Context, c common, format string, projects []string, stdin io.Reader, stdout io.Writer) int {
+func runRecall(ctx context.Context, c common, format string, stdin io.Reader, stdout io.Writer) int {
 	text := ""
-	if len(projects) > 0 && validRecallProjects(projects) {
-		if query := recallQuery(stdin, format); query != "" {
-			if client, err := c.client(false); err == nil {
-				client.Role = string(contract.RoleReader)
-				text = projectRecall(ctx, client, projects, query)
-			}
+	if query := recallQuery(stdin, format); query != "" {
+		if client, err := c.client(false); err == nil {
+			client.Role = string(contract.RoleReader)
+			text = projectRecall(ctx, client, query)
 		}
 	}
 	var reply any = recallReply{Context: text}
@@ -72,15 +70,6 @@ func runRecall(ctx context.Context, c common, format string, projects []string, 
 		return 1
 	}
 	return 0
-}
-
-func validRecallProjects(projects []string) bool {
-	for _, project := range projects {
-		if !recallProjectID.MatchString(project) {
-			return false
-		}
-	}
-	return true
 }
 
 func recallQuery(stdin io.Reader, format string) string {
@@ -118,29 +107,13 @@ func recallHookDirectoryMatches(path string) bool {
 	return err == nil && os.SameFile(reported, actual)
 }
 
-func projectRecall(ctx context.Context, client server.Client, projects []string, query string) string {
+func projectRecall(ctx context.Context, client server.Client, query string) string {
 	ctx, cancel := context.WithTimeout(ctx, recallDeadline)
 	defer cancel()
-	var status struct {
-		Scope contract.ScopeInfo `json:"scope"`
-	}
-	if !recallResult(ctx, client, "status", map[string]int{"max_bytes": recallResponseBytes}, &status) ||
-		!recallWorktreeID.MatchString(status.Scope.Worktree) {
-		return ""
-	}
-	allowed := false
-	for _, project := range projects {
-		if project == status.Scope.ProjectID {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return ""
-	}
 	req := contract.SearchRequest{Query: query, View: "working", Limit: recallResults, MaxBytes: recallResponseBytes}
 	var found contract.SearchResult
-	if !recallResult(ctx, client, "search", req, &found) || found.Scope != status.Scope || found.View != req.View {
+	if !recallResult(ctx, client, "search", req, &found) || found.View != req.View ||
+		!recallProjectID.MatchString(found.Scope.ProjectID) || !recallWorktreeID.MatchString(found.Scope.Worktree) {
 		return ""
 	}
 	return formatRecall(found.Items)

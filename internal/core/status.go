@@ -55,6 +55,10 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	if err != nil {
 		return nil, 0, err
 	}
+	s, err := c.scope(ctx, caller)
+	if err != nil && (caller.BoundRoot != "" || err != errNoScope) {
+		return nil, 0, err
+	}
 	db := c.store.Read()
 	schema, _ := c.store.SchemaVersion(ctx)
 	gen, _ := store.Generation(ctx, db)
@@ -75,10 +79,6 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		if !res.Tools[t] {
 			res.Gaps = append(res.Gaps, t+": missing_adapter; core retrieval continues without it")
 		}
-	}
-	s, err := c.scope(ctx, caller)
-	if err != nil && (caller.BoundRoot != "" || err != errNoScope) {
-		return nil, 0, err
 	}
 	if err == errNoScope {
 		res.ScopeGap = "working directory is not inside an enrolled project"

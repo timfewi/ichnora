@@ -46,7 +46,7 @@ type Core struct {
 func New(st *store.Store, cfg config.Config, secret []byte, log *slog.Logger) *Core {
 	return &Core{
 		store:  st,
-		pol:    policy.New(cfg.WorkspaceRoots, cfg.StateDir),
+		pol:    policy.New(cfg.WorkspaceRoots, cfg.StateDir, cfg.ExcludedProjects...),
 		cfg:    cfg,
 		secret: secret,
 		tools:  evidence.New(cfg.Tools, time.Duration(cfg.Limits.ToolTimeoutMillis)*time.Millisecond, cfg.Limits.ToolOutputBytes),
@@ -111,30 +111,26 @@ var (
 	errForbidden = contract.Errf(contract.CodeForbidden, "the caller's role does not permit this operation")
 )
 
-// resolvePath maps an absolute path to the enrolled project whose root (or
-// mapped worktree) contains it. Nested repositories between the root and the
-// path are separate projects and do not resolve to the outer one.
+// resolvePath looks up only the nearest Git checkout and never enrolls it.
 func (c *Core) resolvePath(ctx context.Context, q querier, path string) (Scope, bool, error) {
-	best, path, err := c.enclosingRoot(ctx, q, path)
-	if err != nil || best.Root == "" {
-		return Scope{}, false, err
+	root := c.pol.Checkout(path)
+	if root == "" {
+		return Scope{}, false, nil
 	}
-	for dir := path; dir != best.Root && policy.Within(best.Root, dir); dir = filepath.Dir(dir) {
-		if policy.IsRepository(dir) {
-			return Scope{}, false, nil
-		}
-	}
-	return best, true, nil
+	return c.activeRoot(ctx, q, root)
 }
 
 // enclosingRoot finds the longest enrolled root containing path, without the
 // nested-repository check, and returns the resolved path.
 func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope, string, error) {
-	if path == "" || !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) {
 		return Scope{}, path, nil
 	}
-	if r, err := filepath.EvalSymlinks(path); err == nil {
-		path = r
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	if c.pol.Excluded(path) {
+		return Scope{}, path, nil
 	}
 	rows, err := q.QueryContext(ctx, `SELECT r.path, r.worktree_id, p.id, p.name
 		FROM roots r JOIN projects p ON p.id = r.project_id WHERE p.enrolled = 1`)
@@ -152,11 +148,29 @@ func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope
 			best = s
 		}
 	}
-	return best, path, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Scope{}, path, err
+	}
+	if best.Root != "" {
+		rows.Close()
+		active, _, err := c.activeRoot(ctx, q, best.Root)
+		return active, path, err
+	}
+	return best, path, nil
 }
 
 func (c *Core) scope(ctx context.Context, caller Caller) (Scope, error) {
+	if err := c.ensureCheckout(ctx, caller); err != nil {
+		return Scope{}, err
+	}
 	return c.scopeAt(ctx, c.store.Read(), caller)
+}
+
+func (c *Core) beginScopedRead(ctx context.Context, caller Caller) (*sql.Tx, error) {
+	if err := c.ensureCheckout(ctx, caller); err != nil {
+		return nil, err
+	}
+	return c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 }
 
 func (c *Core) scopeAt(ctx context.Context, q querier, caller Caller) (Scope, error) {

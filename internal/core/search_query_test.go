@@ -73,7 +73,7 @@ func TestSearchResolvesEnrollmentInItsReadSnapshot(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
 	project := filepath.Join(workspace, "project")
-	if err := os.MkdirAll(project, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	st, err := store.Open(ctx, filepath.Join(root, "synthetic.db"), store.Options{Readers: 1})
@@ -121,7 +121,7 @@ func TestSearchDeduplicatesResolvedSupportDespiteStoredLineage(t *testing.T) {
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
 	project := filepath.Join(workspace, "project")
-	if err := os.MkdirAll(project, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	st, err := store.Open(ctx, filepath.Join(root, "synthetic.db"), store.Options{Readers: 1})

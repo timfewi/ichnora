@@ -65,9 +65,9 @@ belongs to the operator's service manager, not to an agent session.
 The host-supplied configuration and the owner's administration commands define
 the storage and project boundaries:
 
-1. **Workspace roots** (for example `/home/alice/code`) bound where projects may be enrolled.
-   Enrollment is an explicit allowlist in the database; new projects start
-   unenrolled and discovery only reports candidates.
+1. **Workspace roots** (for example `/home/alice/code`) bound where the service
+   assigns project scope on first use. Configuration exclusions and persisted
+   withdrawals block scope; discovery only reports candidates.
 2. **State directory** (`$XDG_STATE_HOME/ichnora`, else `~/.local/state/ichnora`),
    directories 0700, files 0600, outside source trees and the Nix store.
 
@@ -79,8 +79,10 @@ A client may request a narrower role, never a wider one. The host projects only
 the agent socket into sandboxes.
 
 Caller scope is never a caller-supplied project name. On Linux the service reads
-the peer's PID with `SO_PEERCRED` and resolves `/proc/PID/cwd` against enrolled
-project roots and worktree mappings. The caller's scope is that project plus
+the peer's PID with `SO_PEERCRED` and finds the nearest allowed Git checkout
+from `/proc/PID/cwd`. The service reuses a stored mapping or registers a new
+one, validating linked worktrees against their Git common directory and
+back-reference. The caller's scope is that project plus
 claims explicitly shared into it. Requests may narrow scope (task, session,
 worktree) but not widen it. Scope is applied in SQL before ranking, snippets,
 counts and pagination.
@@ -179,7 +181,7 @@ coordinator, per-activation store or session termination.
   oneshot. The consumer supplies the user and workspace roots.
 - The same binary can run directly with a JSON configuration; NixOS is not
   required at runtime. Building or installing the package does not activate a
-  service, enroll projects or register clients.
+  service or register clients.
 - MCP client registration belongs to the consumer. Sandboxes should receive
   only the agent socket and necessary project paths, not the admin socket or
   state directory.

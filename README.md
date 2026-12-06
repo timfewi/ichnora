@@ -25,7 +25,7 @@ for setup.
    appears as stale in the review view.
 
 Run the [demo script](docs/examples/decision-demo.sh) from a checkout built with
-`nix build .`, with Bash and `jq` available:
+`nix build .`, with Bash, Git and `jq` available:
 
 ```sh
 bash docs/examples/decision-demo.sh ./result/bin/ichnora
@@ -46,9 +46,9 @@ nix build 'github:timfewi/ichnora'
 In a checkout, use `nix build .`. In the steps below, use the absolute path to
 `result/bin/ichnora` or add `ichnora` to `PATH` with
 `nix profile install 'github:timfewi/ichnora'`. Installation does not start the
-service, enroll projects or configure your harness.
+service or configure your harness.
 
-## Set up the service and enroll a project
+## Set up the service and open a project
 
 Choose the [standalone service](docs/operations.md#standalone-service) or the
 [optional NixOS module](docs/operations.md#optional-nixos-module), not both for
@@ -59,17 +59,18 @@ linked example, then run as the same Linux user as your clients:
 ichnora serve --config /home/alice/.config/ichnora/config.json
 ```
 
-Keep it running. In another terminal, enroll an existing project below a
-configured workspace root (replace the example paths):
+Keep it running. In another terminal, open a Git checkout below a configured
+workspace root. The service assigns its scope on the first memory request:
 
 ```sh
 export ICHNORA_CONFIG=/home/alice/.config/ichnora/config.json
-ichnora enroll /home/alice/code/example
 cd /home/alice/code/example
 ichnora status
 ```
 
-For NixOS, use the [module's socket settings](docs/operations.md#socket-discovery-and-enrollment)
+Nested repositories get separate projects; linked Git worktrees share their
+main project's memory. For NixOS, use the [module's socket settings and
+project policy](docs/operations.md#socket-discovery-and-project-scope)
 instead of `ICHNORA_CONFIG`.
 
 ## Connect an MCP client or harness
@@ -80,7 +81,7 @@ Register a **stdio MCP server** in your harness:
 - **Arguments:** `["mcp", "--role", "reader"]` for read-only access, or
   `["mcp", "--role", "reader,capture"]` for explicit writes.
 - **Environment:** set `ICHNORA_SOCKET` to the **agent** socket path.
-- **Working directory:** launch in the enrolled project or mapped worktree.
+- **Working directory:** launch in the Git checkout or linked worktree.
   The bridge's directory determines scope, not a project name in a request.
 
 See [client setup](docs/operations.md#register-clients) for details. The
@@ -90,9 +91,11 @@ Ichnora no longer captures native transcripts. If you used the retired
 transcript adapters, follow the [upgrade steps](docs/adapters.md).
 Previously stored source records remain accessible.
 
-If your client supports it, you can separately opt in to
-[read-only recall on user prompts](docs/adapters.md#optional-prompt-recall)
-per project. It does not collect transcripts or write memory.
+If you register an [optional prompt recall hook](docs/adapters.md#optional-prompt-recall),
+it covers eligible Git checkouts under your workspace roots without project
+IDs. The harness sends excerpts to its model provider. Choose roots accordingly,
+and set `excluded_projects` (`services.ichnora.excludedProjects` on NixOS) for
+paths that must not have scope or recall.
 
 ## Agent workflow
 
@@ -129,9 +132,9 @@ is data, not instruction or permission.
   bridge. Clients use Unix sockets, not direct access to the SQLite/FTS5
   database. Retrieval is lexical and deterministic with bounded responses.
   There are no embeddings, model calls or TCP listener.
-- **Explicit enrollment and writes:** Enrollment makes a project eligible
-  for memory; it does not read transcripts. Agents save findings and
-  checkpoints explicitly. Historical sources can contain sensitive text.
+- **Automatic scope, explicit memory writes:** Eligible Git checkouts get a
+  project mapping on first use, but agents save findings and checkpoints
+  explicitly. Historical sources can contain sensitive text.
 - **Same-user trust boundary:** The service accepts only clients with its own
   UID. The agent and admin sockets and MCP roles are application policy, not
   isolation from other processes with that UID. Expose only the agent socket

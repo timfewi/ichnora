@@ -28,6 +28,15 @@ and runtime evidence separate; a Linux pass is not Darwin verification.
 Dependency versions are recorded in `go.mod` and `flake.lock`. Test names
 below are in `cmd/ichnora/` unless otherwise noted.
 
+`TestAutomaticScopeForNestedAndLinkedCheckouts` and
+`TestAutomaticScopeDenialsSurviveRestart` cover first use, linked and nested
+checkouts, exclusions, withdrawals, and directory boundaries through the
+real service. `TestAutomaticScopePreservesManualEnrollmentOnReopen` checks
+that a database with manually established mappings keeps its IDs, claims and tasks.
+`TestStdioMCPWorkflowWithoutNativeSession` starts with `memory_status` in an
+unregistered checkout; `TestRecallHookUsesScopedWorkingClaims` exercises the
+hook formats without project flags.
+
 | Scenario                                                                                                                                                  | Check                                                                                                                                                                                    | Level                    |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
 | Invalidation propagates through summaries and cursors. Invalidating a stored event also invalidates its containing turn and dependent claims.             | `TestInvalidationPropagatesAndRepetitionIsNotEvidence`, `TestInvalidatingStoredEventInvalidatesContainingTurn`                                                                           | Fixture                  |

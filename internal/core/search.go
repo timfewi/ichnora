@@ -229,10 +229,9 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	if err != nil {
 		return nil, 0, err
 	}
-	db := c.store.Read()
 	// One read snapshot keeps every candidate batch and the cursor generation
 	// consistent while concurrent writers continue through WAL.
-	snapshot, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	snapshot, err := c.beginScopedRead(ctx, caller)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -494,7 +493,7 @@ func (c *Core) Read(ctx context.Context, caller Caller, req contract.ReadRequest
 	if len(req.IDs) == 0 || len(req.IDs) > 20 {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "read between 1 and 20 ids")
 	}
-	db, err := c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	db, err := c.beginScopedRead(ctx, caller)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -724,7 +723,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if req.ExcerptLines < 1 || req.ExcerptLines > 40 {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "excerpt_lines must be 1-40")
 	}
-	db, err := c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	db, err := c.beginScopedRead(ctx, caller)
 	if err != nil {
 		return nil, 0, err
 	}

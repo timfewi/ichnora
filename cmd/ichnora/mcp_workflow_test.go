@@ -19,7 +19,6 @@ import (
 // checkpoints and resumes a task, and records an improvement attempt.
 func TestStdioMCPWorkflowWithoutNativeSession(t *testing.T) {
 	e := newEnv(t, nil)
-	project := e.enroll(e.alpha)
 	ctx := t.Context()
 	self, err := os.Executable()
 	if err != nil {
@@ -54,7 +53,7 @@ func TestStdioMCPWorkflowWithoutNativeSession(t *testing.T) {
 		Scope contract.ScopeInfo `json:"scope"`
 	}
 	call("memory_status", map[string]any{}, &status)
-	if status.Scope.ProjectID != project || status.Scope.Worktree == "" {
+	if status.Scope.ProjectID == "" || status.Scope.Worktree == "" || status.Scope.Project != "alpha" {
 		t.Fatalf("stdio bridge has wrong scope: %+v", status.Scope)
 	}
 	groups := func() map[string]string {

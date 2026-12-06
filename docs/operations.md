@@ -21,12 +21,13 @@ Create `/home/alice/.config/ichnora/config.json` with:
   "state_dir": "/home/alice/.local/state/ichnora",
   "agent_socket": "/home/alice/.local/state/ichnora/run/agent.sock",
   "admin_socket": "/home/alice/.local/state/ichnora/run/admin.sock",
-  "workspace_roots": ["/home/alice/code"]
+  "workspace_roots": ["/home/alice/code"],
+  "excluded_projects": ["/home/alice/code/private"]
 }
 ```
 
-Create the configuration's parent directory first. The workspace directory and
-projects must exist before service startup. Configured workspace roots
+Create the configuration's parent directory first. Projects can be created
+after startup. Configured workspace roots
 that do not exist at startup are omitted; restart after creating them or
 changing configuration. Paths in JSON must be absolute (`~` is not expanded).
 The state directory must be outside all workspace roots and the Nix store; the
@@ -40,7 +41,7 @@ ichnora serve --config /home/alice/.config/ichnora/config.json
 
 Keep this process running while using clients in another terminal. Stop with
 Ctrl-C. For persistent operation, use a service manager running the same command
-as the same user, or the module below. A fresh database has no enrolled projects.
+as the same user, or the module below.
 
 Optional `tools`, `environment_descriptor` and `limits` fields are defined in
 [`internal/config/config.go`](../internal/config/config.go); the default resource
@@ -79,12 +80,13 @@ go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1 -
 ```
 
 To set up a standalone synthetic instance manually, use the configuration
-above with `read_only_worktree` set to the absolute path of one existing
+above with `read_only_worktree` set to the absolute path of one existing Git
 worktree (e.g. `/Users/alice/code/alpha` under the configured workspace root).
 Keep both socket parent directories private, mode 0700, and their paths short
 (macOS Unix socket paths have a 103-byte limit). Do not configure
 missing-project pruning or external evidence tools. Start `serve` as the
-same non-root user as the CLI and bridge. Use `ichnora enroll --config CONFIG
+same non-root user as the CLI and bridge. This prototype does not enroll
+automatically. Use `ichnora enroll --config CONFIG
 WORKTREE` from the operator terminal and record its `id` and `roots[].worktree`
 for the selected path. Before enrollment there is no agent scope. The operator
 can seed a synthetic file-backed claim by running `ichnora capture --socket
@@ -116,9 +118,9 @@ and once per minute. The NixOS equivalent is
 `services.ichnora.pruneMissingProjects = true`; the default is false.
 
 Cleanup removes enrollment, claims, tasks and captured session projections only
-when every registered project/worktree root is absent beneath an available,
-canonical workspace. Existing roots, filesystem errors and symlink aliases are
-preserved. Roots are checked again inside the deletion transaction. A registered
+when every registered root of an active project is absent beneath an available,
+canonical workspace. Withdrawn projects, existing roots, filesystem errors and
+symlink aliases are preserved. Roots are checked again inside the deletion transaction. A registered
 worktree that still exists keeps the project's memory. Moving a project without
 updating its root mapping also makes its former path absent.
 
@@ -147,14 +149,15 @@ where `inputs` is your flake's inputs argument:
     user = "alice"; # An existing account; clients must use this UID.
     stateDir = "/home/alice/.local/state/ichnora";
     workspaceRoots = [ "/home/alice/code" ];
+    excludedProjects = [ "/home/alice/code/private" ];
   };
 }
 ```
 
 The module installs the package and defines `ichnora.service` with private
 networking, Unix-only sockets, a private runtime directory and read-only home
-access except for the state directory. It does not create the operator account,
-enroll projects or register MCP clients. Review and activate your own NixOS
+access except for the state directory. It does not create the operator account
+or register MCP clients. Review and activate your own NixOS
 configuration using your normal deployment process; activation is a separate
 operator action, not a result of `nix build`.
 
@@ -169,7 +172,7 @@ For the NixOS module, use dedicated private socket directories below `/run` or
 within `stateDir`. Runtime directories are created with mode 0700 for the service
 user; shared directories and paths containing `.` or `..` are rejected.
 
-## Socket discovery and enrollment
+## Socket discovery and project scope
 
 Client precedence is the command's `--socket` / `--admin-socket` flag, then
 `ICHNORA_SOCKET` / `ICHNORA_ADMIN_SOCKET`, then the loaded configuration. The
@@ -177,7 +180,7 @@ config path is `--config`, then `ICHNORA_CONFIG`, then
 `$XDG_CONFIG_HOME/ichnora/config.json` (or `~/.config/ichnora/config.json`). With
 no configured sockets, defaults are `$XDG_RUNTIME_DIR/ichnora/{agent,admin}.sock`;
 if that variable is unset, both socket paths must be configured explicitly.
-A missing config file yields defaults and no permitted roots, not enrollment.
+A missing config file yields defaults and no permitted roots.
 
 For the standalone example, in the client terminal:
 
@@ -197,26 +200,35 @@ Do not mix stale socket variables with a different config: the variables win.
 For either setup:
 
 ```sh
-ichnora discover                          # candidate repositories, not content
-ichnora enroll /home/alice/code/example
-ichnora projects
 cd /home/alice/code/example
 ichnora status
 ichnora task create --title "Review parser behavior"
 ichnora search
 ```
 
-Run scoped CLI commands and MCP bridges from the enrolled project directory.
+Run scoped CLI commands and MCP bridges inside a Git checkout.
 The service uses the connecting process's Linux peer credentials and working
-directory, not a request's project name. Enroll a project _below_ a workspace
-root, not the workspace root itself. Nested repositories enroll separately;
-map additional worktrees with `enroll PATH --worktree-of PROJECT_ID`.
+directory, not a request's project name. On first use it enrolls the nearest
+checkout _below_ a workspace root, never the workspace root itself. Nested
+repositories enroll separately. Linked Git worktrees get their own worktree IDs
+in the main checkout's project. The main checkout must also be allowed. Linked
+worktrees whose common Git directory isn't the main checkout's `.git` directory
+need an explicit owner mapping. `ichnora discover` is an optional inventory;
+it does not enroll anything.
+
+`excluded_projects` is an optional list of absolute paths (NixOS:
+`services.ichnora.excludedProjects`). It covers each path and its descendants,
+blocks scope and recall even for existing mappings, and does not delete memory.
+Excluding the primary path also blocks its linked worktrees. Restart the
+service after changing this setting. Workspace roots and
+[hook registration](adapters.md#optional-prompt-recall) together opt eligible
+checkouts into sending excerpts to the harness's model provider.
 
 If the MCP bridge's scope is uncertain, call `memory_status` with `{}` and
 check the project and worktree in `result.scope`. If it is null, read
 `result.scope_gap`.
-For a missing or mismatched scope, launch the bridge from the intended enrolled
-project or mapped worktree before searching. A separate shell's working
+For a missing or mismatched scope, launch the bridge from the intended checkout
+or linked worktree before searching. A separate shell's working
 directory has no effect on a running bridge. A resumed harness session (for
 example `codex exec resume`) or a directory change inside a running session
 also keeps the bridge of the original directory. Start a new session, or
@@ -227,7 +239,12 @@ from 1024 through 262144 bytes.
 Use `capture` (JSON on stdin), `task` and `resume TASK_ID` to save findings and
 checkpoints and to continue a chosen task. No native session ID is required.
 Their request fields are in [Contract](contract.md). `withdraw PROJECT_ID`
-disables project access but does not delete history.
+disables project access without deleting history. Automatic enrollment does not
+undo a withdrawal. The owner can explicitly restore the same project with
+`ichnora enroll PATH` using a previously mapped path. The admin `enroll`
+command also remains available for explicitly named projects or custom mappings.
+See [migration](adapters.md#switch-to-automatic-project-scope) for existing scripts
+and hook registrations.
 
 ## Record an improvement attempt
 

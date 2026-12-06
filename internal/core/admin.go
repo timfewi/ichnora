@@ -78,9 +78,9 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	if err != nil {
 		return Project{}, err
 	}
-	if outer, ok, err := c.resolvePath(ctx, c.store.Read(), root); err != nil {
+	if outer, _, err := c.enclosingRoot(ctx, c.store.Read(), root); err != nil {
 		return Project{}, err
-	} else if ok && outer.Root != root && !policy.IsRepository(root) {
+	} else if outer.Root != "" && outer.Root != root && !policy.IsRepository(root) {
 		return Project{}, contract.Errf(contract.CodeInvalid, "path is already covered by an enrolled project; only nested repositories enroll separately")
 	}
 	name := req.Name
@@ -92,8 +92,8 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	}
 	var id string
 	err = c.write(ctx, func(tx *sql.Tx) error {
-		var existing, kind string
-		err := tx.QueryRowContext(ctx, `SELECT project_id, kind FROM roots WHERE path = ?`, root).Scan(&existing, &kind)
+		var existing string
+		err := tx.QueryRowContext(ctx, `SELECT project_id FROM roots WHERE path = ?`, root).Scan(&existing)
 		switch {
 		case err == nil:
 			// Re-enrollment keeps identity and history.
@@ -113,23 +113,16 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 			if id, err = c.projectByRef(ctx, tx, req.WorktreeOf); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO roots (path, project_id, worktree_id, kind, added_at) VALUES (?, ?, ?, 'worktree', ?)`,
-				root, id, newID("wt_"), c.now())
-			if err != nil {
+			if err := c.addRoot(ctx, tx, root, id, "worktree"); err != nil {
 				return err
 			}
 			return store.BumpGeneration(ctx, tx)
 		}
 		id = newID("prj_")
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, enrolled, created_at) VALUES (?, ?, 1, ?)`,
-			id, name, c.now()); err != nil {
+		if err := c.addProject(ctx, tx, id, name, root); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return contract.Errf(contract.CodeInvalid, "project name already exists; choose another with name")
 			}
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO roots (path, project_id, worktree_id, kind, added_at) VALUES (?, ?, ?, 'primary', ?)`,
-			root, id, newID("wt_"), c.now()); err != nil {
 			return err
 		}
 		return store.BumpGeneration(ctx, tx)

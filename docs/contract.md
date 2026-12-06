@@ -88,7 +88,10 @@ also expires the cursor, even when the database has not been written.
 
 ## Operations
 
-With the [read-only worktree binding](operations.md#macos-read-only-prototype),
+In normal mode, scoped operations can register an eligible Git checkout on
+first use based on the kernel-observed peer directory. See [project scope and
+exclusions](operations.md#socket-discovery-and-project-scope). With the
+[read-only worktree binding](operations.md#macos-read-only-prototype),
 the agent socket returns `out_of_scope` even for `status` if the peer's working
 directory does not resolve to the bound enrolled worktree. The prototype
 exposes only status, search, read, evidence and resume on that socket.

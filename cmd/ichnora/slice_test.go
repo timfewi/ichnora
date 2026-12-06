@@ -13,16 +13,14 @@ import (
 // unauthorized project B cannot see any of it.
 func TestOfflineVerticalSlice(t *testing.T) {
 	e := newEnv(t, nil)
-	if r := e.cli(e.alpha, "", "status"); r.Code != 0 {
-		t.Fatalf("status before enrollment should report a scope gap, got %s", r.Raw)
+	if r := e.cli(e.ws, "", "status"); r.Code != 0 {
+		t.Fatalf("status outside a checkout should report a scope gap, got %s", r.Raw)
 	} else if !strings.Contains(r.Raw, "not inside an enrolled project") {
 		t.Fatalf("missing scope gap: %s", r.Raw)
 	}
-	if r := e.cli(e.alpha, "", "search", "parser"); r.errCode() != contract.CodeOutOfScope || r.Code != 4 {
-		t.Fatalf("unenrolled search must be out_of_scope: %s", r.Raw)
+	if r := e.cli(e.ws, "", "search", "parser"); r.errCode() != contract.CodeOutOfScope || r.Code != 4 {
+		t.Fatalf("search outside a checkout must be out_of_scope: %s", r.Raw)
 	}
-	e.enroll(e.alpha)
-	e.enroll(e.beta)
 
 	cache := filepath.Join(e.alpha, "parser", "cache.go")
 	digest := sha(t, cache)

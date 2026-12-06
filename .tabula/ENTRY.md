@@ -9,8 +9,8 @@ Open only the sections the task needs.
 
 ## Follow a request
 
-The [CLI](../cmd/ichnora/main.go) renders optional, owner-opted-in hook output
-through [read-only recall](../cmd/ichnora/recall.go). The
+The [CLI](../cmd/ichnora/main.go) renders optional hook output from
+[scoped recall](../cmd/ichnora/recall.go) without project IDs. The
 [OpenCode plugin](../integrations/opencode/index.js) invokes the same command.
 The CLI prints `--instructions` offline, using the
 same agent guide that the [MCP bridge](../internal/mcpbridge/mcpbridge.go)
@@ -19,6 +19,8 @@ use the [Unix socket client](../internal/server/client.go).
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. The [server](../internal/server/server.go) derives
 scope from the peer's working directory; a payload cannot choose its project.
+The [core](../internal/core/enrollment.go) registers eligible Git checkouts
+and linked worktrees on first use, honoring exclusions and withdrawals.
 With `read_only_worktree`, which macOS requires, startup pins that worktree,
 agents get only the reader role and the service refuses operations outside the
 read-only prototype. The dispatcher pairs each agent operation with its core

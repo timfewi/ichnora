@@ -48,14 +48,15 @@ var excludedFiles = []struct{ pattern, category string }{
 type Policy struct {
 	Workspaces []string
 	StateDir   string
+	exclusions []string
 }
 
 // New resolves the configured roots. Missing roots are dropped, not created.
-func New(workspaces []string, stateDir string) *Policy {
+func New(workspaces []string, stateDir string, exclusions ...string) *Policy {
 	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
 		stateDir = resolved
 	}
-	p := &Policy{StateDir: stateDir}
+	p := &Policy{StateDir: stateDir, exclusions: exclusions}
 	for _, w := range workspaces {
 		if r, err := resolveDir(w); err == nil {
 			p.Workspaces = append(p.Workspaces, r)
@@ -112,22 +113,74 @@ func (p *Policy) EnrollRoot(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := p.AllowedCheckout(r); err != nil {
+		return "", err
+	}
+	return r, nil
+}
+
+// AllowedCheckout checks a canonical path, including a stored root that may
+// no longer exist. Exclusions cover whole directory trees.
+func (p *Policy) AllowedCheckout(r string) error {
 	if p.StateDir != "" && (Within(p.StateDir, r) || Within(r, p.StateDir)) {
-		return "", deny("state directory cannot be enrolled")
+		return deny("state directory cannot be enrolled")
+	}
+	if p.Excluded(r) {
+		return deny("path is excluded by excluded_projects")
 	}
 	for _, w := range p.Workspaces {
 		if r == w {
-			return "", deny("a workspace root is a boundary, not a project")
+			return deny("a workspace root is a boundary, not a project")
 		}
 		if Within(w, r) {
 			rel, _ := filepath.Rel(w, r)
 			if cat, bad := excludedComponent(rel); bad {
-				return "", deny("path lies in an excluded " + cat)
+				return deny("path lies in an excluded " + cat)
 			}
-			return r, nil
+			return nil
 		}
 	}
-	return "", deny("path is outside the configured workspace roots")
+	return deny("path is outside the configured workspace roots")
+}
+
+// Excluded reports whether an operator exclusion covers a canonical path.
+func (p *Policy) Excluded(r string) bool {
+	for _, path := range p.exclusions {
+		if Within(filepath.Clean(path), r) || Within(resolveExistingParent(path), r) {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveExistingParent(path string) string {
+	path = filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	if parent := filepath.Dir(path); parent != path {
+		return filepath.Join(resolveExistingParent(parent), filepath.Base(path))
+	}
+	return path
+}
+
+// Checkout finds the nearest Git boundary in a policy-allowed peer directory.
+func (p *Policy) Checkout(path string) string {
+	dir, err := p.EnrollRoot(path)
+	if err != nil {
+		return ""
+	}
+	for ; p.AllowedCheckout(dir) == nil; dir = filepath.Dir(dir) {
+		marker, err := os.Lstat(filepath.Join(dir, ".git"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err == nil && (marker.IsDir() || marker.Mode().IsRegular()) {
+			return dir
+		}
+		break
+	}
+	return ""
 }
 
 // IsRepository reports whether dir is the top of a Git checkout or worktree.
@@ -223,6 +276,9 @@ func (p *Policy) Discover(maxDepth, maxResults int) ([]Candidate, bool) {
 					continue
 				}
 				child := filepath.Join(dir, e.Name())
+				if p.AllowedCheckout(child) != nil {
+					continue
+				}
 				if IsRepository(child) {
 					if len(out) >= maxResults {
 						truncated = true

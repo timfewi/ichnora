@@ -77,8 +77,8 @@ func TestRetentionBackupAndRestore(t *testing.T) {
 	if len(rd.Records) != 1 || rd.Records[0].ID != keep || !strings.Contains(string(rd.Records[0].Data), "capture") {
 		t.Fatalf("restore must bring back the backed-up state with provenance: %s", r.Raw)
 	}
-	if r := e.cli(e.beta, "", "search", "UTC"); r.errCode() != contract.CodeOutOfScope {
-		t.Fatalf("restored state widened scope: %s", r.Raw)
+	if r := e.must(e.beta, "", "read", keep); !strings.Contains(r.Raw, `"records":[]`) {
+		t.Fatalf("restored state exposed alpha's claim to a newly registered project: %s", r.Raw)
 	}
 }
 
@@ -212,10 +212,8 @@ func TestEnrollmentAndSourceBoundaries(t *testing.T) {
 			t.Fatalf("file reference %s must be denied: %s", ref, r.Raw)
 		}
 	}
-	for _, dir := range []string{nested, worktree, gamma} {
-		if r := e.cli(dir, "", "search", "cache invalidation"); r.errCode() != contract.CodeOutOfScope {
-			t.Fatalf("search from %s must have no scope: %s", dir, r.Raw)
-		}
+	if r := e.cli(worktree, "", "search", "cache invalidation"); r.errCode() != contract.CodeOutOfScope {
+		t.Fatalf("unverified worktree must have no automatic scope: %s", r.Raw)
 	}
 	// Mapping the worktree explicitly makes it part of alpha's scope.
 	e.must(e.root, "", "enroll", worktree, "--worktree-of", "alpha")

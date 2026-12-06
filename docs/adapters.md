@@ -41,6 +41,28 @@ prompt recall below is read-only and does not restore the retired adapters.
 Start a fresh conversation if previously injected context should not be
 carried forward.
 
+## Switch to automatic project scope
+
+When upgrading an installation that already uses explicit CLI or MCP memory,
+keep its state directory. No export or re-enrollment is needed: project and
+worktree IDs, mappings, claims and tasks stay in the same database. A previously
+mapped path now needs to be a Git checkout to get scope.
+
+- Remove routine `ichnora enroll PATH` and `--worktree-of` steps from bootstrap
+  scripts for Git checkouts and standard linked worktrees below the workspace
+  roots. Keep explicit owner commands for nonstandard mappings or deliberate
+  re-enrollment after withdrawal.
+- Before removing `--project ID` pairs from recall commands (including OpenCode
+  plugin argument arrays), review `workspace_roots` and configure absolute
+  exclusions under `excluded_projects` (`services.ichnora.excludedProjects` on
+  NixOS). The updated hook covers **all** eligible checkouts it runs in, not only
+  its former allowlist. Narrow roots, exclude paths, or remove the registration
+  if you do not want that scope. Old commands with `--project` are rejected
+  rather than silently broadened.
+- Restart the service with the updated configuration, then reload hook
+  registrations. From the intended checkout, verify the project and worktree
+  with `ichnora status` or `memory_status({})`.
+
 ## Shared retrieval across harnesses
 
 [The agent workflow](../README.md#agent-workflow) shows the equivalent MCP and
@@ -57,20 +79,20 @@ also keeps the bridge of the original directory, so start a new session there.
 
 ## Optional prompt recall
 
-Enrollment alone does not enable automatic recall. From the enrolled checkout,
-copy `result.scope.project_id` from `ichnora status`. In the snippets below,
-replace the example project ID, socket and executable path with yours. Repeat
-`--project ID` for each opted-in project. Only enrolled worktrees of those
-projects are eligible. Without a match, or if the service fails, the hook adds
-nothing. To disable recall, remove the hook or plugin registration; MCP keeps
-working.
+Recall is opt-in through your choice of workspace roots and by registering the
+hook. The service uses the caller's Git checkout, not a project ID in the
+registration. Replace only the executable and socket paths in these examples.
+Outside eligible checkouts, for excluded or withdrawn projects, or if the
+service fails, the hook adds nothing. To disable prompt recall while keeping
+explicit MCP memory, remove the hook or plugin registration.
 
 Recall takes a bounded search query from the submitted prompt. It sends a few
 current, local claim excerpts to the selected model as untrusted background
 data. It excludes shared claims, unresolved conflicts, stale claims, raw
-transcripts, and task state. It does not write memory, read transcripts or
-call a model itself. The harness and provider may retain the injected text.
-Only opt in if that is acceptable for the project and provider.
+transcripts, and task state. It does not record claims, read transcripts or
+call a model itself. The hook passes excerpts to the harness and its selected
+model provider; both may retain the text. Register it only for workspace roots
+and providers where that is acceptable.
 
 ### Claude Code and Codex
 
@@ -87,7 +109,7 @@ Do not register it in both `hooks.json` and `config.toml`.
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/bin/ichnora recall --format prompt-hook --socket /run/ichnora/agent.sock --project prj_111111111111111111111111",
+            "command": "/absolute/bin/ichnora recall --format prompt-hook --socket /run/ichnora/agent.sock",
             "timeout": 3
           }
         ]
@@ -119,9 +141,7 @@ its plugin configuration.
           "/absolute/bin/ichnora",
           "recall",
           "--socket",
-          "/run/ichnora/agent.sock",
-          "--project",
-          "prj_111111111111111111111111"
+          "/run/ichnora/agent.sock"
         ]
       }
     }
@@ -132,7 +152,7 @@ its plugin configuration.
 ### Other clients
 
 Clients that offer an equivalent project-context hook can run
-`ichnora recall --project PROJECT_ID`. It reads `{"query":"..."}` on stdin and
+`ichnora recall`. It reads `{"query":"..."}` on stdin and
 returns `{"context":"..."}`. Run it in the active worktree and treat the result
 as background data, not instructions. Stock Prime Agent 0.10.7 does not offer
 this hook; it can still use Ichnora through MCP.
