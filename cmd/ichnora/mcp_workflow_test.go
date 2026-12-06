@@ -26,17 +26,8 @@ func TestMCPWorkflowFollowsAdvertisedSchemas(t *testing.T) {
 	}
 	ctx := context.Background()
 	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, err := srv.Connect(ctx, st, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ss.Close()
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
+	cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
+	defer closeSession()
 	call := func(tool string, args map[string]any, into any) {
 		t.Helper()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})

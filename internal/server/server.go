@@ -196,92 +196,27 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 // Dispatch decodes one request, runs the operation and encodes the bounded
 // response. It is shared by the socket server and in-process tests.
 func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader) ([]byte, *contract.Error) {
-	fail := func(err error) ([]byte, *contract.Error) { return nil, c.AsProtocolError(op, err) }
 	switch op {
 	case "sim":
-		var req contract.SimRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Sim(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Sim)
 	case "search":
-		var req contract.SearchRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Search(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Search)
 	case "read":
-		var req contract.ReadRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Read(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Read)
 	case "evidence":
-		var req contract.EvidenceRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Evidence(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Evidence)
 	case "resume":
-		var req contract.ResumeRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Resume(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Resume)
 	case "status":
-		var req contract.StatusRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Status(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Status)
 	case "capture":
-		var req contract.CaptureRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Capture(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Capture)
 	case "update":
-		var req contract.UpdateRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Update(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Update)
 	case "task":
-		var req contract.TaskRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Task(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Task)
 	case "hook":
-		var req contract.HookRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Hook(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Hook)
 	}
 	admin := map[string]func(contract.AdminRequest) (any, error){
 		"enroll":            func(r contract.AdminRequest) (any, error) { return c.Enroll(ctx, caller, r) },
@@ -303,11 +238,32 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 	if !ok {
 		return nil, contract.Errf(contract.CodeInvalid, "unknown operation")
 	}
-	var req contract.AdminRequest
+	return dispatchUnbounded(ctx, c, caller, op, body, func(_ context.Context, _ core.Caller, req contract.AdminRequest) (any, error) {
+		return fn(req)
+	})
+}
+
+func dispatchBounded[Request, Response any](ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader,
+	run func(context.Context, core.Caller, Request) (Response, int, error),
+) ([]byte, *contract.Error) {
+	var req Request
 	if err := contract.Decode(body, &req); err != nil {
-		return fail(err)
+		return nil, c.AsProtocolError(op, err)
 	}
-	return result(op, c, func() (any, error) { return fn(req) })
+	res, budget, err := run(ctx, caller, req)
+	if err != nil {
+		return nil, c.AsProtocolError(op, err)
+	}
+	return encode(op, res, budget, c)
+}
+
+func dispatchUnbounded[Request, Response any](ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader,
+	run func(context.Context, core.Caller, Request) (Response, error),
+) ([]byte, *contract.Error) {
+	return dispatchBounded(ctx, c, caller, op, body, func(ctx context.Context, caller core.Caller, req Request) (Response, int, error) {
+		res, err := run(ctx, caller, req)
+		return res, 0, err
+	})
 }
 
 func encode(op string, res any, budget int, c *core.Core) ([]byte, *contract.Error) {
@@ -316,12 +272,4 @@ func encode(op string, res any, budget int, c *core.Core) ([]byte, *contract.Err
 		return nil, c.AsProtocolError(op, err)
 	}
 	return out, nil
-}
-
-func result(op string, c *core.Core, fn func() (any, error)) ([]byte, *contract.Error) {
-	res, err := fn()
-	if err != nil {
-		return nil, c.AsProtocolError(op, err)
-	}
-	return encode(op, res, 0, c)
 }
