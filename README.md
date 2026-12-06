@@ -83,14 +83,16 @@ Register a **stdio MCP server** in your harness:
 - **Working directory:** launch in the enrolled project or mapped worktree.
   The bridge's directory determines scope, not a project name in a request.
 
-See [client setup](docs/operations.md#register-clients) for details.
-If you used native hooks or the OpenCode plugin, follow the
-[upgrade steps](docs/adapters.md). Ichnora does not capture transcripts;
-stored source records remain accessible.
+See [client setup](docs/operations.md#register-clients) for details. The
+CLI and MCP bridge do not require hooks or plugins.
 
-For automatic, read-only recall on user prompts, opt in per project in
-[Claude Code, Codex or OpenCode](docs/adapters.md#optional-prompt-recall).
-The official clients do not need a custom build. MCP remains separate.
+Ichnora no longer captures native transcripts. If you used the retired
+transcript adapters, follow the [upgrade steps](docs/adapters.md).
+Previously stored source records remain accessible.
+
+If your client supports it, you can separately opt in to
+[read-only recall on user prompts](docs/adapters.md#optional-prompt-recall)
+per project. It does not collect transcripts or write memory.
 
 ## Agent workflow
 
