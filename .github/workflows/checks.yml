@@ -50,8 +50,8 @@ jobs:
         run: nix develop --no-update-lock-file . --command govulncheck -tags=libsqlite3 ./...
       - name: Check formatting, static analysis and synthetic Go scenarios
         run: nix develop --no-update-lock-file . --command just check
-      - name: Build the pinned package and evaluate the NixOS module
-        run: nix build --no-link --no-update-lock-file .#checks.x86_64-linux.package .#checks.x86_64-linux.module-eval
+      - name: Build the pinned package and check the NixOS module and OpenCode plugin
+        run: nix build --no-link --no-update-lock-file .#checks.x86_64-linux.package .#checks.x86_64-linux.module-eval .#checks.x86_64-linux.opencode-recall
       - name: Enable the VM test on the isolated hosted runner
         run: sudo chmod a+rw /dev/kvm
       - name: Start the NixOS service and verify custom sockets and restart
