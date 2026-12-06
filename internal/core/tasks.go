@@ -126,18 +126,6 @@ func merge(prev, next *contract.Checkpoint) contract.Checkpoint {
 	return out
 }
 
-// sessionInfo resolves the caller's session hint to a known session and
-// whether it is a child session.
-func (c *Core) sessionInfo(ctx context.Context, q querier, s Scope, hint *contract.SessionHint) (id string, child bool) {
-	id = c.hintedSession(ctx, q, s, hint)
-	if id == "" {
-		return "", false
-	}
-	var parent sql.NullString
-	_ = q.QueryRowContext(ctx, `SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parent)
-	return id, parent.Valid
-}
-
 // Task creates, checkpoints, transitions or lists tasks.
 func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest) (contract.TaskResult, error) {
 	var out contract.TaskResult
@@ -188,8 +176,7 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 		if err := c.checkCapacity(); err != nil {
 			return err
 		}
-		session, child := c.sessionInfo(ctx, tx, s, req.Session)
-		origin := mustJSON(map[string]string{"role": "capture", "session": session})
+		origin := mustJSON(map[string]string{"role": "capture"})
 		if req.Checkpoint != nil {
 			for _, d := range req.Checkpoint.Decisions {
 				if _, ok, err := inScopeClaim(ctx, tx, s, d); err != nil {
@@ -212,14 +199,9 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 				cp = merge(&cp, req.Checkpoint)
 			}
 			out.CheckpointID = newID("ckp_")
-			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, session_id, created_at)
-				VALUES (?, ?, 1, 1, ?, ?, NULLIF(?, ''), ?)`, out.CheckpointID, id, mustJSON(cp), origin, session, c.now()); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
+				VALUES (?, ?, 1, 1, ?, ?, ?)`, out.CheckpointID, id, mustJSON(cp), origin, c.now()); err != nil {
 				return err
-			}
-			if session != "" && !child {
-				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET task_id = ? WHERE id = ?`, id, session); err != nil {
-					return err
-				}
 			}
 			req.TaskID = id
 		case "checkpoint":
@@ -232,18 +214,6 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			}
 			if req.Checkpoint == nil {
 				return contract.Errf(contract.CodeInvalid, "checkpoint fields are required")
-			}
-			if child {
-				// A child conclusion stays attributed and never replaces the parent's checkpoint.
-				accepted := false
-				out.Accepted = &accepted
-				out.CheckpointID = newID("ckp_")
-				_, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, session_id, created_at)
-					VALUES (?, ?, ?, 0, ?, ?, ?, ?)`, out.CheckpointID, t.ID, t.Revision, mustJSON(req.Checkpoint), origin, session, c.now())
-				if err != nil {
-					return err
-				}
-				break
 			}
 			if req.ExpectedRevision != t.Revision {
 				return &contract.Error{Code: contract.CodeConflict, Message: "task revision changed; reload and merge before writing", CurrentRevision: t.Revision}
@@ -259,17 +229,12 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			accepted := true
 			out.Accepted = &accepted
 			out.CheckpointID = newID("ckp_")
-			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, session_id, created_at)
-				VALUES (?, ?, ?, 1, ?, ?, NULLIF(?, ''), ?)`, out.CheckpointID, t.ID, t.Revision+1, mustJSON(next), origin, session, c.now()); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
+				VALUES (?, ?, ?, 1, ?, ?, ?)`, out.CheckpointID, t.ID, t.Revision+1, mustJSON(next), origin, c.now()); err != nil {
 				return err
 			}
 			if err := bumpTask(ctx, tx, t.ID, t.Revision, t.State, c.now()); err != nil {
 				return err
-			}
-			if session != "" {
-				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET task_id = ? WHERE id = ?`, t.ID, session); err != nil {
-					return err
-				}
 			}
 		case "transition":
 			t, ok, err := c.loadTask(ctx, tx, s, req.TaskID)
@@ -281,9 +246,6 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			}
 			if err := boundedText("reason", req.Reason, 500, true); err != nil {
 				return err
-			}
-			if child {
-				return contract.Errf(contract.CodeForbidden, "child sessions cannot change the parent's task state")
 			}
 			if req.ExpectedRevision != t.Revision {
 				return &contract.Error{Code: contract.CodeConflict, Message: "task revision changed; reload before transitioning", CurrentRevision: t.Revision}
@@ -361,16 +323,6 @@ func (c *Core) Resume(ctx context.Context, caller Caller, req contract.ResumeReq
 	res, err := c.buildResume(ctx, s, req.TaskID, budget)
 	if err != nil {
 		return nil, 0, err
-	}
-	if caller.Has(contract.RoleCapture) {
-		// Remember the explicit selection so compaction rebuilds this task.
-		db := c.store.Read()
-		if session, child := c.sessionInfo(ctx, db, s, req.Session); session != "" && !child {
-			_ = c.write(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `UPDATE sessions SET task_id = ? WHERE id = ?`, req.TaskID, session)
-				return err
-			})
-		}
 	}
 	return res, budget, nil
 }

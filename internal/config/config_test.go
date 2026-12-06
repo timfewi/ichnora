@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestLoadRejectsTrailingData(t *testing.T) {
+func TestLoadRejectsRetiredFieldsAndTrailingData(t *testing.T) {
 	valid := `{"agent_socket":"/tmp/agent.sock","admin_socket":"/tmp/admin.sock"}`
 	tests := []struct {
 		name    string
@@ -16,6 +16,8 @@ func TestLoadRejectsTrailingData(t *testing.T) {
 		{name: "whitespace", input: valid + " \n\t"},
 		{name: "second value", input: valid + ` {}`, wantErr: true},
 		{name: "trailing garbage", input: valid + " trailing", wantErr: true},
+		{name: "retired session sources", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","session_sources":{}}`, wantErr: true},
+		{name: "retired ingestion limit", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","limits":{"line_bytes":1}}`, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestFieldChecksUseOneSnapshotPerWorktreeAndRequest(t *testing.T) {
-	c := &Core{pol: policy.New(nil, nil, "")}
+	c := &Core{pol: policy.New(nil, "")}
 	a, b := t.TempDir(), t.TempDir()
 	write := func(root, contents string) {
 		t.Helper()

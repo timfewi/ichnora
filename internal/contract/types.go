@@ -2,14 +2,6 @@ package contract
 
 import "encoding/json"
 
-// SessionHint is an optional attribution hint read from the harness
-// environment. It never grants scope; the service accepts it only for a known
-// session already attributed to the caller's project.
-type SessionHint struct {
-	Harness  string `json:"harness"`
-	NativeID string `json:"native_id"`
-}
-
 // Ref is a support reference or an applicability dependency.
 type Ref struct {
 	Kind        string `json:"kind"`
@@ -98,20 +90,19 @@ type BudgetInfo struct {
 
 // SearchRequest is the `search` operation.
 type SearchRequest struct {
-	Question    string       `json:"question,omitempty" jsonschema:"optional English question for one bounded local lookup on the first working search page (at most 2048 UTF-8 bytes)"`
-	DerivedFrom string       `json:"derived_from,omitempty" jsonschema:"return claims directly derived from this visible claim ID"`
-	Query       string       `json:"query" jsonschema:"words to match; empty lists the project's claims"`
-	View        string       `json:"view,omitempty" jsonschema:"working (default) includes current claims, leads, conflicts and sources; history returns conflicts and historical claims; review lists claims needing attention"`
-	TaskID      string       `json:"task_id,omitempty"`
-	SessionID   string       `json:"session_id,omitempty"`
-	Kinds       []string     `json:"kinds,omitempty"`
-	Files       []string     `json:"files,omitempty" jsonschema:"project-relative paths that rank related records first"`
-	Since       string       `json:"since,omitempty" jsonschema:"RFC 3339"`
-	Until       string       `json:"until,omitempty" jsonschema:"RFC 3339"`
-	Limit       int          `json:"limit,omitempty" jsonschema:"1 to 50, default 10"`
-	Cursor      string       `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page"`
-	MaxBytes    int          `json:"max_bytes,omitempty"`
-	Session     *SessionHint `json:"session,omitempty" jsonschema:"attribution hint set by the client; omit"`
+	Question    string   `json:"question,omitempty" jsonschema:"optional English question for one bounded local lookup on the first working search page (at most 2048 UTF-8 bytes)"`
+	DerivedFrom string   `json:"derived_from,omitempty" jsonschema:"return claims directly derived from this visible claim ID"`
+	Query       string   `json:"query" jsonschema:"words to match; empty lists the project's claims"`
+	View        string   `json:"view,omitempty" jsonschema:"working (default) includes current claims, leads, conflicts and sources; history returns conflicts and historical claims; review lists claims needing attention"`
+	TaskID      string   `json:"task_id,omitempty"`
+	SessionID   string   `json:"session_id,omitempty"`
+	Kinds       []string `json:"kinds,omitempty"`
+	Files       []string `json:"files,omitempty" jsonschema:"project-relative paths that rank related records first"`
+	Since       string   `json:"since,omitempty" jsonschema:"RFC 3339"`
+	Until       string   `json:"until,omitempty" jsonschema:"RFC 3339"`
+	Limit       int      `json:"limit,omitempty" jsonschema:"1 to 50, default 10"`
+	Cursor      string   `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page"`
+	MaxBytes    int      `json:"max_bytes,omitempty"`
 }
 
 // SearchFollowup contains evidence from one optional local lookup.
@@ -278,8 +269,7 @@ type ClaimInput struct {
 
 // CaptureRequest is the `capture` operation.
 type CaptureRequest struct {
-	Claims  []ClaimInput `json:"claims"`
-	Session *SessionHint `json:"session,omitempty" jsonschema:"attribution hint set by the client; omit"`
+	Claims []ClaimInput `json:"claims"`
 }
 
 // CaptureResult lists the new claim IDs in request order.
@@ -331,15 +321,14 @@ type Checkpoint struct {
 
 // TaskRequest is the `task` operation.
 type TaskRequest struct {
-	Action           string       `json:"action"`
-	TaskID           string       `json:"task_id,omitempty" jsonschema:"required except for create and list"`
-	Title            string       `json:"title,omitempty" jsonschema:"create"`
-	ProgressRef      string       `json:"progress_ref,omitempty" jsonschema:"create: project-relative progress file that stays authoritative"`
-	ExpectedRevision int64        `json:"expected_revision,omitempty" jsonschema:"checkpoint and transition: the task's current revision"`
-	To               string       `json:"to,omitempty" jsonschema:"transition: the new state"`
-	Reason           string       `json:"reason,omitempty" jsonschema:"transition: required"`
-	Checkpoint       *Checkpoint  `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: given lists and non-empty strings replace the stored ones"`
-	Session          *SessionHint `json:"session,omitempty" jsonschema:"attribution hint set by the client; omit"`
+	Action           string      `json:"action"`
+	TaskID           string      `json:"task_id,omitempty" jsonschema:"required except for create and list"`
+	Title            string      `json:"title,omitempty" jsonschema:"create"`
+	ProgressRef      string      `json:"progress_ref,omitempty" jsonschema:"create: project-relative progress file that stays authoritative"`
+	ExpectedRevision int64       `json:"expected_revision,omitempty" jsonschema:"checkpoint and transition: the task's current revision"`
+	To               string      `json:"to,omitempty" jsonschema:"transition: the new state"`
+	Reason           string      `json:"reason,omitempty" jsonschema:"transition: required"`
+	Checkpoint       *Checkpoint `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: given lists and non-empty strings replace the stored ones"`
 }
 
 // Task is a task summary.
@@ -364,9 +353,8 @@ type TaskResult struct {
 
 // ResumeRequest is the `resume` operation.
 type ResumeRequest struct {
-	TaskID   string       `json:"task_id"`
-	MaxBytes int          `json:"max_bytes,omitempty"`
-	Session  *SessionHint `json:"session,omitempty"`
+	TaskID   string `json:"task_id"`
+	MaxBytes int    `json:"max_bytes,omitempty"`
 }
 
 // Line is one entry in the working context.
@@ -416,48 +404,23 @@ func (r *ResumeResult) Trim() bool {
 	return true
 }
 
-// HookRequest carries a native hook payload to the service.
-type HookRequest struct {
-	Harness   string          `json:"harness"`
-	Payload   json.RawMessage `json:"payload"`
-	NoContext bool            `json:"no_context,omitempty"`
-}
-
-// HookResult reports what was recorded and the optional context to inject.
-type HookResult struct {
-	Event    string `json:"event"`
-	Recorded bool   `json:"recorded"`
-	Ingested int    `json:"ingested"`
-	Skipped  string `json:"skipped,omitempty"`
-	Context  string `json:"context,omitempty"`
-	Paused   bool   `json:"ingestion_paused,omitempty"`
-	// AcceptedMessages acknowledges the entire committed OpenCode batch,
-	// including replayed messages and explicitly recorded coverage omissions.
-	AcceptedMessages int `json:"accepted_messages"`
-	OmittedMessages  int `json:"omitted_messages,omitempty"`
-}
-
 // StatusRequest is the `status` operation.
 type StatusRequest struct {
 	MaxBytes int  `json:"max_bytes,omitempty"`
-	Detail   bool `json:"detail,omitempty" jsonschema:"also report static adapter declarations"`
+	Detail   bool `json:"detail,omitempty" jsonschema:"include zero counters"`
 }
 
 // AdminRequest covers the owner-facing operations.
 type AdminRequest struct {
-	Path       string   `json:"path,omitempty"`
-	Name       string   `json:"name,omitempty"`
-	WorktreeOf string   `json:"worktree_of,omitempty"`
-	Collect    bool     `json:"collect,omitempty"`
-	Recall     bool     `json:"recall,omitempty"`
-	Project    string   `json:"project,omitempty"`
-	ClaimID    string   `json:"claim_id,omitempty"`
-	ToProject  string   `json:"to_project,omitempty"`
-	ShareID    string   `json:"share_id,omitempty"`
-	Selector   string   `json:"selector,omitempty"`
-	Target     string   `json:"target,omitempty"`
-	Confirm    string   `json:"confirm,omitempty"`
-	Harness    string   `json:"harness,omitempty"`
-	Paths      []string `json:"paths,omitempty"`
-	Out        string   `json:"out,omitempty"`
+	Path       string `json:"path,omitempty"`
+	Name       string `json:"name,omitempty"`
+	WorktreeOf string `json:"worktree_of,omitempty"`
+	Project    string `json:"project,omitempty"`
+	ClaimID    string `json:"claim_id,omitempty"`
+	ToProject  string `json:"to_project,omitempty"`
+	ShareID    string `json:"share_id,omitempty"`
+	Selector   string `json:"selector,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Confirm    string `json:"confirm,omitempty"`
+	Out        string `json:"out,omitempty"`
 }

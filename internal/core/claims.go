@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 	"github.com/timfewi/ichnora/internal/store"
 )
 
@@ -222,6 +221,11 @@ func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner str
 	return owner, err == nil, err
 }
 
+type storedEventFlags struct {
+	MessageKey string `json:"message_key,omitempty"`
+	Derived    bool   `json:"derived,omitempty"`
+}
+
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
 
 // A captured OpenCode turn snapshots its constituent source identities. Keep
@@ -233,7 +237,7 @@ const (
 
 var errTurnSupportLimit = contract.Errf(contract.CodeInvalid, "turn support exceeds the source limit; reference individual events instead")
 
-func eventSupportRoot(ctx context.Context, q querier, session, id string, flags ingest.Flags) (string, error) {
+func eventSupportRoot(ctx context.Context, q querier, session, id string, flags storedEventFlags) (string, error) {
 	if flags.MessageKey != "" {
 		// Adapter 1 stored the native part identity directly, except that a
 		// top-level text message had no #0 suffix. Preserve an existing event
@@ -248,7 +252,7 @@ func eventSupportRoot(ctx context.Context, q querier, session, id string, flags 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-		return "message:" + ingest.Digest([]byte(session+"\x00"+flags.MessageKey)), nil
+		return "message:" + digestBytes([]byte(session+"\x00"+flags.MessageKey)), nil
 	}
 	return "event:" + id, nil
 }
@@ -294,7 +298,7 @@ func turnSupportRoots(ctx context.Context, q querier, session, turn, cutoff stri
 	set := map[string]bool{}
 	versioned := false
 	for _, source := range sources {
-		var flags ingest.Flags
+		var flags storedEventFlags
 		if err := json.Unmarshal([]byte(source.flags), &flags); err != nil {
 			return nil, false, err
 		}
@@ -356,7 +360,7 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		if err := tx.QueryRowContext(ctx, `SELECT project_id, session_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &session, &flags, &invalid); err != nil {
 			return errRef
 		}
-		var f ingest.Flags
+		var f storedEventFlags
 		_ = json.Unmarshal([]byte(flags), &f)
 		if f.Derived {
 			pr.state, pr.lost = "lost", "derived or injected context cannot corroborate"
@@ -445,8 +449,7 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 		if err := c.checkCapacity(); err != nil {
 			return err
 		}
-		session := c.hintedSession(ctx, tx, s, req.Session)
-		origin := mustJSON(map[string]string{"role": "capture", "session": session, "via": "service"})
+		origin := mustJSON(map[string]string{"role": "capture", "via": "service"})
 		var touched []string
 		for _, p := range prepared {
 			id := newID("clm_")
@@ -524,21 +527,6 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
-}
-
-// hintedSession accepts a session hint only for a known session attributed
-// to the caller's project; otherwise it is ignored.
-func (c *Core) hintedSession(ctx context.Context, q querier, s Scope, hint *contract.SessionHint) string {
-	if hint == nil || hint.NativeID == "" {
-		return ""
-	}
-	var id string
-	err := q.QueryRowContext(ctx, `SELECT id FROM sessions WHERE harness = ? AND native_id = ? AND project_id = ?`,
-		hint.Harness, hint.NativeID, s.ProjectID).Scan(&id)
-	if err != nil {
-		return ""
-	}
-	return id
 }
 
 // supportRoots returns the independent support roots of a claim. Summaries

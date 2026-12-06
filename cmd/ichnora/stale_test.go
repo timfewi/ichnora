@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,26 +43,16 @@ func resumeLines(t *testing.T, raw json.RawMessage) (contract.ResumeResult, map[
 }
 
 // Decision A is superseded by B, the task completes and the tested source
-// changes. A new session, a compaction, a replay, a delayed child and a
-// conflicting checkpoint must not resurrect A, the TODO or the old check.
-func TestStaleContextAcrossBoundaries(t *testing.T) {
+// changes. Restart, stored child conclusions and conflicting checkpoints must
+// not resurrect A, the TODO or the old check.
+func TestStaleContextAcrossExplicitResume(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect", "--recall")
+	e.enroll(e.alpha)
 	cache := filepath.Join(e.alpha, "parser", "cache.go")
 	digest := sha(t, cache)
 
-	session := "claude-s1"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "proj", session+".jsonl"), session, e.alpha)
-	start := map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": session,
-		"transcript_path": transcript, "cwd": e.alpha, "model": "fixture", "permission_mode": "default"}
-	out := e.hook(e.alpha, "claude", start)
-	if !strings.Contains(out, "No open tasks") || !strings.Contains(out, "<ichnora-context") {
-		t.Fatalf("startup must offer an index, not resume: %s", out)
-	}
-
 	a := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Use time-based cache expiry",
 		Body: "Expire parser cache entries after five minutes."})[0]
-	t.Setenv("CLAUDE_CODE_SESSION_ID", session)
 	r := e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{Objective: "Stop stale parser cache reuse",
 		Remaining: []string{"TODO: implement time-based expiry"}, NextAction: "implement expiry", Decisions: []string{a},
 		Verification: []contract.Verification{{Check: "go test ./parser", Outcome: "passed",
@@ -103,13 +92,10 @@ func TestStaleContextAcrossBoundaries(t *testing.T) {
 		}
 	}
 
-	// A new session in another harness: index only, no automatic resume.
-	codex := "codex-s2"
-	rollout := e.fixture("codex-rollout.jsonl", filepath.Join(e.codexRoot, "2026", "rollout-"+codex+".jsonl"), codex, e.alpha)
-	out = e.hook(e.alpha, "codex", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": codex,
-		"transcript_path": rollout, "cwd": e.alpha, "model": "fixture", "permission_mode": "default"})
-	if strings.Contains(out, task) || strings.Contains(out, "implement expiry") {
-		t.Fatalf("a completed task appeared in the new-session index: %s", out)
+	e.stop()
+	e.start()
+	if listing := e.must(e.alpha, "", "task", "list"); strings.Contains(listing.Raw, "implement expiry") {
+		t.Fatalf("old work appeared in task index after restart: %s", listing.Raw)
 	}
 	working := e.search(e.alpha, "parser cache")
 	if find(working.Items, a) != nil || find(working.Items, b) == nil || working.Omitted.Replaced != 1 {
@@ -124,68 +110,15 @@ func TestStaleContextAcrossBoundaries(t *testing.T) {
 	res, by := resumeLines(t, r.Result)
 	assertStale("resume", res, by)
 
-	// Compaction of the session that selected the task rebuilds context afresh.
-	out = e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "compact", "session_id": session,
-		"transcript_path": transcript, "cwd": e.alpha, "model": "fixture", "permission_mode": "default"})
-	var hookOut struct {
-		Specific struct {
-			Context string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(out), &hookOut); err != nil {
-		t.Fatalf("hook output is not native JSON: %s", out)
-	}
-	_, block, found := strings.Cut(hookOut.Specific.Context, "\n")
-	encoded, _, closed := strings.Cut(block, "\n</ichnora-context>")
-	var compact struct {
-		Result contract.ContextResult `json:"result"`
-	}
-	if !found || !closed || json.Unmarshal([]byte(encoded), &compact) != nil {
-		t.Fatalf("compaction must deliver the shared preview: %s", hookOut.Specific.Context)
-	}
-	preview := compact.Result.Context
-	if preview == nil || preview.Task == nil || preview.Task.ID != task || preview.Task.State != "completed" {
-		t.Fatalf("compaction context lacks the completed task: %s", encoded)
-	}
-	if preview.Task.NextAction != "" || len(preview.Items) != 0 {
-		t.Fatalf("completed task resurrected work or showed stale evidence: %s", encoded)
-	}
-
-	// Replay and duplicate delivery of the same transcript change nothing.
-	before := e.must(e.alpha, "", "status").Raw
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": transcript,
-		"cwd": e.alpha, "stop_hook_active": false})
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": transcript,
-		"cwd": e.alpha, "stop_hook_active": false})
-	if count(before, "events") != count(e.must(e.alpha, "", "status").Raw, "events")-1 {
-		// Only the first Stop boundary marker is new; transcript events are not duplicated.
-		t.Fatalf("replay duplicated events:\n%s\n%s", before, e.must(e.alpha, "", "status").Raw)
-	}
-
-	// A delayed child session delivers a conclusion after completion.
-	child := writeChild(t, e, session)
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SubagentStop", "session_id": session, "agent_id": "agent-1",
-		"agent_type": "general-purpose", "agent_transcript_path": child, "transcript_path": transcript, "cwd": e.alpha,
-		"stop_hook_active": false})
-	t.Setenv("CLAUDE_CODE_SESSION_ID", session+"/agent-1")
-	r = e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{Remaining: []string{"TODO: implement time-based expiry"},
-		NextAction: "reopen and add expiry"}), "task", "checkpoint", task, "--expected-revision", "1", "--checkpoint-stdin")
-	var childRes contract.TaskResult
-	r.into(t, &childRes)
-	if childRes.Accepted == nil || *childRes.Accepted || childRes.Task.State != "completed" {
-		t.Fatalf("child conclusion must stay unaccepted and not reopen the task: %s", r.Raw)
-	}
-	if r := e.cli(e.alpha, "", "task", "transition", task, "--to", "reopened", "--expected-revision", itoaT(childRes.Task.Revision),
-		"--reason", "child wants more"); r.errCode() != contract.CodeForbidden {
-		t.Fatalf("a child session must not change the parent's task state: %s", r.Raw)
-	}
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	e.execStoredFixture(`INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
+		VALUES ('ckp_unaccepted', ?, 1, 0, '{"next_action":"reopen and add expiry"}', '{}', '2026-01-01')`, task)
 	r = e.must(e.alpha, "", "resume", task)
 	res, by = resumeLines(t, r.Result)
-	assertStale("after child", res, by)
+	assertStale("after loading a stored unaccepted conclusion", res, by)
 	if len(by["child_conclusion"]) != 1 || by["child_conclusion"][0].State != "unaccepted" {
-		t.Fatalf("child conclusion must be visible and attributed: %+v", res.Lines)
+		t.Fatalf("stored child conclusion must stay unaccepted: %+v", res.Lines)
 	}
+
 }
 
 func itoaT(n int64) string {
@@ -209,17 +142,4 @@ func count(raw, name string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
-}
-
-func writeChild(t *testing.T, e *testEnv, session string) string {
-	t.Helper()
-	path := filepath.Join(e.claudeRoot, "proj", session, "subagents", "agent-1.jsonl")
-	line := `{"type":"assistant","uuid":"c1","sessionId":"` + session + `","agentId":"agent-1","isSidechain":true,` +
-		`"timestamp":"2026-10-19T08:20:00.000Z","cwd":"` + e.alpha + `","version":"2.1.302",` +
-		`"message":{"role":"assistant","content":[{"type":"text","text":"Child finding: expiry could still help."}]}}` + "\n"
-	writeFile(t, path, line)
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
 }

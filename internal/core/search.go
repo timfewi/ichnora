@@ -383,7 +383,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *ev
 	}
 	scopeKey := c.sign("scope", s.ProjectID, s.Worktree)[:16]
 	norm := req
-	norm.Cursor, norm.MaxBytes, norm.Session = "", 0, nil
+	norm.Cursor, norm.MaxBytes = "", 0
 	queryKey := c.sign("query", mustJSON(norm))[:16]
 	for _, r := range visible {
 		switch r.group {

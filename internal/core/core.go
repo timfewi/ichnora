@@ -1,4 +1,4 @@
-// Package core implements the ichnora/1 operations shared by the CLI, hooks
+// Package core implements the ichnora/2 operations shared by the CLI
 // and MCP bridge. Callers reach it only through the service.
 package core
 
@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/config"
@@ -41,16 +40,13 @@ type Core struct {
 	tools  *evidence.Tools
 	log    *slog.Logger
 	Now    func() time.Time
-
-	hookRecallMu sync.Mutex
-	hookRecall   map[hookRecallKey][32]byte
 }
 
 // New builds the core over an open store.
 func New(st *store.Store, cfg config.Config, secret []byte, log *slog.Logger) *Core {
 	return &Core{
 		store:  st,
-		pol:    policy.New(cfg.WorkspaceRoots, cfg.SessionSources, cfg.StateDir),
+		pol:    policy.New(cfg.WorkspaceRoots, cfg.StateDir),
 		cfg:    cfg,
 		secret: secret,
 		tools:  evidence.New(cfg.Tools, time.Duration(cfg.Limits.ToolTimeoutMillis)*time.Millisecond, cfg.Limits.ToolOutputBytes),
@@ -99,8 +95,6 @@ type Scope struct {
 	Project   string
 	Worktree  string
 	Root      string
-	Collect   bool
-	Recall    bool
 }
 
 func (s Scope) info() contract.ScopeInfo {
@@ -142,7 +136,7 @@ func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope
 	if r, err := filepath.EvalSymlinks(path); err == nil {
 		path = r
 	}
-	rows, err := q.QueryContext(ctx, `SELECT r.path, r.worktree_id, p.id, p.name, p.collect, p.recall
+	rows, err := q.QueryContext(ctx, `SELECT r.path, r.worktree_id, p.id, p.name
 		FROM roots r JOIN projects p ON p.id = r.project_id WHERE p.enrolled = 1`)
 	if err != nil {
 		return Scope{}, path, err
@@ -151,7 +145,7 @@ func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope
 	var best Scope
 	for rows.Next() {
 		var s Scope
-		if err := rows.Scan(&s.Root, &s.Worktree, &s.ProjectID, &s.Project, &s.Collect, &s.Recall); err != nil {
+		if err := rows.Scan(&s.Root, &s.Worktree, &s.ProjectID, &s.Project); err != nil {
 			return Scope{}, path, err
 		}
 		if policy.Within(s.Root, path) && len(s.Root) > len(best.Root) {
@@ -180,6 +174,11 @@ func (c *Core) scopeAt(ctx context.Context, q querier, caller Caller) (Scope, er
 }
 
 func (c *Core) now() string { return c.Now().UTC().Format(contract.TimeFormat) }
+
+func digestBytes(data []byte) string {
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
 
 func newID(prefix string) string {
 	b := make([]byte, 12)
@@ -248,16 +247,12 @@ func (c *Core) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return err
 }
 
-// checkCapacity enforces the capture reserve beyond the ingestion limit.
+// checkCapacity enforces the database write limit, including the configured reserve.
 func (c *Core) checkCapacity() error {
 	if c.store.Size() > c.cfg.Limits.MaxDBBytes+c.cfg.Limits.CaptureReserve {
 		return contract.Errf(contract.CodeStorageFull, "storage limit reached; capture was not acknowledged")
 	}
 	return nil
-}
-
-func (c *Core) ingestionPaused() bool {
-	return c.store.Size() > c.cfg.Limits.MaxDBBytes
 }
 
 // AsProtocolError converts any error into a bounded protocol error. Unknown

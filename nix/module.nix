@@ -2,8 +2,8 @@
 #
 # The service owns the database and listens on two Unix sockets: the agent
 # socket (reader and capture) and the admin socket (owner administration).
-# Host policy (user, paths, session-source roots, resources) is supplied by
-# the consumer. A fresh service has no enrolled projects and collects nothing.
+# Host policy (user, paths, resources) is supplied by
+# the consumer. A fresh service has no enrolled projects and records nothing.
 { self }:
 {
   config,
@@ -21,7 +21,6 @@ let
     agent_socket = cfg.agentSocket;
     admin_socket = cfg.adminSocket;
     workspace_roots = cfg.workspaceRoots;
-    session_sources = cfg.sessionSources;
     tools = lib.filterAttrs (_: v: v != null) {
       tabula = cfg.tools.tabula;
       agent_evidence = cfg.tools.agentEvidence;
@@ -62,6 +61,12 @@ let
   stateInHome = operatorHome != null && within operatorHome cfg.stateDir;
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "ichnora" "sessionSources" ]
+      "Ichnora 0.10.0 removed native transcript ingestion; use the MCP bridge or the CLI (docs/operations.md)."
+    )
+  ];
+
   options.services.ichnora = {
     enable = lib.mkEnableOption "the Ichnora memory service";
 
@@ -130,19 +135,6 @@ in
 
     pruneMissingProjects = lib.mkEnableOption "delete memory and enrollment when all project roots are missing beneath an available workspace";
 
-    sessionSources = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.listOf absolute);
-      default = { };
-      example = {
-        claude = [ "/home/alice/.claude/projects" ];
-        codex = [ "/home/alice/.codex/sessions" ];
-      };
-      description = ''
-        Native transcript roots per harness. A root permits reading only the
-        transcripts named by hooks or explicit imports of enrolled projects.
-      '';
-    };
-
     tools = {
       tabula = lib.mkOption {
         type = lib.types.nullOr absolute;
@@ -188,7 +180,7 @@ in
       default = [ ];
       description = ''
         Additional paths the service may read under ProtectHome=read-only.
-        Workspace and session-source roots are readable already.
+        Workspace roots are readable already.
       '';
     };
 

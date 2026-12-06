@@ -46,7 +46,7 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 		},
 		DisableKeepAlives: true,
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://ichnora/v1/"+op, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://ichnora/v2/"+op, bytes.NewReader(body))
 	if err != nil {
 		return nil, contract.Errf(contract.CodeInvalid, "invalid operation")
 	}

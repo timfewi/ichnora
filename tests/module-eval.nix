@@ -21,7 +21,6 @@ let
             user = "alice";
             stateDir = "/home/alice/.local/state/ichnora";
             workspaceRoots = [ "/home/alice/code" ];
-            sessionSources.claude = [ "/home/alice/.claude/projects" ];
             tools.tabula = "/run/current-system/sw/bin/tabula";
           }
           // extra;

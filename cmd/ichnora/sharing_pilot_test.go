@@ -25,7 +25,7 @@ func TestCuratedSharingPilot(t *testing.T) {
 		t.Helper()
 		var p core.Project
 		e.must(e.root, "", "enroll", dir).into(t, &p)
-		if len(p.Roots) != 1 || p.Roots[0].Path != dir || p.Collect || p.Recall {
+		if len(p.Roots) != 1 || p.Roots[0].Path != dir {
 			t.Fatalf("expected a manual-only synthetic project at %s: %+v", dir, p)
 		}
 		return p
@@ -45,18 +45,9 @@ func TestCuratedSharingPilot(t *testing.T) {
 	)
 	shared, private := ids[0], ids[1]
 
-	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, err := srv.Connect(t.Context(), st, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ss.Close()
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "sharing-pilot", Version: "1"}, nil).Connect(t.Context(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cs.Close()
+	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket})
+	cs, closeSession := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "sharing-pilot", Version: "1"})
+	defer closeSession()
 
 	lookup := func(p core.Project) contract.SearchResult {
 		t.Helper()

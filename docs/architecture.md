@@ -20,15 +20,15 @@ dependency. Transitive Go dependencies are recorded in `go.mod`.
 ## One executable
 
 `ichnora` has subcommands for the service (`serve`), the user CLI, the MCP
-bridge (`mcp`), harness hooks (`hook`) and offline maintenance (`restore`).
+bridge (`mcp`) and offline maintenance (`restore`).
 Domain types live in `internal/contract`; business logic in
 `internal/core`; SQLite access in `internal/store`; source policy in
-`internal/policy`; native-format adapters in `internal/ingest`; the socket
-transport in `internal/server`; external evidence tools in `internal/evidence`.
+`internal/policy`; the socket transport in `internal/server`; external evidence
+tools in `internal/evidence`.
 
 ## Service lifecycle and database ownership
 
-The service owns the database. The CLI, hooks and MCP bridges are clients of
+The service owns the database. The CLI and MCP bridges are clients of
 its Unix sockets and never open the database; a missing socket is reported as
 `service_unavailable` with no direct or remote fallback. Persistent lifetime
 belongs to the operator's service manager, not to an agent session.
@@ -62,22 +62,19 @@ belongs to the operator's service manager, not to an agent session.
 
 ## Authority and scope enforcement
 
-Three independent permissions come from the host-supplied configuration file
-and the owner's administration commands:
+The host-supplied configuration and the owner's administration commands define
+the storage and project boundaries:
 
 1. **Workspace roots** (for example `/home/alice/code`) bound where projects may be enrolled.
    Enrollment is an explicit allowlist in the database; new projects start
    unenrolled and discovery only reports candidates.
-2. **Session-source roots** per harness bound which transcript files the
-   service may read. A path inside a root still needs an enrolled project with
-   collection enabled, or an explicit import selection.
-3. **State directory** (`$XDG_STATE_HOME/ichnora`, else `~/.local/state/ichnora`),
+2. **State directory** (`$XDG_STATE_HOME/ichnora`, else `~/.local/state/ichnora`),
    directories 0700, files 0600, outside source trees and the Nix store.
 
-Roles: `reader` (search/read/evidence/status), `capture` (claims, checkpoints,
-task transitions, hook ingestion) and `admin` (enrollment, sharing, retention,
-backup, environment records). The service listens on two sockets: the agent
-socket grants `reader`+`capture`; the admin socket additionally grants `admin`.
+Roles: `reader` (search, read, evidence, status, task list and resume),
+`capture` (claims, checkpoints, task transitions) and `admin` (enrollment,
+sharing, retention, backup, environment records). The agent socket grants
+`reader`+`capture`; the admin socket additionally grants `admin`.
 A client may request a narrower role, never a wider one. The host projects only
 the agent socket into sandboxes.
 
@@ -100,23 +97,14 @@ sockets or change its working directory, so roles are application policy, not
 isolation. Stronger enforcement needs the host's restricted runtime, which
 limits visible paths and exposes only the agent socket.
 
-## Ingestion adapters
+## Stored session evidence
 
-Harness hooks call `ichnora hook <harness>`, which forwards the native hook
-payload to the service within a short timeout and prints the harness's native
-output. The service validates the transcript path against the session-source
-roots, then reads the transcript incrementally from a durable cursor (bounded
-bytes and lines per call). Missed callbacks are reconciled by the next hook or
-an explicit `reconcile`; a clean `SessionEnd` is not required.
-
-| Harness     | Inspected version | Native mechanism                                                                                                                                                                 |
-| ----------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | 2.1.302           | Command hooks; JSONL transcript referenced by `transcript_path`, subagent transcripts by `agent_transcript_path`.                                                                |
-| Codex       | 0.163.0           | `[hooks]` in `config.toml` (stable `hooks` feature) with Claude-compatible inputs; rollout JSONL via `transcript_path` (nullable).                                               |
-| OpenCode    | 2.0.32            | V2 plugin `session.hook("context" \| "compaction")`, executed by OpenCode's own runtime. The plugin forwards new messages to `ichnora hook opencode`; it contains no core logic. |
-
-The binary inspection behind this table and the per-boundary coverage matrix
-are in [adapters.md](adapters.md).
+The service does not collect native transcripts or act on harness session IDs.
+The CLI and MCP write claims and checkpoints explicitly. Earlier captures keep
+their session, event and turn IDs, provenance, reference history and scope.
+Search indexes the stored turns, and read and evidence still resolve their IDs
+under the original attribution. An explicit historical session filter narrows
+reads; it does not supply scope or attribute new writes.
 
 ## Retrieval stages
 
@@ -151,8 +139,8 @@ MCP tool. The caller runs the evaluation and records its result.
 
 ## Model boundary
 
-The core performs no model calls. Ingestion stores bounded, permitted fields;
-retrieval is deterministic FTS5 plus structured ranking. Any future
+The core performs no model calls. Retrieval is deterministic FTS5 plus
+structured ranking. Any future
 model-assisted extraction must be an explicit optional command that uses the
 owner's configured provider channel, records its origin and stores output as
 derived. Semantic search is deferred until a concrete lexical miss is shown.
@@ -183,31 +171,25 @@ coordinator, per-activation store or session termination.
 ## Packaging and host integration
 
 - The flake exports Linux `packages.<system>.ichnora` and the default package
-  (`buildGoModule`, `libsqlite3` tag, Nix SQLite, the OpenCode plugin under
-  `share/ichnora/opencode`), plus a development shell and checks.
+  (`buildGoModule`, `libsqlite3` tag, Nix SQLite), plus a development shell and
+  checks.
 - `nixosModules.default` provides `services.ichnora`: a systemd unit with
   `PrivateNetwork`, `ProtectHome=read-only`, `AF_UNIX` only, a private runtime
   directory, state-directory creation and an optional environment-descriptor
-  oneshot. The consumer supplies the user, workspace and transcript roots.
+  oneshot. The consumer supplies the user and workspace roots.
 - The same binary can run directly with a JSON configuration; NixOS is not
   required at runtime. Building or installing the package does not activate a
   service, enroll projects or register clients.
-- Harness registration belongs to the consumer. Register the stdio MCP bridge
-  and, separately, opt-in native hooks or the OpenCode plugin. Choose one
-  automatic recall owner: capture-only hooks use `--no-context` or
-  `ICHNORA_HOOK_CONTEXT=off`. Ichnora recall additionally requires project
-  enrollment with `--recall`; competing native memory must be disabled by the
-  operator to avoid duplicate injection.
-- Sandboxes should receive only the agent socket and necessary project paths,
-  not the admin socket or state directory. Harness-specific hook approval
-  remains an explicit operator action; package installation does not grant it.
+- MCP client registration belongs to the consumer. Sandboxes should receive
+  only the agent socket and necessary project paths, not the admin socket or
+  state directory.
 
 ## Retention
 
 Source records, derived claims, checkpoints and the FTS projection share one
 SQLite file. Deletion is an explicit admin action with a dry-run preview and a
-confirmation token bound to the policy and affected project generations. It writes tombstones that
-ingestion replay respects, marks dependent claim support as lost and
+confirmation token bound to the policy and affected project generations. It
+writes tombstones, marks dependent claim support as lost and
 recomputes their status, removes FTS rows, then attempts to truncate the WAL.
 If an active read snapshot prevents that checkpoint, the response reports that
 WAL cleanup is still pending; logical deletion remains committed.
@@ -218,5 +200,5 @@ Apply recomputes the selection in the deletion transaction. With
 `secure_delete` freed pages are zeroed, but copy-on-write filesystems, SSD
 remapping, filesystem snapshots and earlier backups can still retain data;
 physical erasure is not guaranteed. Automatic pruning is disabled until the
-owner selects a policy. Withdrawing enrollment stops ingestion and recall and
-keeps history; re-enrollment respects tombstones.
+owner enables missing-project cleanup. Withdrawing enrollment stops project
+access and keeps history.

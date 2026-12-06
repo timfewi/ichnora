@@ -46,27 +46,19 @@ var excludedFiles = []struct{ pattern, category string }{
 
 // Policy holds the configured permissions. Paths are resolved absolute paths.
 type Policy struct {
-	Workspaces     []string
-	SessionSources map[string][]string
-	StateDir       string
+	Workspaces []string
+	StateDir   string
 }
 
 // New resolves the configured roots. Missing roots are dropped, not created.
-func New(workspaces []string, sessions map[string][]string, stateDir string) *Policy {
+func New(workspaces []string, stateDir string) *Policy {
 	if resolved, err := filepath.EvalSymlinks(stateDir); err == nil {
 		stateDir = resolved
 	}
-	p := &Policy{SessionSources: map[string][]string{}, StateDir: stateDir}
+	p := &Policy{StateDir: stateDir}
 	for _, w := range workspaces {
 		if r, err := resolveDir(w); err == nil {
 			p.Workspaces = append(p.Workspaces, r)
-		}
-	}
-	for harness, roots := range sessions {
-		for _, root := range roots {
-			if r, err := resolveDir(root); err == nil {
-				p.SessionSources[harness] = append(p.SessionSources[harness], r)
-			}
 		}
 	}
 	return p
@@ -199,42 +191,6 @@ func (p *Policy) Source(root, rel string) (string, error) {
 		return "", deny("source path is not a regular file")
 	}
 	return resolved, nil
-}
-
-// Transcript checks the native transcript path policy without opening the file.
-func (p *Policy) Transcript(harness, path string) (string, error) {
-	resolved, _, _, err := p.transcriptPath(harness, path)
-	return resolved, err
-}
-
-// transcriptPath accepts only regular, non-symlink JSON/JSONL leaves inside
-// the harness's configured roots. An ancestor may be an alias into a root.
-func (p *Policy) transcriptPath(harness, path string) (string, string, fs.FileInfo, error) {
-	if !filepath.IsAbs(path) {
-		return "", "", nil, deny("transcript path must be absolute")
-	}
-	st, err := os.Lstat(path)
-	if err != nil {
-		return "", "", nil, deny("transcript does not exist")
-	}
-	if !st.Mode().IsRegular() {
-		return "", "", nil, deny("transcript must be a regular file, not a symlink")
-	}
-	dir, leaf := filepath.Split(path)
-	if ext := filepath.Ext(leaf); ext != ".jsonl" && ext != ".json" {
-		return "", "", nil, deny("transcript must be a .jsonl or .json file")
-	}
-	resolvedDir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", "", nil, deny("transcript does not resolve")
-	}
-	resolved := filepath.Join(resolvedDir, leaf)
-	for _, root := range p.SessionSources[harness] {
-		if Within(root, resolved) && resolved != root {
-			return resolved, root, st, nil
-		}
-	}
-	return "", "", nil, deny("transcript lies outside the configured session-source roots")
 }
 
 // Candidate is a discovered, unread repository.

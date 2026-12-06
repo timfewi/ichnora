@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -16,7 +19,6 @@ import (
 
 	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 )
 
 func connectMCP(t *testing.T, ctx context.Context, srv *mcp.Server, identity *mcp.Implementation) (*mcp.ClientSession, func()) {
@@ -41,15 +43,14 @@ func connectMCP(t *testing.T, ctx context.Context, srv *mcp.Server, identity *mc
 // The service resolves scope from this process's working directory, so
 // cli() changes directory before each call; tests in this package are serial.
 type testEnv struct {
-	t                     testing.TB
-	root, ws, state       string
-	alpha, beta           string
-	claudeRoot, codexRoot string
-	cfg                   config.Config
-	cfgPath               string
-	cancel                context.CancelFunc
-	done                  chan error
-	logs                  *syncBuffer
+	t               testing.TB
+	root, ws, state string
+	alpha, beta     string
+	cfg             config.Config
+	cfgPath         string
+	cancel          context.CancelFunc
+	done            chan error
+	logs            *syncBuffer
 }
 
 type syncBuffer struct {
@@ -98,20 +99,14 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 	}
 	root, _ = filepath.EvalSymlinks(root)
 	e := &testEnv{t: t, root: root, ws: filepath.Join(root, "code"), state: filepath.Join(root, "state"),
-		claudeRoot: filepath.Join(root, "claude"), codexRoot: filepath.Join(root, "codex"), logs: &syncBuffer{}}
+		logs: &syncBuffer{}}
 	e.alpha, e.beta = filepath.Join(e.ws, "alpha"), filepath.Join(e.ws, "beta")
 	mkRepo(t, e.alpha, strings.Repeat("a", 40))
 	mkRepo(t, e.beta, strings.Repeat("b", 40))
 	writeFile(t, filepath.Join(e.alpha, "parser", "cache.go"), "package parser\n\n// Cache keys include the source digest.\nfunc Key() string { return \"v1\" }\n")
 	writeFile(t, filepath.Join(e.beta, "README.md"), "beta project\n")
-	for _, d := range []string{e.claudeRoot, e.codexRoot} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	e.cfg = config.Config{StateDir: e.state, AgentSocket: filepath.Join(root, "run", "a.sock"),
-		AdminSocket: filepath.Join(root, "run", "b.sock"), WorkspaceRoots: []string{e.ws},
-		SessionSources: map[string][]string{"claude": {e.claudeRoot}, "codex": {e.codexRoot}}}
+		AdminSocket: filepath.Join(root, "run", "b.sock"), WorkspaceRoots: []string{e.ws}}
 	if mutate != nil {
 		mutate(&e.cfg)
 	}
@@ -122,8 +117,7 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 	data, _ := json.Marshal(e.cfg)
 	writeFile(t, e.cfgPath, string(data))
 	for k, v := range map[string]string{"ICHNORA_SOCKET": e.cfg.AgentSocket, "ICHNORA_ADMIN_SOCKET": e.cfg.AdminSocket,
-		"ICHNORA_CONFIG": e.cfgPath, "ICHNORA_HOOK_CONTEXT": "",
-		"CLAUDE_CODE_SESSION_ID": "", "CODEX_THREAD_ID": "", "OPENCODE_SESSION_ID": ""} {
+		"ICHNORA_CONFIG": e.cfgPath} {
 		t.Setenv(k, v)
 	}
 	wd, _ := os.Getwd()
@@ -222,38 +216,12 @@ func (e *testEnv) enroll(path string, extra ...string) string {
 	return p.ID
 }
 
-// fixture writes a synthetic native transcript with placeholders replaced.
-func (e *testEnv) fixture(name, dest, session, cwd string) string {
-	e.t.Helper()
-	src, err := os.ReadFile(filepath.Join(testdataAbs, name))
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	text := strings.NewReplacer("__SESSION__", session, "__CWD__", cwd).Replace(string(src))
-	writeFile(e.t, dest, text)
-	return dest
-}
-
 // testdataAbs is resolved before any test changes directory.
 var testdataAbs string
 
 func init() {
 	wd, _ := os.Getwd()
 	testdataAbs = filepath.Join(wd, "testdata")
-}
-
-// hook sends a native hook payload through `ichnora hook HARNESS` from dir.
-func (e *testEnv) hook(dir, harness string, payload map[string]any, flags ...string) string {
-	e.t.Helper()
-	data, _ := json.Marshal(payload)
-	if err := os.Chdir(dir); err != nil {
-		e.t.Fatal(err)
-	}
-	var out, errb bytes.Buffer
-	if code := run(append([]string{"hook", harness}, flags...), bytes.NewReader(data), &out, &errb); code != 0 {
-		e.t.Fatalf("hook exit %d", code)
-	}
-	return out.String()
 }
 
 func capture(t testing.TB, claims ...contract.ClaimInput) string {
@@ -304,5 +272,33 @@ func sha(t testing.TB, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ingest.Digest(b)
+	digest := sha256.Sum256(b)
+	return hex.EncodeToString(digest[:])
+}
+
+// execStoredFixture writes synthetic rows in the persisted service format.
+func (e *testEnv) execStoredFixture(statement string, args ...any) {
+	e.t.Helper()
+	db, err := sql.Open("ichnora_sqlite3", filepath.Join(e.state, dbName))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(statement, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *testEnv) seedStoredTurn(project, key, task, text string) (session, event, turn string) {
+	e.t.Helper()
+	session, event, turn = "ses_"+key, "evt_"+key, "trn_"+key
+	e.execStoredFixture(`INSERT INTO sessions (id, harness, native_id, project_id, worktree_id, task_id, first_seen, last_seen)
+		SELECT ?, 'claude', ?, p.id, r.worktree_id, nullif(?, ''), '2026-01-01', '2026-01-01'
+		FROM projects p JOIN roots r ON r.project_id = p.id AND r.kind = 'primary' WHERE p.id = ?`, session, key, task, project)
+	e.execStoredFixture(`INSERT INTO turns (id, session_id, project_id, worktree_id, first_event, last_event, text, digest)
+		SELECT ?, id, project_id, worktree_id, ?, ?, ?, ? FROM sessions WHERE id = ?`, turn, event, event, text, key, session)
+	e.execStoredFixture(`INSERT INTO events (id, session_id, native_id, id_basis, project_id, worktree_id, turn_id, kind, ingested_at, source, source_digest, adapter_version, text)
+		SELECT ?, id, ?, 'native', project_id, worktree_id, ?, 'user', '2026-01-01', 'fixture', ?, 'claude-adapter/1', ?
+		FROM sessions WHERE id = ?`, event, key, turn, key, text, session)
+	return session, event, turn
 }

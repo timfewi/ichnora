@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 )
 
 // classify places a claim into a retrieval group.
@@ -127,7 +126,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 			evidence = append(evidence, identity{r.Role, r.Kind, r.Ref, r.Detail})
 		}
 		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
-		duplicateKey = ingest.Digest([]byte(mustJSON(statement)))
+		duplicateKey = digestBytes([]byte(mustJSON(statement)))
 	}
 	return ranked{item: item, group: group, score: score, created: cl.Created, duplicateKey: duplicateKey,
 		unknown: v.state == ApUnknown || v.state == ApUnchecked}
