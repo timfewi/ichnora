@@ -76,6 +76,24 @@ facts in one file, scoped review, and retention of unrelated claims after a
 confirmed claim-tree deletion. They also verify the evidence for turning a
 failed SIM trial into a reusable rule.
 
+### Curated claim sharing
+
+[`TestCuratedSharingPilot`](../cmd/ichnora/sharing_pilot_test.go) exercises the
+[sharing policy](../AGENTS.md#curated-cross-project-sharing-pilot) against the
+real service and an in-memory MCP transport. The synthetic task asks which
+input belongs in the v1 cache key. The owner can find both the reviewed claim
+and an unshared draft. Among non-owner projects, only the opted-in recipients
+find the reviewed claim while their grants are active, supplying both the
+input content digest and the v2 exclusion. The draft stays with the owner. Revoking
+one grant removes access on the next search on the same connection without
+removing the other recipient's access; revoking the second removes its access.
+
+One statement for two recipients takes two grants and two revocations. That
+shows the per-project administration required in this fixture, not that it
+became burdensome. The lookup demonstrates answer availability for this
+fixture, not observed live use or adoption. The synthetic pilot does not
+justify a global scope.
+
 ### Paired coding tasks
 
 `TestPairedCodingReuse` prepares fresh synthetic handler repositories for a

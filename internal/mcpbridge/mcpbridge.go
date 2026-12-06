@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -66,13 +65,9 @@ func allow(s *jsonschema.Schema, values ...string) {
 	}
 }
 
-// enum does the same for a named property. An optional property also accepts
-// the empty string, which the service reads as omitted.
+// enum advertises accepted values for a property; optional fields can be omitted.
 func enum(parent *jsonschema.Schema, name string, values ...string) {
 	allow(parent.Properties[name], values...)
-	if !slices.Contains(parent.Required, name) {
-		allow(parent.Properties[name], "")
-	}
 }
 
 // clientSet removes properties the bridge fills in itself, so agents neither

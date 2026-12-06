@@ -277,11 +277,8 @@ func TestUnavailableServiceAndHostileInputs(t *testing.T) {
 	}
 	ctx := context.Background()
 	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, _ := srv.Connect(ctx, st, nil)
-	defer ss.Close()
-	cs, _ := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, ct, nil)
-	defer cs.Close()
+	cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
+	defer closeSession()
 	callRes, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "memory_status", Arguments: map[string]any{}})
 	if err != nil || !callRes.IsError {
 		t.Fatalf("MCP must report the failure as a tool error: %v %+v", err, callRes)

@@ -16,6 +16,8 @@ use the [Unix socket client](../internal/server/client.go).
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. The [server](../internal/server/server.go) derives
 scope from the peer's working directory; a payload cannot choose its project.
+The dispatcher pairs each agent operation with its core method and shares
+strict request decoding and response encoding.
 Read the [contract](../docs/contract.md) before changing request fields or results.
 
 ## Follow a hook
@@ -34,9 +36,15 @@ lists the supported boundaries.
 [Search](../internal/core/search.go) retrieves and ranks scoped claims and
 source turns. Read and resume omit checkpoint decision IDs outside the current
 scope. Shared claims are visible only while the grant and the owning project
-are active. [Applicability checks](../internal/core/applicability.go)
-revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
+are active. The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
+uses only owner grants, and its [synthetic MCP check](../docs/acceptance.md#curated-claim-sharing)
+covers ordinary lookup and revocation without measuring live adoption.
+[Applicability checks](../internal/core/applicability.go) revalidate declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
+The same task reader decodes rows for the project-scoped task list and for
+individual task reads. [Retention](../internal/core/retention.go) marks
+event and turn references lost before deleting selected sessions and
+recomputing dependent claims in the same transaction.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,
 and the [acceptance inventory](../docs/acceptance.md) for paired Linux recall
 tests, including the optional `question` lookup in the shipped search service and a test-only

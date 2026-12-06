@@ -12,10 +12,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/ingest"
 )
+
+func connectMCP(t *testing.T, ctx context.Context, srv *mcp.Server, identity *mcp.Implementation) (*mcp.ClientSession, func()) {
+	t.Helper()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := srv.Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatalf("connect MCP server: %v", err)
+	}
+	cs, err := mcp.NewClient(identity, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		ss.Close()
+		t.Fatalf("connect MCP client: %v", err)
+	}
+	return cs, func() {
+		cs.Close()
+		ss.Close()
+	}
+}
 
 // testEnv runs the real service on temporary sockets and drives the real CLI.
 // The service resolves scope from this process's working directory, so
