@@ -135,21 +135,20 @@ func TestStaleContextAcrossBoundaries(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &hookOut); err != nil {
 		t.Fatalf("hook output is not native JSON: %s", out)
 	}
-	ctxText := hookOut.Specific.Context
-	if !strings.Contains(ctxText, "Task "+task+" ") || !strings.Contains(ctxText, "(completed, revision") {
-		t.Fatalf("compaction context lacks the rebuilt task: %s", ctxText)
+	_, block, found := strings.Cut(hookOut.Specific.Context, "\n")
+	encoded, _, closed := strings.Cut(block, "\n</ichnora-context>")
+	var compact struct {
+		Result contract.ContextResult `json:"result"`
 	}
-	if strings.Contains(ctxText, "[remaining]") || strings.Contains(ctxText, "Next:") || strings.Contains(ctxText, "[check]") ||
-		!strings.Contains(ctxText, "checks_not_applicable=1") {
-		t.Fatalf("compaction: completed task resurrected work or an old check: %s", ctxText)
+	if !found || !closed || json.Unmarshal([]byte(encoded), &compact) != nil {
+		t.Fatalf("compaction must deliver the shared preview: %s", hookOut.Specific.Context)
 	}
-	for _, line := range strings.Split(ctxText, "\n") {
-		if strings.Contains(line, "("+a) && !strings.HasPrefix(line, "[history]") {
-			t.Fatalf("compaction: superseded decision A is not history: %s", line)
-		}
+	preview := compact.Result.Context
+	if preview == nil || preview.Task == nil || preview.Task.ID != task || preview.Task.State != "completed" {
+		t.Fatalf("compaction context lacks the completed task: %s", encoded)
 	}
-	if strings.Contains(ctxText, `{"contract"`) {
-		t.Fatalf("compaction context should be plain lines, not the JSON envelope: %s", ctxText)
+	if preview.Task.NextAction != "" || len(preview.Items) != 0 {
+		t.Fatalf("completed task resurrected work or showed stale evidence: %s", encoded)
 	}
 
 	// Replay and duplicate delivery of the same transcript change nothing.

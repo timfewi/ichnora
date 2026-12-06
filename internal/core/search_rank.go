@@ -25,7 +25,7 @@ func classify(status, applicability string, conflicts int) string {
 	return "lead"
 }
 
-func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, req contract.SearchRequest, terms []string, supportMemo map[string][]string, now time.Time) (ranked, error) {
+func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, req contract.SearchRequest, terms []string, supportMemo map[string][]string, now time.Time, compact bool) (ranked, error) {
 	refs, err := loadRefs(ctx, q, cl.ID)
 	if err != nil {
 		return ranked{}, err
@@ -47,7 +47,14 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 		return ranked{}, err
 	}
 	cl.Lineage = lineageOf(cl.ID, roots)
-	return rankEvaluatedClaim(cl, req, terms, s, visible, v, conflicts, len(roots), now), nil
+	if !compact {
+		return rankEvaluatedClaim(cl, req, terms, s, visible, v, conflicts, len(roots), now), nil
+	}
+	base := req
+	base.Files = nil
+	rank := rankEvaluatedClaim(cl, base, nil, s, visible, v, conflicts, len(roots), now)
+	rank.score += contextRelevance(req, cl, visible, terms)
+	return rank, nil
 }
 
 // rankEvaluatedClaim scores already-evaluated data without database, filesystem

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/config"
@@ -40,6 +41,9 @@ type Core struct {
 	tools  *evidence.Tools
 	log    *slog.Logger
 	Now    func() time.Time
+
+	hookRecallMu sync.Mutex
+	hookRecall   map[hookRecallKey][32]byte
 }
 
 // New builds the core over an open store.
@@ -80,9 +84,10 @@ func LoadSecret(stateDir string) ([]byte, error) {
 // Caller is the kernel-verified identity of a request.
 type Caller struct {
 	Roles map[contract.Role]bool
-	// Cwd is the peer's working directory read from /proc/PID/cwd, never a
-	// request field.
+	// Cwd is the kernel-observed peer working directory, never a request field.
 	Cwd string
+	// BoundRoot limits the caller to one operator-configured enrolled root.
+	BoundRoot string
 }
 
 // Has reports whether the caller holds a role.
@@ -157,9 +162,16 @@ func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope
 }
 
 func (c *Core) scope(ctx context.Context, caller Caller) (Scope, error) {
-	s, ok, err := c.resolvePath(ctx, c.store.Read(), caller.Cwd)
+	return c.scopeAt(ctx, c.store.Read(), caller)
+}
+
+func (c *Core) scopeAt(ctx context.Context, q querier, caller Caller) (Scope, error) {
+	s, ok, err := c.resolvePath(ctx, q, caller.Cwd)
 	if err != nil {
 		return Scope{}, err
+	}
+	if caller.BoundRoot != "" && (!ok || s.Root != caller.BoundRoot) {
+		return Scope{}, contract.Errf(contract.CodeOutOfScope, "the caller is not inside the bound enrolled worktree")
 	}
 	if !ok {
 		return Scope{}, errNoScope

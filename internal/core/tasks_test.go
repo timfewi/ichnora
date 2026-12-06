@@ -69,7 +69,7 @@ func TestListTasksScopeOrderAndHookLimit(t *testing.T) {
 		t.Fatalf("foreign task visible: %t, %v", ok, err)
 	}
 
-	hook, err := c.hookContext(ctx, s, "opencode", "new-session", "resume")
+	hook, err := c.hookTaskIndex(ctx, s)
 	if err != nil {
 		t.Fatal(err)
 	}

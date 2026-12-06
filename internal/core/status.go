@@ -115,11 +115,11 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 			res.Gaps = append(res.Gaps, t+": missing_adapter; core retrieval continues without it")
 		}
 	}
-	s, ok, err := c.resolvePath(ctx, db, caller.Cwd)
-	if err != nil {
+	s, err := c.scope(ctx, caller)
+	if err != nil && (caller.BoundRoot != "" || err != errNoScope) {
 		return nil, 0, err
 	}
-	if !ok {
+	if err == errNoScope {
 		res.ScopeGap = "working directory is not inside an enrolled project"
 	} else {
 		info := s.info()

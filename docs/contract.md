@@ -30,12 +30,12 @@ other projects or source content.
 
 ## Output budget
 
-Every read-family response (`search`, `read`, `evidence`, `resume`,
-`status`) accepts `max_bytes` (default 8192, minimum 1024, maximum 262144).
-Omitting the field or sending zero requests the default. The MCP tool
-`memory_search` advertises these bounds in its input schema. An invalid
-budget sent to that tool produces an MCP tool validation error before the
-bridge contacts the service. Socket clients receive the service error above.
+Every read-family response (`context`, `search`, `read`, `evidence`, `resume`,
+`status`) accepts `max_bytes` (minimum 1024, maximum 262144). Omitting the
+field or sending zero requests the default: 2048 for context, 8192 otherwise.
+The MCP tools `memory_context` and `memory_search` advertise these bounds
+and reject invalid budgets before the bridge contacts the service. Socket
+clients receive the service error above.
 
 The limit covers the complete serialized UTF-8 response, including envelope,
 provenance, cursor and omissions; `budget.unit` says `UTF-8 bytes`. The result
@@ -69,10 +69,16 @@ also expires the cursor, even when the database has not been written.
 
 ## Operations
 
+With the [read-only worktree binding](operations.md#macos-read-only-prototype),
+the agent socket returns `out_of_scope` even for `status` if the peer's working
+directory does not resolve to the bound enrolled worktree. The prototype
+exposes only status, search, read, evidence and resume on that socket.
+
 Roles: R = reader, C = capture, A = admin.
 
 | Op                                      | Role | Request                                                                                                                                                                                                                                 | Result                                                                                                                                                             |
 | --------------------------------------- | ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `context`                               | R    | `query`, optional `question`, `task_id`, `files`, `max_bytes`                                                                                                                                                                           | `scope`, optional `context` block with task preview and claims                                                                                                     |
 | `search`                                | R    | `query`, `view` (`working` default, `history`, `all`, `review`), `derived_from`, `task_id`, `session_id`, `kinds`, `files`, `since`, `until`, `limit` (≤50), `cursor`, `max_bytes`                                                      | `scope`, `items[]` (`id`, `group`, `kind`, `title`, `preview`, `status`, `applicability`, `reasons`, `provenance`), `totals`, `omitted`, `complete`, `next_cursor` |
 | `read`                                  | R    | `ids` (≤20), `max_bytes`                                                                                                                                                                                                                | `records[]` with full fields, support refs and links; `missing[]`                                                                                                  |
 | `evidence`                              | R    | `id` (claim), `max_bytes`, `excerpt_lines` (≤40)                                                                                                                                                                                        | `support[]` with stored digest, current validation and optional excerpt; `gaps[]`                                                                                  |
@@ -140,6 +146,41 @@ The CLI exposes this operation as `ichnora sim`, MCP as `memory_sim`.
   10 and permits up to 50. Pass the returned `next_offset` as `offset` to
   continue. Histories preserve whole attempts within `max_bytes`; a single
   attempt larger than the budget returns `insufficient_budget`.
+
+### Compact context
+
+`ichnora context QUERY` and MCP `memory_context` use the caller's existing
+project and worktree. Give a focused query of at most 512 UTF-8 bytes, or
+an explicit `task_id` (`--task TASK_ID`). Scope checks still apply; task titles
+and session bindings are never used to select a task. `files` (repeatable
+`--file PATH`, at most 20 clean project-relative paths) boost matching claim
+references. Exact symbol names in the query and whole-word matches improve
+ranking. Files are ranking signals, not independent retrieval queries.
+
+The task preview uses the latest accepted checkpoint for a task in the caller's
+worktree. It returns the objective (or task title), next action if open, state,
+and at most two claim references from the checkpoint and task-linked claims.
+If `progress_file_authoritative` is set, consult the task's progress file before
+acting; use `read` on the task ID for the path. A closed task gets no next action
+or claim references. Unknown, foreign and other-worktree task IDs are all
+`not_found`. Context does not bind the task, resume it or update the session.
+
+Without a task, context returns up to three claim items. `working` items have
+`current` or `durable` applicability. `conflict` items flag unresolved alternatives;
+unchecked or stale conflict members have a caveat instead of the statement.
+`history` is only returned by an explicitly historical lookup and is not evidence
+of the present state. Context uses the same optional local lookup as search,
+with `question` (CLI `--question`) or the query itself. `from_followup` marks an item
+from that lookup. A named lookup can return one exact title match with its
+`referring_claim_id`; trimming cannot leave the target without the referring
+claim. Items carry stable IDs for `read` and `evidence`.
+
+There is no `result.context` when no useful claim or task was found. The scope
+envelope still returns. The compact block omits search metadata and unchecked
+leads and source turns; `omitted` indicates that selection or budgeting excluded
+eligible items. `truncated` flags shortened text. Use `search`, `read` or
+`evidence` when more detail is needed. Skip recall entirely for self-contained
+work. Native recall reuses this operation only when the session already selected a task.
 
 ### Optional question-directed search
 

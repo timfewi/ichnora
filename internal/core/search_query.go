@@ -17,7 +17,7 @@ const maxSearchCandidates = 10000
 
 var errSearchTooBroad = contract.Errf(contract.CodeInvalid, "search exceeds 10000 matching records; narrow the query or filters")
 
-func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func(claimRow) error) error {
+func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func(claimRow) error, checkpointIDs ...string) error {
 	var where []string
 	var args []any
 	from := `claims c`
@@ -42,8 +42,13 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 		where = append(where, `c.kind IN (`+strings.Join(kinds, ",")+`)`)
 	}
 	if req.TaskID != "" {
-		where = append(where, `c.task_id = ?`)
+		task := `c.task_id = ?`
 		args = append(args, req.TaskID)
+		if len(checkpointIDs) > 0 {
+			task = `(` + task + ` OR c.id IN (SELECT value FROM json_each(?)))`
+			args = append(args, mustJSON(checkpointIDs))
+		}
+		where = append(where, task)
 	}
 	if req.DerivedFrom != "" {
 		where = append(where, `c.id IN (SELECT claim_id FROM refs WHERE role = 'support' AND kind = 'claim' AND ref = ?)`)

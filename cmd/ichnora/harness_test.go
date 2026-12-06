@@ -87,7 +87,12 @@ func mkRepo(t testing.TB, dir, head string) {
 
 func newEnv(t testing.TB, mutate func(*config.Config)) *testEnv {
 	t.Helper()
-	root, err := os.MkdirTemp("", "ich")
+	return newEnvIn(t, "", mutate)
+}
+
+func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
+	t.Helper()
+	root, err := os.MkdirTemp(parent, "ich")
 	if err != nil {
 		t.Fatal(err)
 	}
