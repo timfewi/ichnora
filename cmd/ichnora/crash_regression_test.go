@@ -92,5 +92,4 @@ func TestSIGKILLPreservesAcknowledgedMemory(t *testing.T) {
 	if got := e.must(e.alpha, "", "resume", task.Task.ID); !strings.Contains(got.Raw, "continue after SIGKILL") {
 		t.Fatal("acknowledged checkpoint lost after SIGKILL")
 	}
-
 }

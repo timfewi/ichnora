@@ -7,7 +7,11 @@ requires a new version.
 
 Version 2 retires native `hook`, `import_preview`, `import_apply` and
 `reconcile` operations, the native `session` attribution hint, and the
-`collect` and `recall` fields. `policy` applies to project evidence files
+`collect` and `recall` fields. Results change too: `status.storage` reports
+`write_limit_bytes` instead of `ingestion_limit_bytes` and no longer has
+`ingestion_paused`; `status.counts` drops `collect` and `recall`;
+`status.adapters.*` drops `declared` and `context_refresh`; and project
+results drop `collect` and `recall`. `policy` applies to project evidence files
 only. The explicit `search.session_id` filter still selects stored history.
 The change does not rename existing record IDs or change the storage schema or
 historical source record format. See [migration](adapters.md) for client and

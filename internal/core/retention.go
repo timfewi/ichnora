@@ -23,13 +23,12 @@ type RetentionResult struct {
 }
 
 const (
-	erasureNote              = "Rows, FTS entries and WAL frames are removed and freed pages zeroed (secure_delete). Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed. Tombstones stop replays from re-importing deleted sessions."
-	erasureCheckpointPending = "Rows and FTS entries were deleted and freed database pages zeroed (secure_delete), but the WAL checkpoint did not complete; deleted content may remain in the WAL until it succeeds. Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed. Tombstones stop replays from re-importing deleted sessions."
+	erasureNote              = "Rows, FTS entries and WAL frames are removed and freed pages zeroed (secure_delete). Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed."
+	erasureCheckpointPending = "Rows and FTS entries were deleted and freed database pages zeroed (secure_delete), but the WAL checkpoint did not complete; deleted content may remain in the WAL until it succeeds. Copy-on-write filesystems, SSD remapping, filesystem snapshots and existing backups may still hold the data; physical erasure is not guaranteed."
 )
 
 type selection struct {
 	claims, sessions []string
-	tombstones       []string
 	tasks            []string
 	project          string
 	// owner is the project whose records change.
@@ -113,13 +112,6 @@ func (c *Core) selectFor(ctx context.Context, q querier, selector, target string
 		}
 	default:
 		return sel, contract.Errf(contract.CodeInvalid, "selector must be claim, claim-tree, session or project")
-	}
-	for _, id := range sel.sessions {
-		var harness, native string
-		if err := q.QueryRowContext(ctx, `SELECT harness, native_id FROM sessions WHERE id = ?`, id).Scan(&harness, &native); err != nil {
-			return sel, err
-		}
-		sel.tombstones = append(sel.tombstones, "session:"+harness+":"+native)
 	}
 	return sel, nil
 }
@@ -224,7 +216,7 @@ func (c *Core) RetentionPreview(ctx context.Context, caller Caller, req contract
 		Confirm: token, Erasure: erasureNote}, nil
 }
 
-// RetentionApply deletes the selection, writes tombstones, marks dependent
+// RetentionApply deletes the selection, marks dependent
 // support as lost, recomputes statuses and truncates the WAL.
 func (c *Core) RetentionApply(ctx context.Context, caller Caller, req contract.AdminRequest) (RetentionResult, error) {
 	return c.retentionApply(ctx, caller, req, false)
@@ -261,12 +253,6 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			}
 		}
 		out.Counts, out.Dependants = counts, nonNil(deps)
-		for _, key := range sel.tombstones {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO tombstones (key, reason, created_at) VALUES (?, ?, ?)`,
-				key, "explicit "+req.Selector+" deletion", c.now()); err != nil {
-				return err
-			}
-		}
 		for _, sid := range sel.sessions {
 			if _, err := tx.ExecContext(ctx, `UPDATE refs SET state = 'lost', lost_reason = 'source deleted'
 				WHERE kind = 'event' AND ref IN (SELECT id FROM events WHERE session_id = ?)`, sid); err != nil {

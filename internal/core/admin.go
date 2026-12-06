@@ -96,7 +96,7 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 		err := tx.QueryRowContext(ctx, `SELECT project_id, kind FROM roots WHERE path = ?`, root).Scan(&existing, &kind)
 		switch {
 		case err == nil:
-			// Re-enrollment keeps identity and history; tombstones still apply.
+			// Re-enrollment keeps identity and history.
 			id = existing
 			if req.WorktreeOf != "" {
 				return contract.Errf(contract.CodeInvalid, "path is already mapped")
@@ -151,7 +151,7 @@ func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRe
 		if id, err = c.projectByRef(ctx, tx, req.Project); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled = 0, collect = 0, recall = 0, withdrawn_at = ? WHERE id = ?`, c.now(), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled = 0, withdrawn_at = ? WHERE id = ?`, c.now(), id); err != nil {
 			return err
 		}
 		return store.BumpGeneration(ctx, tx)

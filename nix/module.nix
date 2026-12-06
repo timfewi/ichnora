@@ -63,7 +63,7 @@ in
 {
   imports = [
     (lib.mkRemovedOptionModule [ "services" "ichnora" "sessionSources" ]
-      "Ichnora 0.10.0 removed native transcript ingestion; use the MCP bridge or the CLI (docs/operations.md)."
+      "Ichnora 0.10.0 removed native transcript ingestion; see \"Switch from native adapters\" in docs/adapters.md."
     )
   ];
 

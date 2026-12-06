@@ -188,7 +188,6 @@ search finds both, and context returns the referring claim with both
 alternatives marked as conflicts. Several unconflicted claims with the named
 title are not shown and set `omitted`. These
 cases motivate keeping IDs, group labels and
-
 the one optional local lookup instead of returning full search metadata or
 requiring a second model round.
 

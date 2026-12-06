@@ -98,7 +98,6 @@ func TestSessionRetentionLosesOnlySelectedSourceRefs(t *testing.T) {
 		{`SELECT count(*) FROM turns WHERE session_id IN ('parent', 'child')`, 0},
 		{`SELECT count(*) FROM turns_fts WHERE turns_fts MATCH 'testsource'`, 2},
 		{`SELECT count(*) FROM turns_fts WHERE turns_fts MATCH 'parent OR child'`, 0},
-		{`SELECT count(*) FROM tombstones`, 2},
 	} {
 		var n int
 		if err := db.QueryRowContext(ctx, want.query).Scan(&n); err != nil || n != want.count {

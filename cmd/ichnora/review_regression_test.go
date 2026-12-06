@@ -2,10 +2,11 @@ package main
 
 import (
 	"database/sql"
-	"github.com/timfewi/ichnora/internal/contract"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/timfewi/ichnora/internal/contract"
 )
 
 func TestInvalidatingStoredEventInvalidatesContainingTurn(t *testing.T) {

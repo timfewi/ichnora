@@ -212,7 +212,6 @@ func TestRevocationRolesAndMCPParity(t *testing.T) {
 	if r := e.cli(e.alpha, "", "search", "UTC"); r.errCode() != contract.CodeOutOfScope {
 		t.Fatalf("withdrawn project still recalled: %s", r.Raw)
 	}
-
 }
 
 // An unrelated project's records never change results, counts or cursors.

@@ -118,7 +118,6 @@ func TestStaleContextAcrossExplicitResume(t *testing.T) {
 	if len(by["child_conclusion"]) != 1 || by["child_conclusion"][0].State != "unaccepted" {
 		t.Fatalf("stored child conclusion must stay unaccepted: %+v", res.Lines)
 	}
-
 }
 
 func itoaT(n int64) string {

@@ -189,8 +189,7 @@ coordinator, per-activation store or session termination.
 Source records, derived claims, checkpoints and the FTS projection share one
 SQLite file. Deletion is an explicit admin action with a dry-run preview and a
 confirmation token bound to the policy and affected project generations. It
-writes tombstones, marks dependent claim support as lost and
-recomputes their status, removes FTS rows, then attempts to truncate the WAL.
+marks dependent claim support as lost, recomputes their status, removes FTS rows, then attempts to truncate the WAL.
 If an active read snapshot prevents that checkpoint, the response reports that
 WAL cleanup is still pending; logical deletion remains committed.
 A claim-tree preview enumerates the target and linked descendants within the

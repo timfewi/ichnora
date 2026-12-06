@@ -67,5 +67,4 @@ func TestListTasksScopeOrderAndLimit(t *testing.T) {
 	if _, ok, err := c.loadTask(ctx, st.Read(), s, "tsk_foreign"); err != nil || ok {
 		t.Fatalf("foreign task visible: %t, %v", ok, err)
 	}
-
 }
