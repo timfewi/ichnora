@@ -28,6 +28,7 @@ buildGoModule {
   postInstall = ''
     install -Dm0644 -t "$out/share/doc/ichnora" LICENSE THIRD_PARTY_NOTICES.txt
     install -Dm0644 -t "$out/share/doc/ichnora/LICENSES" LICENSES/*.txt
+    install -Dm0644 -t "$out/share/ichnora/opencode" integrations/opencode/index.js
   '';
   meta = {
     description = "Local memory with provenance for coding agents";

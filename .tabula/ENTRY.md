@@ -9,7 +9,10 @@ Open only the sections the task needs.
 
 ## Follow a request
 
-The [CLI](../cmd/ichnora/main.go) prints `--instructions` offline, using the
+The [CLI](../cmd/ichnora/main.go) renders optional, owner-opted-in hook output
+through [read-only recall](../cmd/ichnora/recall.go). The
+[OpenCode plugin](../integrations/opencode/index.js) invokes the same command.
+The CLI prints `--instructions` offline, using the
 same agent guide that the [MCP bridge](../internal/mcpbridge/mcpbridge.go)
 sends at startup. For memory operations, the CLI and the stdio bridge both
 use the [Unix socket client](../internal/server/client.go).

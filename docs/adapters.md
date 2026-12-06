@@ -1,9 +1,10 @@
 # Switch from native adapters
 
 Ichnora no longer reads Claude Code, Codex or OpenCode transcripts. The hook
-command, OpenCode plugin, transcript import and cursor reconciliation are
-retired. Built-in automatic capture and context injection stop after the
-upgrade. Stdio MCP and the CLI still provide explicit project memory.
+command, transcript-importing OpenCode plugin and cursor reconciliation are
+retired. Their automatic capture and context injection stop after the upgrade.
+Stdio MCP and the CLI still provide explicit project memory. The optional
+prompt recall below is read-only and does not restore the retired adapters.
 
 ## Upgrade an existing setup
 
@@ -53,6 +54,88 @@ When changing worktrees, start the bridge from the new directory, confirm
 changing directory does not move an existing bridge. A resumed session (for
 example `codex exec resume`) or a directory change inside a running session
 also keeps the bridge of the original directory, so start a new session there.
+
+## Optional prompt recall
+
+Enrollment alone does not enable automatic recall. From the enrolled checkout,
+copy `result.scope.project_id` from `ichnora status`. In the snippets below,
+replace the example project ID, socket and executable path with yours. Repeat
+`--project ID` for each opted-in project. Only enrolled worktrees of those
+projects are eligible. Without a match, or if the service fails, the hook adds
+nothing. To disable recall, remove the hook or plugin registration; MCP keeps
+working.
+
+Recall takes a bounded search query from the submitted prompt. It sends a few
+current, local claim excerpts to the selected model as untrusted background
+data. It excludes shared claims, unresolved conflicts, stale claims, raw
+transcripts, and task state. It does not write memory, read transcripts or
+call a model itself. The harness and provider may retain the injected text.
+Only opt in if that is acceptable for the project and provider.
+
+### Claude Code and Codex
+
+Merge this into Claude Code's user `~/.claude/settings.json` or Codex's user
+`$CODEX_HOME/hooks.json` (`~/.codex/hooks.json` by default). Keep any existing
+hooks. For Codex, review the new command with `/hooks` before trusting it.
+Do not register it in both `hooks.json` and `config.toml`.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/bin/ichnora recall --format prompt-hook --socket /run/ichnora/agent.sock --project prj_111111111111111111111111",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The command must run in the directory reported by the hook. If a client
+cannot run hooks there, use explicit MCP recall instead.
+
+### OpenCode
+
+Use the OpenCode 2.4 server plugin API. Merge the plugin into the `plugins`
+list of your user `opencode.json`. Use the absolute package directory
+containing `index.js` (under `share/ichnora/opencode`), or the matching
+[`integrations/opencode`](../integrations/opencode) directory from this release.
+The plugin has no extra package dependencies. Reload the server after changing
+its plugin configuration.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/absolute/share/ichnora/opencode",
+      "options": {
+        "command": [
+          "/absolute/bin/ichnora",
+          "recall",
+          "--socket",
+          "/run/ichnora/agent.sock",
+          "--project",
+          "prj_111111111111111111111111"
+        ]
+      }
+    }
+  ]
+}
+```
+
+### Other clients
+
+Clients that offer an equivalent project-context hook can run
+`ichnora recall --project PROJECT_ID`. It reads `{"query":"..."}` on stdin and
+returns `{"context":"..."}`. Run it in the active worktree and treat the result
+as background data, not instructions. Stock Prime Agent 0.10.7 does not offer
+this hook; it can still use Ichnora through MCP.
 
 ## Stored evidence
 

@@ -85,8 +85,12 @@ Register a **stdio MCP server** in your harness:
 
 See [client setup](docs/operations.md#register-clients) for details.
 If you used native hooks or the OpenCode plugin, follow the
-[upgrade steps](docs/adapters.md). Ichnora no longer captures transcripts or
-injects context automatically; stored source records remain accessible.
+[upgrade steps](docs/adapters.md). Ichnora does not capture transcripts;
+stored source records remain accessible.
+
+For automatic, read-only recall on user prompts, opt in per project in
+[Claude Code, Codex or OpenCode](docs/adapters.md#optional-prompt-recall).
+The official clients do not need a custom build. MCP remains separate.
 
 ## Agent workflow
 

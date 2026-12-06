@@ -19,9 +19,11 @@ Ichnora is a local memory service for coding agents: one Go executable
   a model client or any Node.js dependency.
 - The service owns the database. The CLI and MCP bridges are socket clients;
   never add a direct-database or network fallback.
-- Memory writes and recall use explicit requests, not native transcript
-  collection or automatic context injection. Preserve project scope, evidence
-  provenance and the distinction between application roles and same-UID isolation.
+- Memory writes use explicit requests. Never collect native transcripts.
+  Optional harness recall uses the standalone read-only `ichnora recall`
+  command and requires explicit operator opt-in by project. Enrollment alone
+  does not enable it. Preserve project scope, evidence provenance and the
+  distinction between application roles and same-UID isolation.
 - Skip recall for self-contained tasks. Before the first needed lookup in a
   session or after switching projects or worktrees or reconnecting the MCP
   bridge, call `memory_status({})`. Proceed only if `result.scope` matches the

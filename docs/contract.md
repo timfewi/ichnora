@@ -17,6 +17,13 @@ The change does not rename existing record IDs or change the storage schema or
 historical source record format. See [migration](adapters.md) for client and
 service upgrades.
 
+## Local hook format
+
+`ichnora recall` is a CLI adapter, not a socket operation or MCP tool. It uses
+reader-role `status` and `search` requests under the same deadline. For its
+opt-in flags and harness-specific I/O see [optional prompt recall](adapters.md#optional-prompt-recall).
+The regular service envelope below does not apply to the hook's stdout.
+
 ## Envelope and errors
 
 Success: `{"contract":"ichnora/2","ok":true,"op":"<op>","result":{…}}`.

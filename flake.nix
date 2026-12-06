@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.10.1";
+      version = "0.11.0";
     in
     {
       packages = forAllSystems (
@@ -50,6 +50,14 @@
         {
           # Building it runs `go test` against the linked Nix SQLite.
           package = self.packages.${system}.ichnora;
+          opencode-recall =
+            let
+              pkgs = nixpkgs.legacyPackages.${system};
+            in
+            pkgs.runCommand "ichnora-opencode-recall-check" { nativeBuildInputs = [ pkgs.bun ]; } ''
+              bun test ${./integrations/opencode}/index.test.js
+              touch "$out"
+            '';
           module-eval = import ./tests/module-eval.nix {
             inherit nixpkgs self;
             pkgs = nixpkgs.legacyPackages.${system};

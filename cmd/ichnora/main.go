@@ -37,6 +37,7 @@ Agent commands (agent socket):
   resume TASK_ID          working context of an explicitly selected task
   status                  health, scope, storage and historical boundaries (--detail includes zero counts)
   mcp                     stdio MCP bridge (--role reader|reader,capture)
+  recall                  opt-in hook lookup (JSON on stdin; --project ID, --format json|prompt-hook)
 
 Owner commands (admin socket):
   projects | discover | enroll PATH | withdraw PROJECT | policy PATH
@@ -169,6 +170,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return restore(c.config, pos[0], stdout, stderr)
+	case "recall":
+		var projects list
+		var format string
+		fs.Var(&projects, "project", "project ID allowed to enter model context (repeatable)")
+		fs.StringVar(&format, "format", "json", "hook format: json or prompt-hook")
+		pos, ok := parse()
+		if !ok || len(pos) != 0 || (format != "json" && format != "prompt-hook") {
+			return 2
+		}
+		return runRecall(ctx, c, format, projects, stdin, stdout)
 	case "context":
 		var req contract.ContextRequest
 		var files list
