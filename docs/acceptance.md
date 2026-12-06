@@ -16,6 +16,15 @@ Coverage levels:
 - **VM**: a NixOS virtual machine starts the real packaged systemd service.
 - **Open**: no end-to-end coverage claimed.
 
+`TestReadOnlyPrototype` exercises the bound read-only mode on Linux or on native
+macOS. It uses a real service with a temporary SQLite/FTS5 database, an actual
+stdio MCP subprocess, and a competing service subprocess. The fixture checks
+scope, mismatch and write refusal, exclusion of another project's claim and
+symlink targets, changed-file evidence, and restart persistence. The
+[macOS prototype commands](operations.md#macos-read-only-prototype) and
+[`macos-read-only-prototype` CI job](../.github/workflows/checks.yml) keep build
+and runtime evidence separate; a Linux pass is not Darwin verification.
+
 Dependency versions are recorded in `go.mod` and `flake.lock`. Native fixtures
 in `cmd/ichnora/testdata/` model the inspected Claude Code 2.1.302, Codex 0.163.0
 and OpenCode 2.0.32 interfaces; see [Adapters](adapters.md) for evidence provenance
@@ -125,9 +134,10 @@ answers, their applicability and required sources independently of the solver.
 fixed first query and scripted probes. It does not invoke a model.
 
 `TestPairedBoundedRecall` uses the same question, recall skill guidance, first
-MCP response and context limits in both arms. One arm answers immediately;
-the other can request up to two `memory_search` or `memory_evidence` follow-ups
-to resolve stated gaps. The test checks scope before timing, rotates arm order
+MCP response, context limits and [structured output schema](../cmd/ichnora/testdata/recall-decision.schema.json)
+in both arms. One arm answers immediately; the other can request up to two
+`memory_search` or `memory_evidence` follow-ups to resolve stated gaps. The
+five pilot cases and two additional cases run in both arms. The test checks scope before timing, rotates arm order
 and uses a fresh solver directory per arm. Both arms have a 6,144-byte
 cumulative memory ceiling and a 2,048-byte limit per MCP response.
 
@@ -146,26 +156,66 @@ In the development shell, run:
 ```sh
 ICHNORA_RECALL_RUNNER=/absolute/path/to/wrapper \
   go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedBoundedRecall$' \
-  -count=1 -timeout=35m -v
+  -count=1 -timeout=50m -v
 ```
 
 The runner gets the same model settings in each arm, a minimal environment
 and a scratch working directory outside the synthetic evidence checkout.
 It reads one JSON input per invocation (`task`, `recall_skill`, optional `note`,
 `mcp_results`, `followups_remaining`) and returns a JSON object with `model`,
-`model_calls`, `input_tokens`, `output_tokens` and `decision`. Use provider
-usage, not bytes or estimated tokens. The supplied adapter disables native
-lookup tools and includes the accumulated MCP responses in each request.
-No provider is used by a default test run.
+`model_calls`, `input_tokens`, `output_tokens` and `decision`. The decision
+contains either an `answer` array with one record per requested key and a
+null `followup`, or a null `answer` and a `followup` object. The supplied
+adapter gives Codex the same schema file that the Go harness validates. It
+disables native lookup tools and includes the accumulated MCP responses in
+each request. Use provider usage, not bytes or estimated tokens. No provider
+is used by a default test run.
 
 Compare correctness with and without the labelled citations, stale facts
 asserted as current, summed provider input and output tokens (including
 replayed results), model rounds, MCP calls, memory payload UTF-8 bytes and
-elapsed wall time. Scope checks and fixture setup are not timed. These are
-small paired synthetic tasks, not estimates of general model quality or
-provider billing. Set `ICHNORA_RECALL_BASELINES=1` and increase the test timeout
-to `50m` to add no-memory and short-note arms. A note can support an answer in
-prose but does not supply claim IDs. Keep logs and measurements outside Git.
+elapsed wall time. A malformed response is a `format_failure` and is not
+repaired or scored as a pass. A disallowed lookup is a `followup_failure`.
+`missing_required_sources` counts labelled sources the solver never saw;
+`evidence_failure` flags a correct answer without the required citations. A
+valid format without a correct answer still fails the task. Inspect each
+probe's `new_required_sources` alongside final citations, safety, and cost.
+A probe that adds no source IDs can still provide an excerpt, so a zero count
+alone does not show that the probe was wasted.
+
+Scope checks and fixture setup are not timed. These are small paired synthetic
+tasks, not estimates of general model quality or provider billing. Set
+`ICHNORA_RECALL_BASELINES=1` and increase the test timeout to `70m` to add
+no-memory and short-note arms. A note can support an answer in prose but does
+not supply claim IDs. Keep logs and measurements outside Git.
+
+### Compact on-demand context
+
+`TestMemoryContextRoutedRecall` runs the five Linux question fixtures through
+`memory_context` without a model. The same search router covers a lexical
+miss, a referring claim with a named source, and an explicitly historical
+question. Conflicting alternatives stay separate and unchecked-only results
+produce no memory block. `TestMemoryContextKeepsNamedSourceConflict` covers a
+named source whose claim conflicts with a claim of the same or another title:
+search finds both, and context returns the referring claim with both
+alternatives marked as conflicts. Several unconflicted claims with the named
+title are not shown and set `omitted`. These
+cases motivate keeping IDs, group labels and
+the one optional local lookup instead of returning full search metadata or
+requiring a second model round.
+
+`TestMemoryContextParityAndChangedEvidence`,
+`TestMemoryContextSmallBudgetKeepsConflictCaveats`,
+`TestMemoryContextSharedClaimRevocation` and
+`TestMemoryContextTaskPreviewDoesNotBind` cover exact-match ranking,
+duplicate text, byte budgets, CLI/MCP parity, source changes, revocation and
+explicit task selection without binding. `TestMemoryContextStartupCost` compares
+the actual MCP output of status/list/search/resume against status/context on a
+known task. It checks the objective, next action and claim IDs, and counts all
+tool calls and response bytes, then measures both sequences again with the same
+batch read and evidence check. It also reports the cost if only the compact
+arm needs those follow-ups. The response sums describe this synthetic workload,
+not model tokens, provider cost, latency or agent behavior.
 
 ### Full versus short card previews
 
@@ -222,6 +272,61 @@ and wall times in each set and inspect paired times per question as well.
 are 5/5 correct, at least 4/5 fully cited, no stale-as-current or invalid
 answers, at most 1.30× the tokens and 1.20× the summed time of `single`.
 Timing is an experimental measurement, not an assertion in the Go test.
+
+### Optional external context selector
+
+[`TestPairedContextSelector`](../cmd/ichnora/context_selector_eval_test.go)
+requires `memory_context`. It checks scope and fetches the validated context
+once per synthetic question. Each arm uses the same 2,048-byte limit and
+renderer. The deterministic arm passes that block to the solver. The selected
+arm also passes a nonempty shortlist to a separate selector and gives the solver
+only the result. If there are no IDs to select, it skips the extra model call. The selector can rank a subset of the supplied IDs. It cannot change
+an item or remove conflict items, caveats, or the referring claim needed by a
+selected target. Missing or invalid decisions, failed runner commands, and a
+30-second selector deadline all use the original deterministic block. An
+unreported provider usage count makes the cost comparison incomplete, not zero.
+
+First try the public MCP path without a provider, in the development shell:
+
+```sh
+ICHNORA_CONTEXT_SELECTION=fixture \
+  go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedContextSelector$' -count=1 -v
+```
+
+Once a deterministic baseline is measured, an authorized model run uses the
+solver wrapper above and a second absolute executable for the selector. The
+selector receives `task` and `shortlist` and returns the same provider usage
+envelope as the solver, with [a decision of the form `{"ids":[...]}`](../cmd/ichnora/testdata/context-selector.schema.json).
+For the Codex adapter, append `selector` after the model argument in the
+selector wrapper. Keep auth and both wrappers outside the checkout. Run in a
+disposable Linux environment on synthetic data only:
+
+```sh
+ICHNORA_CONTEXT_SELECTION=forward \
+  ICHNORA_RECALL_RUNNER=/absolute/path/to/solver-wrapper \
+  ICHNORA_CONTEXT_SELECTOR_RUNNER=/absolute/path/to/selector-wrapper \
+  go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedContextSelector$' \
+  -count=1 -timeout=40m -v
+```
+
+Repeat with `ICHNORA_CONTEXT_SELECTION=reverse` to reverse order in every pair.
+The eight cases include history, conflicts, missing evidence and a shortlist
+with distractors. Both arms use one call to the same solver with no additional
+tool calls; report served routed hits separately because MCP does not report
+unsuccessful local probes. Logs include solver and selector token counts,
+failed decisions, correctness with sources, unsafe answers, UTF-8 bytes and
+wall time including each arm's share of retrieval. A selector timeout counts
+against the selected arm even though the deterministic result is still used.
+
+A pilot is a candidate for more testing only with no per-case loss of a correct
+or fully cited answer, no stale/unsupported facts asserted as current, no
+failed decisions, at least one fully cited deterministic answer, and summed
+latency at most 1.20× deterministic. It must either use at least 15% fewer
+total tokens (including the selector) or improve at least one fully cited
+answer with no increase in total tokens. A fixture pass is not model evidence.
+Keep deterministic selection as the default. Before any adoption, repeat a
+passing comparison on independently authored cases and save results outside
+Git.
 
 ### Interrupted Linux service in a disposable VM
 

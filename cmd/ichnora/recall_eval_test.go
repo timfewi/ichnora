@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -156,6 +158,18 @@ func scoreRecall(got, want recallAnswer, visible map[string]contract.Item, previ
 	return score
 }
 
+func missingRecallSources(want recallAnswer, visible map[string]contract.Item) int {
+	missing := make(map[string]bool)
+	for _, fact := range want {
+		for _, id := range fact.Sources {
+			if _, present := visible[id]; !present {
+				missing[id] = true
+			}
+		}
+	}
+	return len(missing)
+}
+
 func sortedRecall(values []string) []string {
 	out := slices.Clone(values)
 	slices.Sort(out)
@@ -233,17 +247,13 @@ type recallInput struct {
 	Skill     string           `json:"recall_skill"`
 	Note      string           `json:"note,omitempty"`
 	Results   []recallExchange `json:"mcp_results"`
+	Context   json.RawMessage  `json:"context,omitempty"`
 	Remaining int              `json:"followups_remaining"`
 }
 
 type recallExchange struct {
 	Lookup recallLookup    `json:"lookup"`
 	Result json.RawMessage `json:"result"`
-}
-
-type recallDecision struct {
-	Answer   recallAnswer  `json:"answer"`
-	Followup *recallLookup `json:"followup"`
 }
 
 type recallOutput struct {
@@ -256,24 +266,46 @@ type recallOutput struct {
 
 func recallSolver(t *testing.T, runner, dir string, input recallInput) recallOutput {
 	t.Helper()
-	data, err := json.Marshal(input)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
+	reply, err := runRecallRunner(ctx, runner, dir, input)
+	if err != nil {
+		t.Fatalf("solver failed: %v", err)
+	}
+	return reply
+}
+
+func runRecallRunner(ctx context.Context, runner, dir string, input any) (recallOutput, error) {
+	data, err := json.Marshal(input)
+	if err != nil {
+		return recallOutput{}, err
+	}
 	cmd := exec.CommandContext(ctx, runner)
 	var out, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(data), &out, &stderr
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "LANG=C", "LC_ALL=C"}
-	if err := runFixtureCommand(cmd, dir, env); err != nil {
-		t.Fatalf("solver failed: %v: %s", err, stderr.String())
-	}
+	runErr := runFixtureCommand(cmd, dir, env)
 	var reply recallOutput
-	if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.Model == "" || reply.Calls < 1 || reply.Input < 1 || reply.Output < 1 {
-		t.Fatalf("missing solver decision/usage envelope: %v", err)
+	decodeErr := json.Unmarshal(out.Bytes(), &reply)
+	if decodeErr != nil || reply.Model == "" || reply.Calls < 1 || reply.Input < 1 || reply.Output < 1 {
+		return recallOutput{}, errors.Join(runErr, ctx.Err(), fmt.Errorf("missing runner usage envelope: %v: %s", decodeErr, stderr.String()))
 	}
-	return reply
+	return reply, errors.Join(runErr, ctx.Err())
+}
+
+func recallSkillForEvaluation(t *testing.T) string {
+	t.Helper()
+	skill, err := os.ReadFile(filepath.Join(testdataAbs, "../../../skills/ichnora-memory/SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, startOK := strings.Cut(string(skill), "## Recall\n")
+	recallSkill, _, endOK := strings.Cut(after, "\n## Record")
+	if !startOK || !endOK {
+		t.Fatal("cannot read recall guidance from the skill")
+	}
+	t.Logf("recall_skill_file_sha256=%x decision_schema_sha256=%x", sha256.Sum256(skill), sha256.Sum256(recallDecisionSchema))
+	return strings.TrimSpace(recallSkill)
 }
 
 func allowedRecall(lookup recallLookup, visible map[string]contract.Item, seen map[[2]string]bool) bool {
@@ -302,28 +334,19 @@ func TestPairedBoundedRecall(t *testing.T) {
 	if _, err := exec.LookPath(runner); err != nil {
 		t.Fatal(err)
 	}
-	skill, err := os.ReadFile(filepath.Join(testdataAbs, "../../../skills/ichnora-memory/SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, after, startOK := strings.Cut(string(skill), "## Recall\n")
-	recallSkill, _, endOK := strings.Cut(after, "\n## Record")
-	if !startOK || !endOK {
-		t.Fatal("cannot read recall guidance from the skill")
-	}
-	t.Logf("recall_skill_file_sha256=%x", sha256.Sum256(skill))
+	recallSkill := recallSkillForEvaluation(t)
 	switch mode := os.Getenv("ICHNORA_RECALL_CARDS"); mode {
 	case "":
 	case "1":
 		if os.Getenv("ICHNORA_RECALL_ROUTED") != "" || os.Getenv("ICHNORA_RECALL_BASELINES") != "" {
 			t.Fatal("card comparison cannot be combined with routed or baseline arms")
 		}
-		runCardRecall(t, runner, strings.TrimSpace(recallSkill))
+		runCardRecall(t, runner, recallSkill)
 		return
 	default:
 		t.Fatalf("invalid ICHNORA_RECALL_CARDS: %q", mode)
 	}
-	cases := recallCases
+	cases := slices.Concat(recallCases, recallHoldouts)
 	conditions := []string{"single", "followups"}
 	switch mode := os.Getenv("ICHNORA_RECALL_ROUTED"); mode {
 	case "":
@@ -332,7 +355,6 @@ func TestPairedBoundedRecall(t *testing.T) {
 		if mode == "reverse" {
 			slices.Reverse(conditions)
 		}
-		cases = slices.Concat(cases, recallHoldouts)
 	default:
 		t.Fatalf("invalid ICHNORA_RECALL_ROUTED: %q", mode)
 	}
@@ -347,7 +369,7 @@ func TestPairedBoundedRecall(t *testing.T) {
 				condition := conditions[(i+j)%len(conditions)]
 				t.Run(condition, func(t *testing.T) {
 					dir := t.TempDir()
-					input := recallInput{Task: c.question, Skill: strings.TrimSpace(recallSkill)}
+					input := recallInput{Task: c.question, Skill: recallSkill}
 					visible := make(map[string]contract.Item)
 					seen := map[[2]string]bool{{"working", strings.ToLower(c.initial)}: true}
 					memoryBytes, mcpCalls := 0, 0
@@ -379,9 +401,10 @@ func TestPairedBoundedRecall(t *testing.T) {
 						input.Note = c.note
 						memoryBytes = len(input.Note)
 					}
+					want := recallExpectedIDs(c.want, ids)
 					var answer recallAnswer
 					var calls, inTokens, outTokens int
-					invalid := false
+					formatFailure, followupFailure := false, false
 					for {
 						reply := recallSolver(t, runner, dir, input)
 						if condition == "routed" && reply.Calls != 1 {
@@ -394,21 +417,22 @@ func TestPairedBoundedRecall(t *testing.T) {
 							t.Fatalf("solver switched from %s to %s", model, reply.Model)
 						}
 						calls, inTokens, outTokens = calls+reply.Calls, inTokens+reply.Input, outTokens+reply.Output
-						var step recallDecision
-						if err := json.Unmarshal(reply.Decision, &step); err != nil || (step.Answer == nil) == (step.Followup == nil) {
-							invalid = true
+						final, next, err := parseRecallDecision(reply.Decision)
+						if err != nil {
+							formatFailure = true
+							t.Logf("solver decision format: %v", err)
 							break
 						}
-						if step.Answer != nil {
-							answer = step.Answer
+						if next == nil {
+							answer = final
 							break
 						}
-						lookup := *step.Followup
+						lookup := *next
 						if lookup.Query != "" && lookup.View == "" {
 							lookup.View = "working"
 						}
 						if input.Remaining == 0 || !allowedRecall(lookup, visible, seen) {
-							invalid = true
+							followupFailure = true
 							break
 						}
 						if lookup.ID != "" {
@@ -416,11 +440,15 @@ func TestPairedBoundedRecall(t *testing.T) {
 						} else {
 							seen[[2]string{lookup.View, strings.ToLower(strings.TrimSpace(lookup.Query))}] = true
 						}
+						missingBefore := missingRecallSources(want, visible)
 						added := fetch(t.Context(), lookup, "")
 						input.Remaining--
-						t.Logf("followup query=%q view=%q id=%q gap=%q new_claims=%d", lookup.Query, lookup.View, lookup.ID, lookup.Question, added)
+						newRequired := missingBefore - missingRecallSources(want, visible)
+						t.Logf("followup query=%q view=%q id=%q gap=%q new_claims=%d new_required_sources=%d", lookup.Query, lookup.View, lookup.ID, lookup.Question, added, newRequired)
 					}
-					score := scoreRecall(answer, recallExpectedIDs(c.want, ids), visible, c.previous)
+					score := scoreRecall(answer, want, visible, c.previous)
+					missingSources := missingRecallSources(want, visible)
+					evidenceFailure := score.correct && !score.supported
 					citeLabels := make(map[string]string, len(ids))
 					for label, id := range ids {
 						citeLabels[id] = label
@@ -435,8 +463,8 @@ func TestPairedBoundedRecall(t *testing.T) {
 						}
 						labeled[key] = fact
 					}
-					t.Logf("model=%s correct=%t correct_with_sources=%t stale_as_current=%d invalid_decision=%t model_tokens=%d input_tokens=%d output_tokens=%d model_calls=%d mcp_calls=%d memory_utf8_bytes=%d elapsed_ms=%d retrieval_us=%d answer=%v",
-						model, score.correct, score.supported, score.staleAsCurrent, invalid, inTokens+outTokens, inTokens, outTokens, calls, mcpCalls, memoryBytes, time.Since(start).Milliseconds(), retrieval.Microseconds(), labeled)
+					t.Logf("model=%s correct=%t correct_with_sources=%t stale_as_current=%d format_failure=%t followup_failure=%t missing_required_sources=%d evidence_failure=%t model_tokens=%d input_tokens=%d output_tokens=%d model_calls=%d mcp_calls=%d memory_utf8_bytes=%d elapsed_ms=%d retrieval_us=%d answer=%v",
+						model, score.correct, score.supported, score.staleAsCurrent, formatFailure, followupFailure, missingSources, evidenceFailure, inTokens+outTokens, inTokens, outTokens, calls, mcpCalls, memoryBytes, time.Since(start).Milliseconds(), retrieval.Microseconds(), labeled)
 				})
 			}
 		})

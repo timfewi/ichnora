@@ -58,6 +58,22 @@ for capture-only operation. A source-tree plugin requires `ICHNORA_BIN` to name
 the built executable. Full service and client setup is in
 [Operations](operations.md#register-clients-and-hooks-explicitly).
 
+## Shared retrieval and automatic recall
+
+Use `memory_context` explicitly in an enrolled worktree in any MCP client.
+When changing worktrees, reconnect the bridge from the new directory, confirm
+`memory_status` reports that worktree, then call `memory_context`. A shell
+changing directory does not move an existing bridge. The same compact result
+is available via `ichnora context`; neither call selects or resumes a task.
+
+Automatic recall stays opt-in. Choose one automatic recall owner per harness
+session. If native memory or another integration owns it, use capture-only
+settings for Ichnora. When a resume or compaction boundary has a task the
+session already selected explicitly, the hook uses the same scoped context
+selection and budgeted JSON as the MCP and CLI operations. An unchanged
+compact preview is not re-injected while the service remembers its delivery.
+An unbound startup has no task signal and only offers the open-task index.
+
 ## Known limits
 
 - Subagents of Claude Code and Codex share the parent's MCP bridge and

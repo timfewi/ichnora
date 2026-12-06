@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -238,53 +237,33 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 		return nil, 0, err
 	}
 	defer snapshot.Rollback()
-	question := strings.TrimSpace(req.Question)
-	req.Question = ""
-	res, err := c.searchPage(ctx, snapshot, caller, req, budget, since, until)
-	if err != nil || question == "" || req.Query == "" || req.View != "working" || req.Cursor != "" || !res.Complete {
-		return res, budget, err
-	}
-	probe, ref := planRecall(question, req.Query, res.Items)
-	if probe.Query == "" {
-		return res, budget, nil
-	}
-	req.Query, req.View = probe.Query, probe.View
-	probeCtx, cancel := context.WithTimeout(ctx, recallProbeTimeout)
-	defer cancel()
-	extra, err := c.searchPage(probeCtx, snapshot, caller, req, budget, since, until)
-	if ctx.Err() != nil {
-		return nil, 0, ctx.Err()
-	}
-	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) {
-		return res, budget, nil
-	}
+	s, ev, err := c.lookupScope(ctx, snapshot, caller)
 	if err != nil {
 		return nil, 0, err
 	}
-	primaryIDs := make(map[string]bool, len(res.Items))
-	for _, item := range res.Items {
-		primaryIDs[item.ID] = true
-	}
-	extra.Items = slices.DeleteFunc(extra.Items, func(item contract.Item) bool { return primaryIDs[item.ID] })
-	if len(extra.Items) > 0 {
-		res.Followup = &contract.SearchFollowup{Query: req.Query, View: req.View, ReferringClaimID: ref, Items: extra.Items, Complete: extra.Complete}
-	}
-	return res, budget, nil
+	res, err := c.searchLookup(ctx, snapshot, s, ev, req, budget, since, until, nil)
+	return res, budget, err
 }
 
-func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, caller Caller, req contract.SearchRequest, budget int, since, until string) (*contract.SearchResult, error) {
-	ev, err := c.evaluator(ctx, snapshot)
+type contextSearch struct {
+	checkpointIDs []string
+	taskIndex     bool
+}
+
+// lookupScope prepares applicability, then resolves enrollment in the same read snapshot as the claims.
+func (c *Core) lookupScope(ctx context.Context, db querier, caller Caller) (Scope, *evaluator, error) {
+	ev, err := c.evaluator(ctx, db)
 	if err != nil {
-		return nil, err
+		return Scope{}, nil, err
 	}
-	// Enrollment and sharing must come from the same snapshot as the data.
-	s, ok, err := c.resolvePath(ctx, snapshot, caller.Cwd)
+	s, err := c.scopeAt(ctx, db, caller)
 	if err != nil {
-		return nil, err
+		return Scope{}, nil, err
 	}
-	if !ok {
-		return nil, errNoScope
-	}
+	return s, ev, nil
+}
+
+func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *evaluator, req contract.SearchRequest, budget int, since, until string, compact *contextSearch) (*contract.SearchResult, error) {
 	if req.DerivedFrom != "" {
 		if _, visible, err := inScopeClaim(ctx, snapshot, s, req.DerivedFrom); err != nil {
 			return nil, err
@@ -292,14 +271,6 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, caller Caller, 
 			return nil, errRef
 		}
 	}
-	gen, err := c.scopeGeneration(ctx, snapshot, s)
-	if err != nil {
-		return nil, err
-	}
-	scopeKey := c.sign("scope", s.ProjectID, s.Worktree)[:16]
-	norm := req
-	norm.Cursor, norm.MaxBytes, norm.Session = "", 0, nil
-	queryKey := c.sign("query", mustJSON(norm))[:16]
 	terms, match := ftsQuery(req.Query)
 	if req.Query != "" && match == "" {
 		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
@@ -321,18 +292,27 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, caller Caller, 
 	var all []ranked
 	supportMemo := map[string][]string{}
 	rankNow := c.Now()
-	err = walkClaims(ctx, snapshot, s, req, match, since, until, func(cl claimRow) error {
-		r, err := c.rankClaim(ctx, snapshot, ev, s, cl, req, terms, supportMemo, rankNow)
+	var checkpointIDs []string
+	if compact != nil {
+		checkpointIDs = compact.checkpointIDs
+		if compact.taskIndex {
+			match = ""
+		}
+	}
+	err := walkClaims(ctx, snapshot, s, req, match, since, until, func(cl claimRow) error {
+		r, err := c.rankClaim(ctx, snapshot, ev, s, cl, req, terms, supportMemo, rankNow, compact != nil)
 		if err != nil {
 			return err
 		}
-		all = append(all, r)
+		if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
+			all = append(all, r)
+		}
 		return nil
-	})
+	}, checkpointIDs...)
 	if err != nil {
 		return nil, err
 	}
-	if req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
+	if compact == nil && req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
 		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
 		if err != nil {
 			return nil, err
@@ -390,6 +370,21 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, caller Caller, 
 		}
 		visible = append(visible, r)
 	}
+	if compact != nil {
+		for _, r := range visible[:min(len(visible), req.Limit)] {
+			res.Items = append(res.Items, r.item)
+		}
+		res.Complete = len(visible) <= req.Limit
+		return res, nil
+	}
+	gen, err := c.scopeGeneration(ctx, snapshot, s)
+	if err != nil {
+		return nil, err
+	}
+	scopeKey := c.sign("scope", s.ProjectID, s.Worktree)[:16]
+	norm := req
+	norm.Cursor, norm.MaxBytes, norm.Session = "", 0, nil
+	queryKey := c.sign("query", mustJSON(norm))[:16]
 	for _, r := range visible {
 		switch r.group {
 		case "conflict":
@@ -504,12 +499,9 @@ func (c *Core) Read(ctx context.Context, caller Caller, req contract.ReadRequest
 		return nil, 0, err
 	}
 	defer db.Rollback()
-	s, ok, err := c.resolvePath(ctx, db, caller.Cwd)
+	s, err := c.scopeAt(ctx, db, caller)
 	if err != nil {
 		return nil, 0, err
-	}
-	if !ok {
-		return nil, 0, errNoScope
 	}
 	ev, err := c.evaluator(ctx, db)
 	if err != nil {
@@ -737,12 +729,9 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 		return nil, 0, err
 	}
 	defer db.Rollback()
-	s, ok, err := c.resolvePath(ctx, db, caller.Cwd)
+	s, err := c.scopeAt(ctx, db, caller)
 	if err != nil {
 		return nil, 0, err
-	}
-	if !ok {
-		return nil, 0, errNoScope
 	}
 	if _, ok, err := inScopeClaim(ctx, db, s, req.ID); err != nil {
 		return nil, 0, err

@@ -41,6 +41,7 @@ type Config struct {
 	StateDir             string              `json:"state_dir,omitempty"`
 	AgentSocket          string              `json:"agent_socket,omitempty"`
 	AdminSocket          string              `json:"admin_socket,omitempty"`
+	ReadOnlyWorktree     string              `json:"read_only_worktree,omitempty"`
 	WorkspaceRoots       []string            `json:"workspace_roots"`
 	SessionSources       map[string][]string `json:"session_sources"`
 	// EnvironmentDescriptor is an optional host-generated JSON file.
@@ -95,7 +96,7 @@ func (c Config) WithDefaults() (Config, error) {
 	setDefault(&l.TurnTextBytes, 16384)
 	setDefault(&l.ToolTimeoutMillis, 5000)
 	setDefault(&l.ToolOutputBytes, 256<<10)
-	paths := append([]string{c.StateDir, c.AgentSocket, c.AdminSocket, c.EnvironmentDescriptor,
+	paths := append([]string{c.StateDir, c.AgentSocket, c.AdminSocket, c.ReadOnlyWorktree, c.EnvironmentDescriptor,
 		c.Tools.Tabula, c.Tools.AgentEvidence, c.Tools.ASTIndex, c.Tools.ASTRoot}, c.WorkspaceRoots...)
 	for _, roots := range c.SessionSources {
 		paths = append(paths, roots...)
@@ -107,6 +108,9 @@ func (c Config) WithDefaults() (Config, error) {
 	}
 	if c.AgentSocket == "" || c.AdminSocket == "" {
 		return c, errors.New("agent_socket and admin_socket are required when XDG_RUNTIME_DIR is unset")
+	}
+	if c.ReadOnlyWorktree != "" && (len(c.SessionSources) > 0 || c.PruneMissingProjects || c.Tools != (Tools{})) {
+		return c, errors.New("read_only_worktree cannot use session sources, missing-project pruning or evidence tools")
 	}
 	return c, nil
 }

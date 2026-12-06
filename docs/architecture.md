@@ -81,12 +81,19 @@ socket grants `reader`+`capture`; the admin socket additionally grants `admin`.
 A client may request a narrower role, never a wider one. The host projects only
 the agent socket into sandboxes.
 
-Caller scope is never a caller-supplied project name. The service reads the
-peer's PID with `SO_PEERCRED` and resolves `/proc/PID/cwd` against enrolled
+Caller scope is never a caller-supplied project name. On Linux the service reads
+the peer's PID with `SO_PEERCRED` and resolves `/proc/PID/cwd` against enrolled
 project roots and worktree mappings. The caller's scope is that project plus
 claims explicitly shared into it. Requests may narrow scope (task, session,
 worktree) but not widen it. Scope is applied in SQL before ranking, snippets,
 counts and pagination.
+
+The [macOS read-only prototype](operations.md#macos-read-only-prototype) uses
+same-user Unix peers and queries the OS for the peer process's working directory.
+The agent socket pins an operator-configured directory at service startup and
+refuses requests unless the peer resolves to that exact enrolled worktree. Peer
+lookup failures do not fall back to request data. Project-level claim visibility
+is unchanged.
 
 Residual trust: under the operator UID any process can connect to both
 sockets or change its working directory, so roles are application policy, not
