@@ -34,8 +34,10 @@ lists the supported boundaries.
 [Search](../internal/core/search.go) retrieves and ranks scoped claims and
 source turns. Read and resume omit checkpoint decision IDs outside the current
 scope. Shared claims are visible only while the grant and the owning project
-are active. [Applicability checks](../internal/core/applicability.go)
-revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
+are active. The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
+uses only owner grants, and its [synthetic MCP check](../docs/acceptance.md#curated-claim-sharing)
+covers ordinary lookup and revocation without measuring live adoption.
+[Applicability checks](../internal/core/applicability.go) revalidate declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,
 and the [acceptance inventory](../docs/acceptance.md) for paired Linux recall
