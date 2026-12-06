@@ -171,9 +171,14 @@ unchecked or stale conflict members have a caveat instead of the statement.
 `history` is only returned by an explicitly historical lookup and is not evidence
 of the present state. Context uses the same optional local lookup as search,
 with `question` (CLI `--question`) or the query itself. `from_followup` marks an item
-from that lookup. A named lookup can return one exact title match with its
-`referring_claim_id`; trimming cannot leave the target without the referring
-claim. Items carry stable IDs for `read` and `evidence`.
+from that lookup. A named lookup returns its exact title match with the
+`referring_claim_id`. If a claim with that title is in unresolved conflict,
+context returns the claims with that title and their conflict partners from
+the same lookup, each in its own group and with that ID, after the referring
+claim as far as the limit and budget allow. Trimming cannot leave a target
+without the referring claim. `omitted` is also set when a named lookup found
+claims that context does not show, such as several unconflicted claims with
+the same title. Items carry stable IDs for `read` and `evidence`.
 
 There is no `result.context` when no useful claim or task was found. The scope
 envelope still returns. The compact block omits search metadata and unchecked

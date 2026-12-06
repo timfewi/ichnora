@@ -16,8 +16,10 @@ use the [Unix socket client](../internal/server/client.go).
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. The [server](../internal/server/server.go) derives
 scope from the peer's working directory; a payload cannot choose its project.
-The dispatcher pairs each agent operation with its core method and shares
-strict request decoding and response encoding.
+With `read_only_worktree`, which macOS requires, startup pins that worktree,
+agents get only the reader role and the service refuses operations outside the
+read-only prototype. The dispatcher pairs each agent operation with its core
+method and shares strict request decoding and response encoding.
 Read the [contract](../docs/contract.md) before changing request fields or results.
 
 ## Follow a hook
@@ -26,7 +28,9 @@ The [native hook client](../internal/hook/hook.go) forwards payloads to the serv
 the [OpenCode plugin](../adapters/opencode/index.js) uses that same command.
 The [hook handler](../internal/core/hooks.go) resolves scope before recording a
 boundary and ingesting permitted data. [Transcript policy](../internal/policy/policy.go)
-opens a confined file descriptor for ingestion without listing source directories.
+checks the path, and the [Linux opener](../internal/policy/open_linux.go) returns a
+confined file descriptor for ingestion without listing source directories.
+The [macOS opener](../internal/policy/open_darwin.go) refuses transcript ingestion.
 Collection and automatic recall are separate opt-ins. Capture-only requests
 still collect when enabled, but skip recall. The [adapter guide](../docs/adapters.md)
 lists the supported boundaries.
@@ -42,7 +46,10 @@ covers ordinary lookup and revocation without measuring live adoption.
 [Applicability checks](../internal/core/applicability.go) revalidate declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 The same task reader decodes rows for the project-scoped task list and for
-individual task reads. [Retention](../internal/core/retention.go) marks
+individual task reads. [Context](../internal/core/context.go) reuses search
+and its optional lookup for a compact preview of a few claims or an explicit
+task without binding it. A named lookup keeps a conflicting target and its
+conflict partners visible next to the referring claim. [Retention](../internal/core/retention.go) marks
 event and turn references lost before deleting selected sessions and
 recomputing dependent claims in the same transaction.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,

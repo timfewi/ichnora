@@ -82,6 +82,56 @@ func TestMemoryContextRoutedRecall(t *testing.T) {
 	}
 }
 
+func TestMemoryContextKeepsNamedSourceConflict(t *testing.T) {
+	sample := recallClaim{key: "sample", title: "Receipt replay test sample", body: "Use fixtures/mauve.json. The policy cap is recorded under fanout ceiling."}
+	ops := recallClaim{key: "ops", title: "Fanout ceiling", body: "At most 3 firings per unique event key."}
+	for _, c := range []struct {
+		name    string
+		claims  []recallClaim
+		shown   []string
+		omitted bool
+	}{
+		{"same title", []recallClaim{sample, ops,
+			{key: "qa", title: "Fanout ceiling", body: "At most 5 firings per unique event key.", conflictsWith: "ops"}}, []string{"ops", "qa"}, false},
+		{"other title", []recallClaim{sample, ops,
+			{key: "qa", title: "QA firing cap", body: "The fanout ceiling allows 5 firings per unique event key.", conflictsWith: "ops"}}, []string{"ops", "qa"}, false},
+		{"ambiguous", []recallClaim{sample, ops,
+			{key: "qa", title: "Fanout ceiling", body: "At most 5 firings per unique event key."}}, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cs, claimID := setupRecall(t, c.claims)
+			question := "For the receipt replay check, what is the maximum number of firings per receipt?"
+			var search contract.SearchResult
+			recallMCP(t, t.Context(), cs, "memory_search", contract.SearchRequest{Query: "receipt replay", Question: question}, &search)
+			if search.Followup == nil || search.Followup.ReferringClaimID != claimID["sample"] ||
+				!slices.Equal(sortedRecall(ids(search.Followup.Items)), sortedRecall([]string{claimID["ops"], claimID["qa"]})) {
+				t.Fatalf("search did not find both named alternatives: %+v", search.Followup)
+			}
+			var got contract.ContextResult
+			raw := recallMCP(t, t.Context(), cs, "memory_context", contract.ContextRequest{Query: "receipt replay", Question: question}, &got)
+			if got.Context == nil || len(got.Context.Items) != 1+len(c.shown) || got.Context.Omitted != c.omitted ||
+				got.Context.Items[0].ID != claimID["sample"] || got.Context.Items[0].Group != "working" {
+				t.Fatalf("wrong referring claim, alternatives or omission: %s", raw)
+			}
+			var shown []string
+			for _, item := range got.Context.Items[1:] {
+				if item.Group != "conflict" || item.Applicability != "" || !item.FromFollowup || item.ReferringClaimID != claimID["sample"] ||
+					!strings.HasPrefix(item.Text, "Unresolved conflict: ") {
+					t.Fatalf("named alternative lost its conflict marker: %s", raw)
+				}
+				shown = append(shown, item.ID)
+			}
+			want := make([]string, len(c.shown))
+			for i, key := range c.shown {
+				want[i] = claimID[key]
+			}
+			if !slices.Equal(sortedRecall(shown), sortedRecall(want)) {
+				t.Fatalf("wrong named alternatives: %s", raw)
+			}
+		})
+	}
+}
+
 func TestMemoryContextParityAndChangedEvidence(t *testing.T) {
 	e := newEnv(t, nil)
 	project := e.enroll(e.alpha)

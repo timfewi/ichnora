@@ -195,7 +195,12 @@ not supply claim IDs. Keep logs and measurements outside Git.
 `memory_context` without a model. The same search router covers a lexical
 miss, a referring claim with a named source, and an explicitly historical
 question. Conflicting alternatives stay separate and unchecked-only results
-produce no memory block. These cases motivate keeping IDs, group labels and
+produce no memory block. `TestMemoryContextKeepsNamedSourceConflict` covers a
+named source whose claim conflicts with a claim of the same or another title:
+search finds both, and context returns the referring claim with both
+alternatives marked as conflicts. Several unconflicted claims with the named
+title are not shown and set `omitted`. These
+cases motivate keeping IDs, group labels and
 the one optional local lookup instead of returning full search metadata or
 requiring a second model round.
 

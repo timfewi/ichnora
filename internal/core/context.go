@@ -59,8 +59,9 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	if err != nil {
 		return nil, 0, err
 	}
-	block.Items = contextItems(found)
-	block.Omitted = len(block.Items) > limit || !found.Complete || found.Followup != nil && !found.Followup.Complete
+	items, droppedFollowup := contextItems(found)
+	block.Items = items
+	block.Omitted = droppedFollowup || len(block.Items) > limit || !found.Complete || found.Followup != nil && !found.Followup.Complete
 	block.Items = block.Items[:min(len(block.Items), limit)]
 	if len(block.Items) > 0 {
 		res.Context = block
@@ -119,8 +120,11 @@ func contextText(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func contextItems(found *contract.SearchResult) []contract.ContextItem {
+// contextItems orders the compact items and reports whether a named lookup
+// found claims that it does not emit.
+func contextItems(found *contract.SearchResult) ([]contract.ContextItem, bool) {
 	var out []contract.ContextItem
+	dropped := false
 	for _, item := range found.Items {
 		if item.Group == "conflict" {
 			out = append(out, compactClaim(item))
@@ -129,13 +133,16 @@ func contextItems(found *contract.SearchResult) []contract.ContextItem {
 	extra := found.Followup
 	referringID := ""
 	if extra != nil && extra.ReferringClaimID != "" {
-		if target := namedContextTarget(extra); target != nil {
-			i := slices.IndexFunc(found.Items, func(item contract.Item) bool { return item.ID == extra.ReferringClaimID })
-			if i >= 0 {
-				referringID = found.Items[i].ID
-				out = append(out, compactClaim(found.Items[i]), followupClaim(*target, referringID))
+		targets := namedContextTargets(extra)
+		i := slices.IndexFunc(found.Items, func(item contract.Item) bool { return item.ID == extra.ReferringClaimID })
+		if len(targets) > 0 && i >= 0 {
+			referringID = found.Items[i].ID
+			out = append(out, compactClaim(found.Items[i]))
+			for _, target := range targets {
+				out = append(out, followupClaim(target, referringID))
 			}
 		}
+		dropped = referringID == "" || len(targets) < len(extra.Items)
 	}
 	if extra != nil && extra.ReferringClaimID == "" {
 		out = append(out, followupClaim(extra.Items[0], ""))
@@ -150,24 +157,35 @@ func contextItems(found *contract.SearchResult) []contract.ContextItem {
 			out = append(out, followupClaim(item, ""))
 		}
 	}
-	return out
+	return out, dropped
 }
 
-func namedContextTarget(extra *contract.SearchFollowup) *contract.Item {
+// namedContextTargets returns the claim with the named title. If a claim with
+// that title is in unresolved conflict, it returns the claims with that title
+// and their conflict partners from the same lookup. Several unconflicted
+// matches are ambiguous and return none.
+func namedContextTargets(extra *contract.SearchFollowup) []contract.Item {
 	if !extra.Complete {
 		return nil
 	}
-	var target *contract.Item
+	named, partners := map[string]bool{}, map[string]bool{}
+	conflict := false
 	for _, item := range extra.Items {
 		if !strings.EqualFold(item.Title, extra.Query) {
 			continue
 		}
-		if target != nil || item.Group != "working" {
-			return nil
+		named[item.ID] = true
+		if item.Group == "conflict" {
+			conflict = true
+			for _, id := range item.ConflictsWith {
+				partners[id] = true
+			}
 		}
-		target = &item
 	}
-	return target
+	if len(named) != 1 && !conflict {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(extra.Items), func(item contract.Item) bool { return !named[item.ID] && !partners[item.ID] })
 }
 
 func followupClaim(item contract.Item, referring string) contract.ContextItem {
