@@ -15,6 +15,11 @@ just fmt
 just check
 ```
 
+Every commit raises `version` in `flake.nix`, as described in the
+[project policy](AGENTS.md). Enable the repository hooks once per clone with
+`git config core.hooksPath .githooks`; the `post-commit` hook then reports a
+commit that keeps the version. CI rejects such commits in pull requests.
+
 CI audits workflow files with `zizmor` and checks Go code against the Go
 vulnerability database using `govulncheck`. Both tools are in the development
 shell.

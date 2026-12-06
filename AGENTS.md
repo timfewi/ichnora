@@ -40,8 +40,11 @@ Ichnora is a local memory service for coding agents: one Go executable
   `nix hash path vendor` in a scratch copy. Update
   [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) and retained upstream
   licenses when dependency licensing changes.
-- Raise `version` in [flake.nix](flake.nix) with every change: the patch level
-  for fixes and documentation, the minor level for new behavior.
+- Raise `version` in [flake.nix](flake.nix) in every commit, including
+  follow-up commits on the same branch: the minor level for new behavior,
+  otherwise the patch level. Merge commits keep the version. CI rejects pull
+  request commits that do not raise it; the `.githooks/post-commit` hook
+  reports them locally, so amend the commit when it does.
 - Git mutations, publication, installation and host activation must follow
   the operator's authorization for the task.
   A public source repository does not authorize access to private runtime data.

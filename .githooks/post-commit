@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Git ignores this hook's status, so report a missing bump right after the commit.
+set -euo pipefail
+
+if ! ./.version-bumps.sh 'HEAD^!'; then
+  printf 'post-commit: raise version in flake.nix and amend this commit.\n' >&2
+  exit 1
+fi
