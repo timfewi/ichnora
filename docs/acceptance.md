@@ -149,6 +149,38 @@ provider billing. Set `ICHNORA_RECALL_BASELINES=1` and increase the test timeout
 to `50m` to add no-memory and short-note arms. A note can support an answer in
 prose but does not supply claim IDs. Keep logs and measurements outside Git.
 
+### Full versus short card previews
+
+In a disposable Linux environment with the runner above, run:
+
+```sh
+ICHNORA_RECALL_CARDS=1 ICHNORA_RECALL_RUNNER=/absolute/path/to/wrapper \
+  go test -tags libsqlite3 ./cmd/ichnora -run '^TestPairedBoundedRecall$' \
+  -count=1 -timeout=45m -v
+```
+
+This mode compares two readings of the same search results. The `full` arm
+gets the original previews; `short` substitutes hand-written short versions
+of complete, matching synthetic claim previews. The question, recall guidance,
+claim IDs, order, applicability and all other metadata are identical. Neither
+the stored claims nor the search service changes. This tests the wording,
+not an automatic compressor, a different wire format, or retrieval quality.
+
+Each initial search and scripted follow-up runs once for both arms. After
+each lookup both solvers answer from the same accumulated results, including
+when one could already answer early. They cannot choose more lookups. Arm
+order alternates. The seven cases have 12 such rounds (24 model calls).
+The log sums provider input and output tokens including replayed results;
+output tokens are reported separately from the input-token comparison.
+
+`candidate=true` is a pilot result, not a deployment decision. It requires
+lower total input tokens, no loss of a previously correct or fully cited
+answer at any round, and no new stale-as-current, unsupported-as-current
+or invalid decisions. At least one full-arm final answer must be fully
+supported. An unsuccessful comparison is logged, not a Go test failure.
+Before adopting a rule, repeat on independently authored cases. This fixed
+schedule cannot estimate how often a model would ask for more evidence.
+
 ### One model call with a routed local lookup
 
 Set `ICHNORA_RECALL_ROUTED=1` on the same command to compare `single` with
@@ -172,6 +204,45 @@ and wall times in each set and inspect paired times per question as well.
 are 5/5 correct, at least 4/5 fully cited, no stale-as-current or invalid
 answers, at most 1.30× the tokens and 1.20× the summed time of `single`.
 Timing is an experimental measurement, not an assertion in the Go test.
+
+### Interrupted Linux service in a disposable VM
+
+[`tests/e2e/run.py`](../tests/e2e/run.py) runs an optional scored handoff on the
+existing x86-64 Linux NixOS test VM with KVM. Its fixture mode uses no provider.
+Build the test driver, then use a **new** results directory outside the checkout:
+
+```sh
+driver=$(nix build --no-link --print-out-paths '.#checks.x86_64-linux.module-vm.driver')
+python3 tests/e2e/run.py --driver "$driver/bin/nixos-test-driver" --output /tmp/ichnora-handoff-example
+```
+
+Add `--live` to opt into at most four host-side model decisions per model
+(`claude-haiku-5-5` and `gpt-6-luna`). Use `--model ID` to run just one model
+with `--live`, and `--seed NAME` to reproduce a change
+order. The first session gets the change order, stages the exporter and returns
+its handoff as an Ichnora task checkpoint with findings and decisions, including
+rationale and alternatives. Each claim cites the change order or preflight output,
+which the driver keeps as project files. The driver captures the claims with file
+support and dependencies, records the failed legacy start as a verification and
+saves the checkpoint. After a service restart, three fresh sessions receive the
+same guest observation and either no memory, the full Ichnora context (task
+resume, task search, claim read and evidence checks) or the compact view. The
+compact view writes fields that every response repeats, and each repeated string
+of at least 40 bytes, only once; the fixture checks that it expands to the full
+context. The VM has no evidence adapter, so evidence checks report freshness but
+no excerpts. There is no transcript import, model shell, or access to the
+rubric. The driver applies bounded decisions in the guest; this tests handoff
+and execution decisions, not unrestricted shell proficiency.
+
+The scorer resets the service fixture to the same staged state for each arm,
+checks its actual deliveries, enqueues another record and restarts the unit.
+Each boolean check earns one point; success requires all checks. A positive
+control and a deliberately duplicating replay must produce different outcomes
+before any model is called. The JSON reports distinguish model errors from
+provider failures and record the per-session usage. Compare full and compact
+within one model and seed, not absolute provider token counts across models.
+A single seed is a pilot; guessing may pass the no-memory control. Keep results
+and driver logs outside Git.
 
 ## Optional checks and interpretation
 

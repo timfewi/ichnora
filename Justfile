@@ -29,9 +29,9 @@ check *args:
 start *args:
     @go run -tags libsqlite3 ./cmd/ichnora serve "$@"
 
-# Run the Go tests against the linked Nix SQLite.
+# Run the Go tests against the linked Nix SQLite with live progress; accepts go test flags.
 test *args:
-    @go test -tags libsqlite3 -count=1 "$@" ./...
+    @python3 .test-report.py "$@"
 
 # Compile all packages without writing artifacts.
 build *args:

@@ -39,4 +39,6 @@ revalidate their declared dependencies. [Task resume](../internal/core/tasks.go)
 rebuilds the selected task from its accepted checkpoint and current evidence.
 Read the [architecture](../docs/architecture.md) for storage and trust boundaries,
 and the [acceptance inventory](../docs/acceptance.md) for paired Linux recall
-tests, including the optional `question` lookup in the shipped search service.
+tests, including the optional `question` lookup in the shipped search service and a test-only
+comparison of full and shortened claim previews. The [VM handoff eval](../tests/e2e/run.py)
+checks an interrupted service migration using a guest-side behavioral scorer.

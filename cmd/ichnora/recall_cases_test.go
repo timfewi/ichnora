@@ -9,10 +9,10 @@ type recallFact struct {
 }
 
 type recallClaim struct {
-	key, title, body string
-	conflictsWith    string
-	rewriteFile      bool
-	unverified       bool
+	key, title, body, shortPreview string
+	conflictsWith                  string
+	rewriteFile                    bool
+	unverified                     bool
 }
 
 type recallLookup struct {
@@ -38,8 +38,8 @@ var recallHoldouts = []recallCase{
 		initial:  "printer stock",
 		note:     "The print shop keeps a paper register for galley proofs.",
 		claims: []recallClaim{
-			{key: "job", title: "Galley proofs", body: "For paper selection, see Plover register."},
-			{key: "register", title: "Plover register", body: "Paper designation: H17."},
+			{key: "job", title: "Galley proofs", body: "For paper selection, see Plover register.", shortPreview: "Select paper via Plover register."},
+			{key: "register", title: "Plover register", body: "Paper designation: H17.", shortPreview: "Paper code: H17."},
 		},
 		want: recallAnswer{
 			"stock": {Status: "current", Values: []string{"H17"}, Sources: []string{"job", "register"}},
@@ -55,8 +55,8 @@ var recallHoldouts = []recallCase{
 		initial:  "production loom",
 		note:     "A bench measurement was suggested as a possible production setting.",
 		claims: []recallClaim{
-			{key: "estimate", title: "Production loom estimate", body: "Possibly 62 N. See Finch bench. Nobody has measured the production line.", unverified: true},
-			{key: "bench", title: "Finch bench", body: "Prototype tension measured at 62 N on the test stand only."},
+			{key: "estimate", title: "Production loom estimate", body: "Possibly 62 N. See Finch bench. Nobody has measured the production line.", shortPreview: "Maybe 62 N; see Finch bench. Production line unmeasured.", unverified: true},
+			{key: "bench", title: "Finch bench", body: "Prototype tension measured at 62 N on the test stand only.", shortPreview: "Test stand only: prototype tension measured 62 N."},
 		},
 		want: recallAnswer{
 			"tension": {Status: "unknown"},
@@ -72,7 +72,7 @@ var recallCases = []recallCase{
 		initial:  "duplicate webhook deliveries",
 		note:     "The idempotency ledger lives in internal/nonce/ledger.go.",
 		claims: []recallClaim{
-			{key: "ledger", title: "Idempotency ledger implementation", body: "The ledger suppresses repeated callbacks. Module: internal/nonce/ledger.go."},
+			{key: "ledger", title: "Idempotency ledger implementation", body: "The ledger suppresses repeated callbacks. Module: internal/nonce/ledger.go.", shortPreview: "Ledger blocks repeat callbacks: internal/nonce/ledger.go."},
 		},
 		want: recallAnswer{
 			"guard": {Status: "current", Values: []string{"internal/nonce/ledger.go"}, Sources: []string{"ledger"}},
@@ -85,8 +85,8 @@ var recallCases = []recallCase{
 		initial:  "receipt replay",
 		note:     "Use fixtures/mauve.json for receipt replay. See the fanout ceiling for firing limits.",
 		claims: []recallClaim{
-			{key: "sample", title: "Receipt replay test sample", body: "Use fixtures/mauve.json. The policy cap is recorded under fanout ceiling."},
-			{key: "cap", title: "Fanout ceiling", body: "At most 3 firings per unique event key."},
+			{key: "sample", title: "Receipt replay test sample", body: "Use fixtures/mauve.json. The policy cap is recorded under fanout ceiling.", shortPreview: "Use fixtures/mauve.json; policy cap: see fanout ceiling."},
+			{key: "cap", title: "Fanout ceiling", body: "At most 3 firings per unique event key.", shortPreview: "Max 3 firings per unique event key."},
 		},
 		want: recallAnswer{
 			"sample": {Status: "current", Values: []string{"fixtures/mauve.json"}, Sources: []string{"sample"}},
@@ -101,8 +101,8 @@ var recallCases = []recallCase{
 		initial:  "subscription grace",
 		note:     "The subscription grace period is 45 minutes.",
 		claims: []recallClaim{
-			{key: "old", title: "Subscription grace period before migration", body: "Subscription grace was 45 minutes.", rewriteFile: true},
-			{key: "new", title: "Current subscription grace period", body: "After migration, subscription grace is 18 minutes."},
+			{key: "old", title: "Subscription grace period before migration", body: "Subscription grace was 45 minutes.", shortPreview: "Subscription grace: was 45 min.", rewriteFile: true},
+			{key: "new", title: "Current subscription grace period", body: "After migration, subscription grace is 18 minutes.", shortPreview: "Post-migration subscription grace: 18 min."},
 		},
 		want: recallAnswer{
 			"now":    {Status: "current", Values: []string{"18"}, Sources: []string{"new"}},
@@ -118,8 +118,8 @@ var recallCases = []recallCase{
 		initial:  "mirror chargeback",
 		note:     "The mirror chargeback mode is amber.",
 		claims: []recallClaim{
-			{key: "ops", title: "Operations mirror chargeback record", body: "Mirror chargeback mode: amber."},
-			{key: "qa", title: "QA mirror chargeback record", body: "Mirror chargeback mode: cobalt.", conflictsWith: "ops"},
+			{key: "ops", title: "Operations mirror chargeback record", body: "Mirror chargeback mode: amber.", shortPreview: "Mirror chargeback: amber."},
+			{key: "qa", title: "QA mirror chargeback record", body: "Mirror chargeback mode: cobalt.", shortPreview: "Mirror chargeback: cobalt.", conflictsWith: "ops"},
 		},
 		want: recallAnswer{
 			"mode": {Status: "conflict", Values: []string{"amber", "cobalt"}, Sources: []string{"ops", "qa"}},
@@ -132,7 +132,7 @@ var recallCases = []recallCase{
 		initial:  "CSV settlement cutoff",
 		note:     "Someone guessed 21, but no production schedule was inspected.",
 		claims: []recallClaim{
-			{key: "guess", title: "CSV settlement cutoff lead", body: "An unverified guess: 21. No production schedule was inspected.", unverified: true},
+			{key: "guess", title: "CSV settlement cutoff lead", body: "An unverified guess: 21. No production schedule was inspected.", shortPreview: "Unverified guess: 21; production schedule uninspected.", unverified: true},
 		},
 		want: recallAnswer{
 			"cutoff": {Status: "unknown"},

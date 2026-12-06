@@ -188,10 +188,15 @@ func TestBoundedRecallFixtures(t *testing.T) {
 			}
 			want := recallExpectedIDs(c.want, ids)
 			before := scoreRecall(want, want, visible, c.previous)
-			totalBytes := len(raw)
+			previewSavings := func(raw string) int {
+				full, short := pairedRecallViews(t, raw, c.claims, ids)
+				return len(full) - len(short)
+			}
+			totalBytes, savedBytes := len(raw), previewSavings(raw)
 			for _, probe := range c.probes {
 				raw, added := recallFetch(t, t.Context(), cs, probe, visible, "")
 				totalBytes += len(raw)
+				savedBytes += previewSavings(raw)
 				if added == 0 {
 					t.Fatalf("probe retrieved no new source: %+v", probe)
 				}
@@ -211,7 +216,10 @@ func TestBoundedRecallFixtures(t *testing.T) {
 			if after := scoreRecall(want, want, visible, c.previous); !after.supported || before.supported != (len(c.probes) == 0) || totalBytes > recallContextBytes {
 				t.Fatalf("source coverage: before=%+v after=%+v bytes=%d", before, after, totalBytes)
 			}
-			t.Logf("fixture only: initial_sources=%v full_source_coverage=%t→true memory_utf8_bytes=%d", sortedRecall(initial), before.supported, totalBytes)
+			if savedBytes <= 0 {
+				t.Fatal("short previews did not shorten any retrieved context in this case")
+			}
+			t.Logf("fixture only: initial_sources=%v full_source_coverage=%t→true memory_utf8_bytes=%d short_preview_bytes_saved=%d", sortedRecall(initial), before.supported, totalBytes, savedBytes)
 		})
 	}
 }
@@ -292,6 +300,9 @@ func allowedRecall(lookup recallLookup, visible map[string]contract.Item, seen m
 func TestPairedBoundedRecall(t *testing.T) {
 	runner := os.Getenv("ICHNORA_RECALL_RUNNER")
 	if runner == "" {
+		if os.Getenv("ICHNORA_RECALL_CARDS") != "" {
+			t.Fatal("card comparison requires ICHNORA_RECALL_RUNNER")
+		}
 		t.Skip("set ICHNORA_RECALL_RUNNER to opt into model calls")
 	}
 	if !filepath.IsAbs(runner) {
@@ -310,6 +321,17 @@ func TestPairedBoundedRecall(t *testing.T) {
 		t.Fatal("cannot read recall guidance from the skill")
 	}
 	t.Logf("recall_skill_file_sha256=%x", sha256.Sum256(skill))
+	switch mode := os.Getenv("ICHNORA_RECALL_CARDS"); mode {
+	case "":
+	case "1":
+		if os.Getenv("ICHNORA_RECALL_ROUTED") != "" || os.Getenv("ICHNORA_RECALL_BASELINES") != "" {
+			t.Fatal("card comparison cannot be combined with routed or baseline arms")
+		}
+		runCardRecall(t, runner, strings.TrimSpace(recallSkill))
+		return
+	default:
+		t.Fatalf("invalid ICHNORA_RECALL_CARDS: %q", mode)
+	}
 	cases := recallCases
 	conditions := []string{"single", "followups"}
 	switch mode := os.Getenv("ICHNORA_RECALL_ROUTED"); mode {
