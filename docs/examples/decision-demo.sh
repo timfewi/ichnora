@@ -11,7 +11,6 @@ if ! command -v jq >/dev/null; then
   exit 127
 fi
 unset ICHNORA_SOCKET ICHNORA_ADMIN_SOCKET
-unset CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID OPENCODE_SESSION_ID
 
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ichnora-demo.XXXXXX")
 cleanup() {
@@ -31,8 +30,7 @@ jq -n --arg dir "$demo_dir" '{
   state_dir: ($dir + "/state"),
   agent_socket: ($dir + "/state/agent.sock"),
   admin_socket: ($dir + "/state/admin.sock"),
-  workspace_roots: [($dir + "/workspace")],
-  session_sources: {}
+  workspace_roots: [($dir + "/workspace")]
 }' >"$ICHNORA_CONFIG"
 
 "$ichnora" serve >"$demo_dir/service.log" 2>&1 &

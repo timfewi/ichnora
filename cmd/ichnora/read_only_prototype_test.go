@@ -19,7 +19,6 @@ import (
 func TestReadOnlyPrototype(t *testing.T) {
 	e := newEnvIn(t, "/tmp", func(cfg *config.Config) {
 		cfg.ReadOnlyWorktree = filepath.Join(cfg.WorkspaceRoots[0], "alpha")
-		cfg.SessionSources = nil
 	})
 	self, err := os.Executable()
 	if err != nil {
@@ -96,9 +95,6 @@ func TestReadOnlyPrototype(t *testing.T) {
 	input := contract.ClaimInput{Kind: "decision", Title: "Cache keys include the source digest", Depends: []contract.Ref{{Kind: "file", Path: "parser/cache.go"}}}
 	requireCode(e.cli(e.alpha, capture(t, input), "capture"), contract.CodeForbidden)
 	requireCode(e.cli(e.alpha, "", "projects", "--admin-socket", e.cfg.AgentSocket), contract.CodeForbidden)
-	if _, err := (server.Client{Socket: e.cfg.AdminSocket}).Call(ctx, "hook", map[string]any{}); err == nil || err.Code != contract.CodeForbidden {
-		t.Fatalf("admin socket allowed hooks: %v", err)
-	}
 	seed := func(dir string, input contract.ClaimInput) string {
 		t.Helper()
 		var seeded contract.CaptureResult

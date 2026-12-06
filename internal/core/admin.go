@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 	"github.com/timfewi/ichnora/internal/policy"
 	"github.com/timfewi/ichnora/internal/store"
 )
@@ -22,8 +21,6 @@ type Project struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Enrolled bool   `json:"enrolled"`
-	Collect  bool   `json:"collect"`
-	Recall   bool   `json:"recall"`
 	Roots    []Root `json:"roots"`
 }
 
@@ -52,8 +49,8 @@ func (c *Core) projectByRef(ctx context.Context, q querier, ref string) (string,
 
 func (c *Core) loadProject(ctx context.Context, q querier, id string) (Project, error) {
 	var p Project
-	if err := q.QueryRowContext(ctx, `SELECT id, name, enrolled, collect, recall FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Enrolled, &p.Collect, &p.Recall); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT id, name, enrolled FROM projects WHERE id = ?`, id).
+		Scan(&p.ID, &p.Name, &p.Enrolled); err != nil {
 		return p, err
 	}
 	rows, err := q.QueryContext(ctx, `SELECT path, worktree_id, kind FROM roots WHERE project_id = ? ORDER BY kind, path`, id)
@@ -72,8 +69,7 @@ func (c *Core) loadProject(ctx context.Context, q querier, id string) (Project, 
 	return p, rows.Err()
 }
 
-// Enroll adds a project root or a worktree mapping. New projects default to
-// collection and recall disabled unless requested.
+// Enroll adds a project root or a worktree mapping.
 func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequest) (Project, error) {
 	if err := c.admin(caller); err != nil {
 		return Project{}, err
@@ -100,13 +96,12 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 		err := tx.QueryRowContext(ctx, `SELECT project_id, kind FROM roots WHERE path = ?`, root).Scan(&existing, &kind)
 		switch {
 		case err == nil:
-			// Re-enrollment keeps identity and history; tombstones still apply.
+			// Re-enrollment keeps identity and history.
 			id = existing
 			if req.WorktreeOf != "" {
 				return contract.Errf(contract.CodeInvalid, "path is already mapped")
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE projects SET enrolled = 1, withdrawn_at = NULL, collect = ?, recall = ? WHERE id = ?`,
-				req.Collect, req.Recall, id)
+			_, err = tx.ExecContext(ctx, `UPDATE projects SET enrolled = 1, withdrawn_at = NULL WHERE id = ?`, id)
 			if err != nil {
 				return err
 			}
@@ -126,8 +121,8 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 			return store.BumpGeneration(ctx, tx)
 		}
 		id = newID("prj_")
-		if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, enrolled, collect, recall, created_at) VALUES (?, ?, 1, ?, ?, ?)`,
-			id, name, req.Collect, req.Recall, c.now()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, enrolled, created_at) VALUES (?, ?, 1, ?)`,
+			id, name, c.now()); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return contract.Errf(contract.CodeInvalid, "project name already exists; choose another with name")
 			}
@@ -145,7 +140,7 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	return c.loadProject(ctx, c.store.Read(), id)
 }
 
-// Withdraw stops ingestion and recall for a project; history is retained.
+// Withdraw disables access to a project; history is retained.
 func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRequest) (Project, error) {
 	if err := c.admin(caller); err != nil {
 		return Project{}, err
@@ -156,7 +151,7 @@ func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRe
 		if id, err = c.projectByRef(ctx, tx, req.Project); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled = 0, collect = 0, recall = 0, withdrawn_at = ? WHERE id = ?`, c.now(), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled = 0, withdrawn_at = ? WHERE id = ?`, c.now(), id); err != nil {
 			return err
 		}
 		return store.BumpGeneration(ctx, tx)
@@ -237,20 +232,12 @@ type PolicyResult struct {
 	Relative string `json:"relative,omitempty"`
 }
 
-// Policy inspects the source policy for a path or a transcript.
+// Policy inspects the source policy for a project file.
 func (c *Core) Policy(ctx context.Context, caller Caller, req contract.AdminRequest) (PolicyResult, error) {
 	if err := c.admin(caller); err != nil {
 		return PolicyResult{}, err
 	}
 	out := PolicyResult{Path: req.Path}
-	if req.Harness != "" {
-		if _, err := c.pol.Transcript(req.Harness, req.Path); err != nil {
-			out.Reason = policy.Reason(err)
-			return out, nil
-		}
-		out.Allowed, out.Reason = true, "inside a configured session-source root; ingestion still requires an enrolled project with collection or an explicit import"
-		return out, nil
-	}
 	abs, err := filepath.Abs(req.Path)
 	if err != nil {
 		return out, contract.Errf(contract.CodeInvalid, "invalid path")
@@ -443,5 +430,5 @@ func digestFile(f *os.File) (string, error) {
 	if len(b) > 16<<20 {
 		return "", errors.New("file too large to digest")
 	}
-	return ingest.Digest(b), nil
+	return digestBytes(b), nil
 }

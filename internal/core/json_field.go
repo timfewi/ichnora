@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 )
 
 type documentKey struct{ root, path string }
@@ -109,7 +108,7 @@ func (c *Core) readDocument(root, path string) jsonDocument {
 	if _, err := decoder.Token(); err != io.EOF {
 		return jsonDocument{}
 	}
-	return jsonDocument{fields: fields, digest: ingest.Digest(data)}
+	return jsonDocument{fields: fields, digest: digestBytes(data)}
 }
 
 func (doc jsonDocument) check(key, want string) (string, string) {

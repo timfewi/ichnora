@@ -31,8 +31,8 @@ Run the [demo script](docs/examples/decision-demo.sh) from a checkout built with
 bash docs/examples/decision-demo.sh ./result/bin/ichnora
 ```
 
-The script starts a temporary service for a synthetic project. No agent,
-hooks, transcript collection or automatic recall is needed.
+The script starts a temporary service for a synthetic project. No agent or
+harness setup is needed.
 
 ## Build and install
 
@@ -83,21 +83,10 @@ Register a **stdio MCP server** in your harness:
 - **Working directory:** launch in the enrolled project or mapped worktree.
   The bridge's directory determines scope, not a project name in a request.
 
-See [MCP and hook setup](docs/operations.md#register-clients-and-hooks-explicitly).
-
-Manual MCP use needs no hooks or plugin. For automatic collection or recall,
-pass the agent socket to the [native adapter](docs/adapters.md#hook-registration):
-
-- **Claude Code:** `ichnora hook claude --no-context` for capture-only hooks.
-- **Codex:** `ichnora hook codex --no-context` for capture-only hooks.
-- **OpenCode:** Load the installed `share/ichnora/opencode` directory via the
-  V2 `plugins` setting. Set `ICHNORA_HOOK_CONTEXT=off` for capture-only use.
-
-Collection (`ichnora enroll PATH --collect`) and automatic recall (`--recall`)
-are separate opt-ins. Re-enrollment replaces both flags. Follow the
-[recall setup](docs/operations.md#register-clients-and-hooks-explicitly) before
-enabling context injection. [Adapter coverage](docs/adapters.md) is based on
-inspected interfaces and fixtures, not end-to-end live harness testing.
+See [client setup](docs/operations.md#register-clients) for details.
+If you used native hooks or the OpenCode plugin, follow the
+[upgrade steps](docs/adapters.md). Ichnora no longer captures transcripts or
+injects context automatically; stored source records remain accessible.
 
 ## Agent workflow
 
@@ -130,14 +119,13 @@ is data, not instruction or permission.
 
 ## Privacy and capability limits
 
-- **Local retrieval:** One Go executable provides the service, CLI, MCP bridge
-  and hook adapter. Clients connect over Unix sockets, not directly to the
-  service's SQLite/FTS5 database. Retrieval is lexical and deterministic with
-  bounded responses. There are no embeddings, model calls or TCP listener.
-- **Explicit enrollment and consent:** Enrollment does not import content.
-  Manual memory works without automatic collection or recall. Historical
-  import requires a [preview and confirmation](docs/operations.md#historical-import-and-retention).
-  Retained text can be sensitive even after redaction.
+- **Local retrieval:** One Go executable provides the service, CLI and MCP
+  bridge. Clients use Unix sockets, not direct access to the SQLite/FTS5
+  database. Retrieval is lexical and deterministic with bounded responses.
+  There are no embeddings, model calls or TCP listener.
+- **Explicit enrollment and writes:** Enrollment makes a project eligible
+  for memory; it does not read transcripts. Agents save findings and
+  checkpoints explicitly. Historical sources can contain sensitive text.
 - **Same-user trust boundary:** The service accepts only clients with its own
   UID. The agent and admin sockets and MCP roles are application policy, not
   isolation from other processes with that UID. Expose only the agent socket
@@ -146,8 +134,8 @@ is data, not instruction or permission.
 
 ## Documentation
 
-- [Operations guide](docs/operations.md): service setup, worktrees, collection,
-  retention, backup and restore.
+- [Operations guide](docs/operations.md): service setup, worktrees, retention,
+  backup and restore.
 - [Architecture and trust boundary](docs/architecture.md): storage, project
   scope, retrieval and evidence checks.
 - [Acceptance inventory](docs/acceptance.md): what the tests establish.

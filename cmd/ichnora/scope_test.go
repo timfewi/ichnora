@@ -19,10 +19,8 @@ import (
 // neither renews validity nor adds corroboration; cursors expire.
 func TestInvalidationPropagatesAndRepetitionIsNotEvidence(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
-	session := "claude-inv"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "p", session+".jsonl"), session, e.alpha)
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": transcript, "cwd": e.alpha})
+	project := e.enroll(e.alpha)
+	e.seedStoredTurn(project, "invalidation", "", "Cache invalidation fix")
 	src := e.search(e.alpha, "cache invalidation fix")
 	var turn string
 	for _, it := range src.Items {
@@ -31,7 +29,7 @@ func TestInvalidationPropagatesAndRepetitionIsNotEvidence(t *testing.T) {
 		}
 	}
 	if turn == "" {
-		t.Fatalf("ingested turn not searchable: %+v", src)
+		t.Fatalf("stored turn not searchable: %+v", src)
 	}
 	obs := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Parser cache misses digest changes",
 		Body: "Observed in the planning turn.", Support: []contract.Ref{{Kind: "turn", Ref: turn}}})[0]
@@ -131,7 +129,7 @@ func atoiT(s string) int {
 // Reader/capture callers cannot administer; the MCP bridge shares behavior.
 func TestRevocationRolesAndMCPParity(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
+	e.enroll(e.alpha)
 	beta := e.enroll(e.beta)
 	shared := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Use UTC timestamps everywhere"})[0]
 	r := e.must(e.root, "", "share", shared, "--to", beta)
@@ -180,7 +178,7 @@ func TestRevocationRolesAndMCPParity(t *testing.T) {
 	ctx := context.Background()
 	call := func(role, tool string, args any) contract.Response {
 		t.Helper()
-		srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket, Role: role}, func() *contract.SessionHint { return nil })
+		srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket, Role: role})
 		cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
 		defer closeSession()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -209,15 +207,10 @@ func TestRevocationRolesAndMCPParity(t *testing.T) {
 		t.Fatalf("reader bridge captured: %+v", out)
 	}
 
-	// Withdrawal stops recall and collection; history remains for the owner.
+	// Withdrawal stops project access; history remains for the owner.
 	e.must(e.root, "", "withdraw", "alpha")
 	if r := e.cli(e.alpha, "", "search", "UTC"); r.errCode() != contract.CodeOutOfScope {
 		t.Fatalf("withdrawn project still recalled: %s", r.Raw)
-	}
-	out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "late",
-		"transcript_path": nil, "cwd": e.alpha})
-	if strings.Contains(out, "ichnora-context") {
-		t.Fatalf("withdrawn project still injected context: %s", out)
 	}
 }
 
@@ -241,42 +234,26 @@ func TestUnrelatedProjectDoesNotAffectResults(t *testing.T) {
 	}
 }
 
-// Events of an alpha session that ran in beta, and a child session working in
-// beta, stay unattributed: neither project can retrieve them.
-func TestMixedProjectAndChildSessionsCannotWidenAccess(t *testing.T) {
+// Historically unattributed records cannot widen project scope.
+func TestStoredUnattributedSessionsCannotWidenAccess(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
-	e.enroll(e.beta, "--collect")
-	session := "claude-mixed"
-	path := filepath.Join(e.claudeRoot, "p", session+".jsonl")
-	line := func(uuid, cwd, text string) string {
-		b, _ := json.Marshal(map[string]any{"type": "user", "uuid": uuid, "sessionId": session, "timestamp": "2026-10-19T08:00:00Z",
-			"cwd": cwd, "message": map[string]any{"role": "user", "content": text}})
-		return string(b) + "\n"
-	}
-	writeFile(t, path, line("m1", e.alpha, "alpha work on the lexer")+line("m2", e.beta, "beta private roadmap detail")+
-		line("m3", filepath.Join(e.root, "elsewhere"), "unenrolled scratch notes"))
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": path, "cwd": e.alpha})
-	child := filepath.Join(e.claudeRoot, "p", session, "subagents", "agent-9.jsonl")
-	writeFile(t, child, `{"type":"assistant","uuid":"k1","sessionId":"`+session+`","isSidechain":true,"cwd":"`+e.beta+
-		`","message":{"content":[{"type":"text","text":"child read beta private roadmap"}]}}`+"\n")
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SubagentStop", "session_id": session, "agent_id": "agent-9",
-		"agent_transcript_path": child, "transcript_path": path, "cwd": e.alpha})
-	if s := e.search(e.alpha, "lexer"); s.Totals.Sources != 1 {
-		t.Fatalf("alpha's own event must be retrievable: %+v", s.Totals)
+	project := e.enroll(e.alpha)
+	e.enroll(e.beta)
+	session, _, _ := e.seedStoredTurn(project, "mixed", "", "Alpha work on the lexer")
+	e.execStoredFixture(`INSERT INTO events (id, session_id, native_id, id_basis, kind, ingested_at, source, source_digest, adapter_version, text)
+		VALUES ('evt_unattributed', ?, 'unattributed', 'native', 'user', '2026-01-01', 'fixture', 'other-digest', 'claude-adapter/1', 'Beta private roadmap detail')`, session)
+	if s := e.search(e.alpha, "lexer"); s.Totals.Sources != 1 || s.Omitted.Unattributed != 1 {
+		t.Fatalf("expected one attributed source and one attribution gap: %+v", s)
 	}
 	for _, dir := range []string{e.alpha, e.beta} {
-		if s := e.search(dir, "roadmap scratch"); s.Totals.Sources != 0 {
+		if s := e.search(dir, "roadmap"); s.Totals.Sources != 0 {
 			t.Fatalf("misattributed events visible from %s: %+v", dir, s.Items)
 		}
-	}
-	if s := e.search(e.alpha, "lexer"); s.Omitted.Unattributed != 3 {
-		t.Fatalf("the attribution gap must be reported: %+v", s.Omitted)
-	}
-	// Beta cannot extend alpha's session by reusing its native ID.
-	e.hook(e.beta, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": path, "cwd": e.beta})
-	if count(e.must(e.beta, "", "status").Raw, "sessions") != 0 || count(e.must(e.beta, "", "status").Raw, "events") != 0 {
-		t.Fatal("a foreign project's hook extended the session")
+		var read contract.ReadResult
+		e.must(dir, "", "read", "evt_unattributed").into(t, &read)
+		if len(read.Records) != 0 || len(read.Missing) != 1 {
+			t.Fatalf("direct read exposed unattributed record from %s: %+v", dir, read)
+		}
 	}
 }
 

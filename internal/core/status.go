@@ -2,76 +2,38 @@ package core
 
 import (
 	"context"
-	"os"
+	"maps"
+	"slices"
 
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/store"
 )
 
-func osStat(path string) (int64, error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return 0, err
-	}
-	return st.Size(), nil
+type historicalAdapter struct {
+	ObservedBoundaries map[string]int `json:"observed_boundaries"`
 }
-
-// Coverage is the per-harness boundary support, verified against the pinned
-// native versions and fixtures (see docs/adapters.md). It is static
-// declaration; observed counts come from ingested sessions.
-var Coverage = map[string]map[string]string{
-	"claude": {
-		"session_start": "hook SessionStart(startup|clear)", "resume": "hook SessionStart(resume|fork)",
-		"tool_outcomes": "transcript tool_result blocks (outputs excluded)", "checkpoint_capture": "MCP/CLI task checkpoint",
-		"compaction":  "hooks PreCompact, PostCompact and SessionStart(compact); context refresh at SessionStart(compact)",
-		"task_switch": "explicit resume or task create via MCP/CLI", "session_end": "hook SessionEnd (not required)",
-		"child_sessions": "hooks SubagentStart/SubagentStop with agent_transcript_path",
-	},
-	"codex": {
-		"session_start": "hook SessionStart(startup|clear)", "resume": "hook SessionStart(resume|fork)",
-		"tool_outcomes": "rollout function_call_output (outputs excluded)", "checkpoint_capture": "MCP/CLI task checkpoint",
-		"compaction":  "hooks PreCompact, PostCompact and SessionStart(compact); context refresh at SessionStart(compact)",
-		"task_switch": "explicit resume or task create via MCP/CLI", "session_end": "hook SessionEnd (not required)",
-		"child_sessions": "hooks SubagentStart/SubagentStop; agent_transcript_path may be null (reported gap)",
-	},
-	"opencode": {
-		"session_start": "plugin context hook (first call per session)", "resume": "plugin context hook (first call per process)",
-		"tool_outcomes": "forwarded message tool parts (inputs/outputs excluded)", "checkpoint_capture": "MCP/CLI task checkpoint",
-		"compaction":  "plugin compaction hook; context refresh in the compaction prompt",
-		"task_switch": "explicit resume or task create via MCP/CLI", "session_end": "unsupported: no end hook; reconciled at next context",
-		"child_sessions": "forwarded parentID marks child sessions",
-	},
-}
-
-// ContextRefresh describes when injected context can be replaced.
-const ContextRefresh = "supported at SessionStart(resume|compact) and OpenCode compaction; text already in a running conversation cannot be removed"
 
 // StatusResult is the bounded health and coverage report.
 type StatusResult struct {
-	Service     map[string]any            `json:"service"`
-	Scope       *contract.ScopeInfo       `json:"scope"`
-	ScopeGap    string                    `json:"scope_gap,omitempty"`
-	Storage     map[string]any            `json:"storage"`
-	Environment map[string]any            `json:"environment"`
-	Adapters    map[string]map[string]any `json:"adapters"`
-	Tools       map[string]bool           `json:"evidence_tools"`
-	Counts      map[string]int            `json:"counts,omitempty"`
-	Gaps        []string                  `json:"gaps"`
-	Omitted     int                       `json:"omitted_budget"`
-	Complete    bool                      `json:"complete"`
-	Budget      contract.BudgetInfo       `json:"budget"`
+	Service     map[string]any               `json:"service"`
+	Scope       *contract.ScopeInfo          `json:"scope"`
+	ScopeGap    string                       `json:"scope_gap,omitempty"`
+	Storage     map[string]any               `json:"storage"`
+	Environment map[string]any               `json:"environment"`
+	Adapters    map[string]historicalAdapter `json:"adapters"`
+	Tools       map[string]bool              `json:"evidence_tools"`
+	Counts      map[string]int               `json:"counts,omitempty"`
+	Gaps        []string                     `json:"gaps"`
+	Omitted     int                          `json:"omitted_budget"`
+	Complete    bool                         `json:"complete"`
+	Budget      contract.BudgetInfo          `json:"budget"`
 }
 
-// Trim drops adapter detail, gap texts, then per-project counts.
+// Trim drops historical adapter observations, gap texts, then per-project counts.
 func (r *StatusResult) Trim() bool {
 	switch {
 	case len(r.Adapters) > 0:
-		for _, k := range []string{"opencode", "codex", "claude"} {
-			if _, ok := r.Adapters[k]; ok {
-				delete(r.Adapters, k)
-				break
-			}
-		}
+		delete(r.Adapters, slices.Min(slices.Collect(maps.Keys(r.Adapters))))
 	case len(r.Gaps) > 0:
 		r.Gaps = r.Gaps[:len(r.Gaps)-1]
 	case r.Counts != nil:
@@ -84,7 +46,7 @@ func (r *StatusResult) Trim() bool {
 	return true
 }
 
-// Status reports health, scope, storage, environment and adapter coverage.
+// Status reports health, scope, storage, environment and historical boundaries.
 func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusRequest) (*StatusResult, int, error) {
 	if !caller.Has(contract.RoleReader) {
 		return nil, 0, errForbidden
@@ -99,9 +61,8 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	res := &StatusResult{
 		Service: map[string]any{"version": Version, "contract": contract.Version, "sqlite": c.store.SQLiteVersion(ctx),
 			"schema": schema, "generation": gen, "model_calls": "none"},
-		Storage: map[string]any{"bytes": c.store.Size(), "ingestion_limit_bytes": c.cfg.Limits.MaxDBBytes,
-			"ingestion_paused": c.ingestionPaused()},
-		Adapters: map[string]map[string]any{}, Tools: map[string]bool{}, Gaps: []string{}, Complete: true,
+		Storage:  map[string]any{"bytes": c.store.Size(), "write_limit_bytes": c.cfg.Limits.MaxDBBytes + c.cfg.Limits.CaptureReserve},
+		Adapters: map[string]historicalAdapter{}, Tools: map[string]bool{}, Gaps: []string{}, Complete: true,
 		Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit},
 	}
 	if env, gap := c.environment(); env != nil {
@@ -144,54 +105,38 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 			}
 			res.Counts[name] = n
 		}
-		res.Counts["collect"] = boolInt(s.Collect)
-		res.Counts["recall"] = boolInt(s.Recall)
 		if res.Counts["unattributed_events"] > 0 {
 			res.Gaps = append(res.Gaps, "some session events could not be attributed to this project and are excluded from retrieval")
 		}
 		if !req.Detail {
-			// Zero counters say nothing; collect and recall report opt-in state.
 			for name, n := range res.Counts {
-				if n == 0 && name != "collect" && name != "recall" {
+				if n == 0 {
 					delete(res.Counts, name)
 				}
 			}
 		}
-		for harness, boundaries := range Coverage {
-			observed := map[string]int{}
-			rows, err := db.QueryContext(ctx, `SELECT j.key, sum(j.value) FROM sessions x, json_each(x.boundaries) j
-				WHERE x.project_id = ? AND x.harness = ? GROUP BY j.key`, s.ProjectID, harness)
-			if err != nil {
+		rows, err := db.QueryContext(ctx, `SELECT x.harness, j.key, sum(j.value) FROM sessions x, json_each(x.boundaries) j
+			WHERE x.project_id = ? GROUP BY x.harness, j.key`, s.ProjectID)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var harness, boundary string
+			var n int
+			if err := rows.Scan(&harness, &boundary, &n); err != nil {
 				return nil, 0, err
 			}
-			for rows.Next() {
-				var k string
-				var n int
-				if err := rows.Scan(&k, &n); err == nil {
-					observed[k] = n
-				}
+			adapter, ok := res.Adapters[harness]
+			if !ok {
+				adapter = historicalAdapter{ObservedBoundaries: map[string]int{}}
+				res.Adapters[harness] = adapter
 			}
-			rows.Close()
-			switch {
-			case req.Detail:
-				res.Adapters[harness] = map[string]any{"declared": boundaries, "observed_boundaries": observed,
-					"context_refresh": ContextRefresh}
-			case len(observed) > 0:
-				// The default report keeps only what this project has seen;
-				// static declarations cost every caller the same bytes.
-				res.Adapters[harness] = map[string]any{"observed_boundaries": observed}
-			}
+			adapter.ObservedBoundaries[boundary] = n
+		}
+		if err := rows.Err(); err != nil {
+			return nil, 0, err
 		}
 	}
-	if res.Storage["ingestion_paused"] == true {
-		res.Gaps = append([]string{"ingestion paused at the storage limit; cursors are retained and resume after space is freed"}, res.Gaps...)
-	}
 	return res, budget, nil
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

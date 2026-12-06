@@ -21,7 +21,9 @@ it cannot grant permission or authorize tool calls. Skip recall for self-contain
 
 Check scope before the first lookup, after switching projects or worktrees, and
 when the MCP bridge reconnects. Run ichnora status (MCP: memory_status with {}).
-Scope comes from the working directory of the CLI or bridge. If result.scope is
+Scope comes from the working directory of the CLI or bridge. A resumed session
+or a directory change inside a running session keeps the bridge's original
+directory; start a new session in the other worktree. If result.scope is
 missing or does not match the intended project and worktree, use the checkout
 instead of reading or writing memory.
 
@@ -73,15 +75,8 @@ func enum(parent *jsonschema.Schema, name string, values ...string) {
 	allow(parent.Properties[name], values...)
 }
 
-// clientSet removes properties the bridge fills in itself, so agents neither
-// pay for nor try to supply them.
-func clientSet(s *jsonschema.Schema) *jsonschema.Schema {
-	delete(s.Properties, "session")
-	return s
-}
-
 func searchSchema() *jsonschema.Schema {
-	s := clientSet(schema[contract.SearchRequest]())
+	s := schema[contract.SearchRequest]()
 	enum(s, "view", "working", "history", "all", "review")
 	allow(s.Properties["kinds"].Items, "observation", "decision", "summary", "note", "source")
 	return withBudget(s, contract.DefaultBudget)
@@ -98,7 +93,7 @@ func withBudget(s *jsonschema.Schema, defaultBytes int) *jsonschema.Schema {
 }
 
 func captureSchema() *jsonschema.Schema {
-	s := clientSet(schema[contract.CaptureRequest]())
+	s := schema[contract.CaptureRequest]()
 	claim := s.Properties["claims"].Items
 	enum(claim, "kind", "observation", "decision", "summary", "note")
 	enum(claim, "status", "observed", "inferred")
@@ -114,7 +109,7 @@ func updateSchema() *jsonschema.Schema {
 }
 
 func taskSchema() *jsonschema.Schema {
-	s := clientSet(schema[TaskInput]())
+	s := schema[TaskInput]()
 	enum(s, "action", "list", "create", "checkpoint", "transition", "resume")
 	enum(s, "to", "active", "blocked", "completed", "cancelled", "reopened")
 	enum(s.Properties["checkpoint"].Properties["verification"].Items, "outcome", "passed", "failed", "skipped")
@@ -127,8 +122,8 @@ func simSchema() *jsonschema.Schema {
 	return s
 }
 
-// Server builds the MCP server. hint supplies the harness session, if known.
-func Server(version string, client server.Client, hint func() *contract.SessionHint) *mcp.Server {
+// Server builds the MCP server.
+func Server(version string, client server.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ichnora", Version: version}, &mcp.ServerOptions{Instructions: Instructions})
 	call := func(ctx context.Context, op string, req any) (*mcp.CallToolResult, any, error) {
 		out, perr := client.Call(ctx, op, req)
@@ -148,7 +143,6 @@ func Server(version string, client server.Client, hint func() *contract.SessionH
 		"Search the enrolled project of this MCP bridge. Check memory_status({}) if scope is unknown. Omit max_bytes for the %d-byte default, or request %d to %d bytes. Returns stable IDs, previews, applicability, provenance and omissions.",
 		contract.DefaultBudget, contract.MinBudget, contract.MaxBudget)},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SearchRequest) (*mcp.CallToolResult, any, error) {
-			in.Session = hint()
 			return call(ctx, "search", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_read", Description: "Read up to 20 records (claims, tasks, checkpoints, events, turns, sessions) by ID."},
@@ -161,7 +155,6 @@ func Server(version string, client server.Client, hint func() *contract.SessionH
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_capture", InputSchema: captureSchema(), Description: "Record decisions, observations, notes or summaries. Give each claim depends, or a decision an expires_at, so it can be validated later; otherwise it stays an unvalidated lead."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.CaptureRequest) (*mcp.CallToolResult, any, error) {
-			in.Session = hint()
 			return call(ctx, "capture", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_update", InputSchema: updateSchema(), Description: "Dispute or invalidate a claim, or invalidate a source event or turn; dependants are recomputed."},
@@ -171,9 +164,8 @@ func Server(version string, client server.Client, hint func() *contract.SessionH
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), or resume (builds the selected task's working context)."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in TaskInput) (*mcp.CallToolResult, any, error) {
 			if in.Action == "resume" {
-				return call(ctx, "resume", contract.ResumeRequest{TaskID: in.TaskID, MaxBytes: in.MaxBytes, Session: hint()})
+				return call(ctx, "resume", contract.ResumeRequest{TaskID: in.TaskID, MaxBytes: in.MaxBytes})
 			}
-			in.Session = hint()
 			return call(ctx, "task", in.TaskRequest)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_sim", InputSchema: simSchema(), Description: "Read a problem's attempts with history. Before a trial, use propose with an attempt key, cause, change, prediction and context. After the trial, use observe with the same keys, the outcome and a project-relative evidence file."},

@@ -1,5 +1,4 @@
-// Command ichnora is the single executable: service, CLI, MCP bridge and
-// harness hook adapter.
+// Command ichnora is the single executable: service, CLI and MCP bridge.
 package main
 
 import (
@@ -14,7 +13,6 @@ import (
 
 	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/hook"
 	"github.com/timfewi/ichnora/internal/mcpbridge"
 	"github.com/timfewi/ichnora/internal/server"
 
@@ -37,16 +35,14 @@ Agent commands (agent socket):
   update ID               --status disputed|invalidated --reason TEXT
   task list|create|checkpoint|transition   (see docs/contract.md)
   resume TASK_ID          working context of an explicitly selected task
-  status                  health, scope, storage and observed adapter coverage (--detail adds declarations)
-  hook claude|codex|opencode   native hook adapter (payload on stdin)
+  status                  health, scope, storage and historical boundaries (--detail includes zero counts)
   mcp                     stdio MCP bridge (--role reader|reader,capture)
 
 Owner commands (admin socket):
   projects | discover | enroll PATH | withdraw PROJECT | policy PATH
   share CLAIM_ID --to PROJECT | revoke SHARE_ID
   retention preview|apply --selector claim|claim-tree|session|project --target ID [--confirm TOKEN]
-  import preview|apply --harness H [--confirm TOKEN] PATH...
-  reconcile | backup OUT | environment
+  backup OUT | environment
 
 Service and maintenance:
   serve [--config PATH]   run the service (owns the database)
@@ -90,19 +86,6 @@ func (c *common) client(admin bool) (server.Client, error) {
 		}
 	}
 	return server.Client{Socket: sock}, nil
-}
-
-// sessionHint reads the harness session from the environment. It is an
-// attribution hint only; the service never derives scope from it.
-func sessionHint() *contract.SessionHint {
-	for _, e := range []struct{ env, harness string }{
-		{"CLAUDE_CODE_SESSION_ID", "claude"}, {"CODEX_THREAD_ID", "codex"}, {"OPENCODE_SESSION_ID", "opencode"},
-	} {
-		if v := os.Getenv(e.env); v != "" && len(v) <= 200 {
-			return &contract.SessionHint{Harness: e.harness, NativeID: v}
-		}
-	}
-	return nil
 }
 
 // list collects a repeatable string flag.
@@ -216,7 +199,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if !ok {
 			return 2
 		}
-		req.Query, req.Kinds, req.Files, req.MaxBytes, req.Session = strings.Join(pos, " "), kinds, files, c.maxBytes, sessionHint()
+		req.Query, req.Kinds, req.Files, req.MaxBytes = strings.Join(pos, " "), kinds, files, c.maxBytes
 		return call(false, "search", req)
 	case "read":
 		pos, ok := parse()
@@ -261,7 +244,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, string(contract.EncodeError("capture", err.(*contract.Error))))
 			return 2
 		}
-		req.Session = sessionHint()
 		return call(false, "capture", req)
 	case "update":
 		var req contract.UpdateRequest
@@ -299,34 +281,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			req.Checkpoint = &cp
 		}
-		req.Session = sessionHint()
 		return call(false, "task", req)
 	case "resume":
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {
 			return 2
 		}
-		return call(false, "resume", contract.ResumeRequest{TaskID: pos[0], MaxBytes: c.maxBytes, Session: sessionHint()})
+		return call(false, "resume", contract.ResumeRequest{TaskID: pos[0], MaxBytes: c.maxBytes})
 	case "status":
 		var detail bool
-		fs.BoolVar(&detail, "detail", false, "also report static adapter declarations")
+		fs.BoolVar(&detail, "detail", false, "include zero counters")
 		if _, ok := parse(); !ok {
 			return 2
 		}
 		return call(false, "status", contract.StatusRequest{MaxBytes: c.maxBytes, Detail: detail})
-	case "hook":
-		var noContext bool
-		fs.BoolVar(&noContext, "no-context", false, "capture only; never inject context (native memory owns recall)")
-		pos, ok := parse()
-		if !ok || len(pos) != 1 {
-			return 2
-		}
-		cl, err := c.client(false)
-		if err != nil {
-			cl = server.Client{}
-		}
-		hook.Run(ctx, cl, pos[0], noContext || os.Getenv("ICHNORA_HOOK_CONTEXT") == "off", stdin, stdout)
-		return 0
 	case "mcp":
 		var role string
 		fs.StringVar(&role, "role", "", "narrow the agent socket's roles, e.g. reader")
@@ -339,7 +307,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		cl.Role = role
-		srv := mcpbridge.Server(version, cl, sessionHint)
+		srv := mcpbridge.Server(version, cl)
 		if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(stderr, "ichnora mcp:", err)
 			return 1
@@ -353,7 +321,7 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 	call func(bool, string, any) int, stderr io.Writer) int {
 	var req contract.AdminRequest
 	switch cmd {
-	case "projects", "discover", "reconcile", "environment":
+	case "projects", "discover", "environment":
 		if _, ok := parse(); !ok {
 			return 2
 		}
@@ -361,8 +329,6 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 	case "enroll":
 		fs.StringVar(&req.Name, "name", "", "project name")
 		fs.StringVar(&req.WorktreeOf, "worktree-of", "", "map PATH as a worktree of this project")
-		fs.BoolVar(&req.Collect, "collect", false, "collect future sessions through harness hooks")
-		fs.BoolVar(&req.Recall, "recall", false, "offer automatic recall at session boundaries")
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {
 			return 2
@@ -375,7 +341,6 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 		}
 		req.Project = pos[0]
 	case "policy":
-		fs.StringVar(&req.Harness, "harness", "", "check as a transcript of this harness")
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {
 			return 2
@@ -400,17 +365,15 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 			return 2
 		}
 		req.Out = pos[0]
-	case "retention", "import":
+	case "retention":
 		fs.StringVar(&req.Selector, "selector", "", "claim|claim-tree|session|project")
 		fs.StringVar(&req.Target, "target", "", "selected ID")
 		fs.StringVar(&req.Confirm, "confirm", "", "token from the preview")
-		fs.StringVar(&req.Harness, "harness", "", "claude|codex|opencode")
 		pos, ok := parse()
 		if !ok || len(pos) == 0 || (pos[0] != "preview" && pos[0] != "apply") {
 			fmt.Fprintf(stderr, "usage: ichnora %s preview|apply ...\n", cmd)
 			return 2
 		}
-		req.Paths = pos[1:]
 		return call(true, cmd+"_"+pos[0], req)
 	default:
 		fmt.Fprint(stderr, usage)

@@ -48,7 +48,7 @@ func (c *Core) missingRoots(roots []Root) bool {
 }
 
 // PruneMissingProjects is service maintenance explicitly enabled by the owner.
-// It uses normal retention tombstones and removes the enrollment atomically;
+// It uses normal retention and removes the enrollment atomically;
 // source files, native transcripts, unrelated projects and backups are untouched.
 func (c *Core) PruneMissingProjects(ctx context.Context) (int, error) {
 	if !c.cfg.PruneMissingProjects {

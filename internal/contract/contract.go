@@ -1,5 +1,5 @@
 // Package contract defines the versioned request and response types shared by
-// the service, CLI, hooks and MCP bridge, together with byte-budget encoding.
+// the service, CLI and MCP bridge, together with byte-budget encoding.
 package contract
 
 import (
@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	Version         = "ichnora/1"
+	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
 

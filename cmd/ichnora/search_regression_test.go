@@ -88,14 +88,10 @@ func TestSearchAndResumeTraverseAllCandidateBatches(t *testing.T) {
 
 func TestSearchSourceTaskFilterAndNormalizedQueries(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
+	project := e.enroll(e.alpha)
 	taskA, taskB := searchTask(t, e, "Task A"), searchTask(t, e, "Task B")
-	for _, session := range []struct{ native, task string }{{"task-a-session", taskA}, {"task-b-session", taskB}} {
-		path := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "p", session.native+".jsonl"), session.native, e.alpha)
-		e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session.native, "transcript_path": path, "cwd": e.alpha})
-		t.Setenv("CLAUDE_CODE_SESSION_ID", session.native)
-		e.must(e.alpha, "", "resume", session.task)
-	}
+	e.seedStoredTurn(project, "task-a-session", taskA, "Cache invalidation fix for A")
+	e.seedStoredTurn(project, "task-b-session", taskB, "Cache invalidation fix for B")
 	all := e.search(e.alpha, "cache invalidation fix", "--kind", "source", "--limit", "50", "--max-bytes", "262144")
 	a := e.search(e.alpha, "cache invalidation fix", "--task", taskA, "--kind", "source", "--limit", "50", "--max-bytes", "262144")
 	b := e.search(e.alpha, "cache invalidation fix", "--task", taskB, "--kind", "source", "--limit", "50", "--max-bytes", "262144")

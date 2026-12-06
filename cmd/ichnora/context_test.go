@@ -15,23 +15,14 @@ import (
 	"github.com/timfewi/ichnora/internal/server"
 )
 
-func contextMCP(t *testing.T, e *testEnv, dir string, hint *contract.SessionHint) *mcp.ClientSession {
+func contextMCP(t *testing.T, e *testEnv, dir string) *mcp.ClientSession {
 	t.Helper()
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
-	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return hint })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, err := srv.Connect(t.Context(), st, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ss.Close() })
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "context-fixture", Version: "1"}, nil).Connect(t.Context(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cs.Close() })
+	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket})
+	cs, closeSession := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "context-fixture", Version: "1"})
+	t.Cleanup(closeSession)
 	return cs
 }
 
@@ -153,7 +144,7 @@ func TestMemoryContextParityAndChangedEvidence(t *testing.T) {
 	writeFile(t, filepath.Join(e.alpha, shadow.Path), "package vendor")
 	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Parser cache rule",
 		Body: "In the vendor parser, Key ignores the digest.", Support: []contract.Ref{shadow}, Depends: []contract.Ref{shadow}})
-	cs := contextMCP(t, e, e.alpha, nil)
+	cs := contextMCP(t, e, e.alpha)
 	req := contract.ContextRequest{Query: "parser Key", Files: []string{cache.Path}, MaxBytes: contract.MinBudget}
 	var got contract.ContextResult
 	mcpText := recallMCP(t, t.Context(), cs, "memory_context", req, &got)
@@ -219,7 +210,7 @@ func TestMemoryContextSharedClaimRevocation(t *testing.T) {
 		ID string `json:"id"`
 	}
 	e.must(e.root, "", "share", shared, "--to", recipient).into(t, &grant)
-	cs := contextMCP(t, e, e.beta, nil)
+	cs := contextMCP(t, e, e.beta)
 	var got contract.ContextResult
 	req := contract.ContextRequest{Query: "Sparrow lettering"}
 	recallMCP(t, t.Context(), cs, "memory_context", req, &got)
@@ -237,23 +228,17 @@ func TestMemoryContextSharedClaimRevocation(t *testing.T) {
 	}
 }
 
-func TestMemoryContextTaskPreviewDoesNotBind(t *testing.T) {
+func TestMemoryContextTaskPreviewDoesNotWrite(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
+	e.enroll(e.alpha)
 	e.enroll(e.beta)
 	cache := contract.Ref{Kind: "file", Path: "parser/cache.go"}
 	good := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Parser keys contain digests", Depends: []contract.Ref{cache}})[0]
-	var other, target contract.TaskResult
+	var target contract.TaskResult
 	e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{Objective: "Migrate parser cache", NextAction: "Verify the digest key", Decisions: []string{good}}),
 		"task", "create", "--title", "Issue #12", "--checkpoint-stdin").into(t, &target)
-	session := "context-preview-fixture"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "p", session+".jsonl"), session, e.alpha)
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": session,
-		"transcript_path": transcript, "cwd": e.alpha})
-	t.Setenv("CLAUDE_CODE_SESSION_ID", session)
-	e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{NextAction: "Verify the index binding"}),
-		"task", "create", "--title", "Original binding", "--checkpoint-stdin").into(t, &other)
-	cs := contextMCP(t, e, e.alpha, &contract.SessionHint{Harness: "claude", NativeID: session})
+	before := e.must(e.alpha, "", "task", "list").Raw
+	cs := contextMCP(t, e, e.alpha)
 	var found contract.ContextResult
 	req := contract.ContextRequest{Query: "Continue issue #12", TaskID: target.Task.ID}
 	raw := recallMCP(t, t.Context(), cs, "memory_context", req, &found)
@@ -265,10 +250,8 @@ func TestMemoryContextTaskPreviewDoesNotBind(t *testing.T) {
 	if cli := e.must(e.alpha, "", "context", req.Query, "--task", req.TaskID); cli.Raw != raw {
 		t.Fatalf("CLI preview differs: %s", cli.Raw)
 	}
-	bound := e.search(e.alpha, "parser", "--kind", "source", "--task", other.Task.ID)
-	unbound := e.search(e.alpha, "parser", "--kind", "source", "--task", target.Task.ID)
-	if len(bound.Items) == 0 || len(unbound.Items) != 0 {
-		t.Fatalf("preview changed the existing session binding: %v vs %v", ids(bound.Items), ids(unbound.Items))
+	if after := e.must(e.alpha, "", "task", "list").Raw; after != before {
+		t.Fatalf("preview changed task state: %s vs %s", after, before)
 	}
 	if r := e.cli(e.beta, "", "context", req.Query, "--task", req.TaskID); r.errCode() != contract.CodeNotFound || strings.Contains(r.Raw, good) {
 		t.Fatalf("foreign task leaked context: %s", r.Raw)
@@ -299,7 +282,7 @@ func TestMemoryContextStartupCost(t *testing.T) {
 	cp := contract.Checkpoint{Objective: "Migrate the cache", NextAction: "Run the cache suite", Decisions: evidence,
 		Completed: []string{"Track the old layout", "Measure the old hit rate"}, Remaining: []string{"Check reuse after migration", "Remove the old fixture"}}
 	e.must(e.alpha, checkpointJSON(t, cp), "task", "create", "--title", "Issue #12 cache migration", "--checkpoint-stdin").into(t, &task)
-	cs := contextMCP(t, e, e.alpha, nil)
+	cs := contextMCP(t, e, e.alpha)
 	type cost struct{ calls, bytes int }
 	call := func(c *cost, tool string, req, response any) {
 		t.Helper()

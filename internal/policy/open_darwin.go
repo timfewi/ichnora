@@ -20,11 +20,6 @@ import (
 	"unsafe"
 )
 
-// OpenTranscript is unavailable in the read-only macOS prototype.
-func (p *Policy) OpenTranscript(harness, path string) (*os.File, error) {
-	return nil, deny("transcript ingestion is unavailable on macOS")
-}
-
 // OpenSource verifies the actual descriptor path before exposing its contents.
 func (p *Policy) OpenSource(root, rel string) (*os.File, error) {
 	abs, err := p.Source(root, rel)

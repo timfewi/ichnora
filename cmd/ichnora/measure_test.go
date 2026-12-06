@@ -19,10 +19,8 @@ func TestMeasureSyntheticRetrieval(t *testing.T) {
 		t.Skip("set ICHNORA_METER and ICHNORA_MEASURE_LOG to measure")
 	}
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect", "--recall")
-	session := "measure"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "p", session+".jsonl"), session, e.alpha)
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": transcript, "cwd": e.alpha})
+	project := e.enroll(e.alpha)
+	e.seedStoredTurn(project, "measure", "", "Parser cache retrieval measurement")
 	var claims []contract.ClaimInput
 	for i := 0; i < 40; i++ {
 		claims = append(claims, contract.ClaimInput{Kind: "decision", Title: "Parser cache decision " + itoaT(int64(i)),

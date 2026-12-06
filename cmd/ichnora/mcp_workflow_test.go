@@ -1,9 +1,9 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,21 +13,26 @@ import (
 
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/mcpbridge"
-	"github.com/timfewi/ichnora/internal/server"
 )
 
 // An agent that follows the advertised schemas keeps a decision validated,
 // checkpoints and resumes a task, and records an improvement attempt.
-func TestMCPWorkflowFollowsAdvertisedSchemas(t *testing.T) {
+func TestStdioMCPWorkflowWithoutNativeSession(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha)
-	if err := os.Chdir(e.alpha); err != nil {
+	project := e.enroll(e.alpha)
+	ctx := t.Context()
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
-	defer closeSession()
+	cmd := exec.CommandContext(ctx, self, "mcp")
+	cmd.Dir = e.alpha
+	cmd.Env = append(os.Environ(), "ICHNORA_TEST_MAIN=1")
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
 	call := func(tool string, args map[string]any, into any) {
 		t.Helper()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
@@ -44,6 +49,13 @@ func TestMCPWorkflowFollowsAdvertisedSchemas(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	var status struct {
+		Scope contract.ScopeInfo `json:"scope"`
+	}
+	call("memory_status", map[string]any{}, &status)
+	if status.Scope.ProjectID != project || status.Scope.Worktree == "" {
+		t.Fatalf("stdio bridge has wrong scope: %+v", status.Scope)
 	}
 	groups := func() map[string]string {
 		t.Helper()
@@ -67,6 +79,11 @@ func TestMCPWorkflowFollowsAdvertisedSchemas(t *testing.T) {
 	file, expiry, bare := captured.IDs[0], captured.IDs[1], captured.IDs[2]
 	if got := groups(); got[file] != "working/current" || got[expiry] != "working/durable" || got[bare] != "lead/unchecked" {
 		t.Fatalf("claims after capture: %v", got)
+	}
+	var evidence contract.EvidenceResult
+	call("memory_evidence", map[string]any{"id": file}, &evidence)
+	if evidence.ID != file || evidence.Applicability != "current" || len(evidence.Checks) != 1 {
+		t.Fatalf("stdio evidence did not validate the captured dependency: %+v", evidence)
 	}
 	call("memory_update", map[string]any{"id": bare, "status": "disputed", "reason": "never measured"}, nil)
 

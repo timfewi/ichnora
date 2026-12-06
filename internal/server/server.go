@@ -143,13 +143,13 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[contract.Role]bool, binding *WorktreeBinding, prototype bool) {
-	op := strings.TrimPrefix(r.URL.Path, "/v1/")
+	op := strings.TrimPrefix(r.URL.Path, "/v2/")
 	w.Header().Set("Content-Type", "application/json")
 	fail := func(status int, e *contract.Error) {
 		w.WriteHeader(status)
 		_, _ = w.Write(contract.EncodeError(op, e))
 	}
-	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/v1/") || len(op) > 32 {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/v2/") || len(op) > 32 {
 		fail(http.StatusNotFound, contract.Errf(contract.CodeInvalid, "unknown operation"))
 		return
 	}
@@ -222,8 +222,6 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 		return dispatchUnbounded(ctx, c, caller, op, body, c.Update)
 	case "task":
 		return dispatchUnbounded(ctx, c, caller, op, body, c.Task)
-	case "hook":
-		return dispatchUnbounded(ctx, c, caller, op, body, c.Hook)
 	}
 	admin := map[string]func(contract.AdminRequest) (any, error){
 		"enroll":            func(r contract.AdminRequest) (any, error) { return c.Enroll(ctx, caller, r) },
@@ -235,9 +233,6 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 		"revoke":            func(r contract.AdminRequest) (any, error) { return c.Revoke(ctx, caller, r) },
 		"retention_preview": func(r contract.AdminRequest) (any, error) { return c.RetentionPreview(ctx, caller, r) },
 		"retention_apply":   func(r contract.AdminRequest) (any, error) { return c.RetentionApply(ctx, caller, r) },
-		"import_preview":    func(r contract.AdminRequest) (any, error) { return c.Import(ctx, caller, r, false) },
-		"import_apply":      func(r contract.AdminRequest) (any, error) { return c.Import(ctx, caller, r, true) },
-		"reconcile":         func(contract.AdminRequest) (any, error) { return c.Reconcile(ctx, caller) },
 		"backup":            func(r contract.AdminRequest) (any, error) { return c.Backup(ctx, caller, r) },
 		"environment":       func(contract.AdminRequest) (any, error) { return c.EnvironmentStatus(ctx, caller) },
 	}

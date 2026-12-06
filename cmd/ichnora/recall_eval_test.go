@@ -57,7 +57,7 @@ func setupRecall(t *testing.T, claims []recallClaim) (*mcp.ClientSession, map[st
 			writeFile(t, filepath.Join(e.alpha, path), "Old settings removed after migration.\n")
 		}
 	}
-	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
+	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket})
 	cs, closeSession := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "paired-recall", Version: "1"})
 	t.Cleanup(closeSession)
 	var status struct {

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/ingest"
 	"github.com/timfewi/ichnora/internal/store"
 )
 
@@ -36,8 +35,8 @@ func supportFixture(t *testing.T, fn func(context.Context, *sql.Tx) error) {
 	}
 }
 
-func seedSupportEvent(ctx context.Context, tx *sql.Tx, session, turn, version string, flags ingest.Flags, invalid string) (string, error) {
-	id := ingest.ID("evt_", session, version)
+func seedSupportEvent(ctx context.Context, tx *sql.Tx, session, turn, version string, flags storedEventFlags, invalid string) (string, error) {
+	id := "evt_" + digestBytes([]byte(session + "\x00" + version))[:24]
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
 		VALUES (?, ?, 'project', ?, ?, 'synthetic source', 'digest')`, turn, session, id, id); err != nil {
 		return "", err
@@ -76,7 +75,7 @@ func TestVersionedSourceSupportSharesMessageIdentity(t *testing.T) {
 		t.Run(fmt.Sprint(kinds), func(t *testing.T) {
 			var roots []string
 			supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-				flags := ingest.Flags{MessageKey: "native-message#0"}
+				flags := storedEventFlags{MessageKey: "native-message#0"}
 				first, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "version-one", flags, "")
 				if err != nil {
 					return err
@@ -114,7 +113,7 @@ func TestVersionedSourceIdentityIsScopedToSessionAndPart(t *testing.T) {
 			{"ses_second", "native-message#0"},
 			{"ses_first", "native-message#1"},
 		} {
-			id, err := seedSupportEvent(ctx, tx, source.session, fmt.Sprint("trn_", i), fmt.Sprint("version-", i), ingest.Flags{MessageKey: source.key}, "")
+			id, err := seedSupportEvent(ctx, tx, source.session, fmt.Sprint("trn_", i), fmt.Sprint("version-", i), storedEventFlags{MessageKey: source.key}, "")
 			if err != nil {
 				return err
 			}
@@ -132,13 +131,13 @@ func TestVersionedSourceIdentityIsScopedToSessionAndPart(t *testing.T) {
 func TestVersionedTurnSupportSnapshotsPermittedSources(t *testing.T) {
 	var before, after []string
 	supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "version-one", ingest.Flags{MessageKey: "native-message#0"}, ""); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "version-one", storedEventFlags{MessageKey: "native-message#0"}, ""); err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "injected", ingest.Flags{MessageKey: "injected#0", Derived: true}, ""); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "injected", storedEventFlags{MessageKey: "injected#0", Derived: true}, ""); err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "invalid", ingest.Flags{MessageKey: "invalid#0"}, "synthetic correction"); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "invalid", storedEventFlags{MessageKey: "invalid#0"}, "synthetic correction"); err != nil {
 			return err
 		}
 		var err error
@@ -146,7 +145,7 @@ func TestVersionedTurnSupportSnapshotsPermittedSources(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "later-source", ingest.Flags{MessageKey: "later-message#0"}, ""); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "later-source", storedEventFlags{MessageKey: "later-message#0"}, ""); err != nil {
 			return err
 		}
 		after, err = supportRoots(ctx, tx, "clm_target", 0, map[string][]string{})
@@ -171,7 +170,7 @@ func TestVersionedTurnSupportLimitIsExplicit(t *testing.T) {
 					if limit == "events" {
 						key = "same-message"
 					}
-					if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", fmt.Sprint("version-", i), ingest.Flags{MessageKey: key}, ""); err != nil {
+					if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", fmt.Sprint("version-", i), storedEventFlags{MessageKey: key}, ""); err != nil {
 						return err
 					}
 				}
@@ -190,7 +189,7 @@ func TestLegacyTurnSupportKeepsExistingIdentity(t *testing.T) {
 	var roots []string
 	supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
 		for _, version := range []string{"first", "second"} {
-			if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_"+version, version, ingest.Flags{}, ""); err != nil {
+			if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_"+version, version, storedEventFlags{}, ""); err != nil {
 				return err
 			}
 		}
@@ -211,7 +210,7 @@ func TestLegacyAndVersionedSupportSharePersistedRoots(t *testing.T) {
 		t.Run("part"+part, func(t *testing.T) {
 			var before, upgraded, derived, appended []string
 			supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-				legacy, err := seedSupportEvent(ctx, tx, "ses_first", "trn_legacy", "native-message"+part, ingest.Flags{}, "")
+				legacy, err := seedSupportEvent(ctx, tx, "ses_first", "trn_legacy", "native-message"+part, storedEventFlags{}, "")
 				if err != nil {
 					return err
 				}
@@ -226,7 +225,7 @@ func TestLegacyAndVersionedSupportSharePersistedRoots(t *testing.T) {
 				if part == "" {
 					key += "#0"
 				}
-				updated, err := seedSupportEvent(ctx, tx, "ses_first", "trn_updated", "changed-version", ingest.Flags{MessageKey: key}, "")
+				updated, err := seedSupportEvent(ctx, tx, "ses_first", "trn_updated", "changed-version", storedEventFlags{MessageKey: key}, "")
 				if err != nil {
 					return err
 				}
@@ -243,7 +242,7 @@ func TestLegacyAndVersionedSupportSharePersistedRoots(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				later, err := seedSupportEvent(ctx, tx, "ses_first", "trn_legacy", "later-source", ingest.Flags{MessageKey: "later-message#0"}, "")
+				later, err := seedSupportEvent(ctx, tx, "ses_first", "trn_legacy", "later-source", storedEventFlags{MessageKey: "later-message#0"}, "")
 				if err != nil {
 					return err
 				}

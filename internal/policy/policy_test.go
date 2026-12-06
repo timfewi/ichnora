@@ -22,7 +22,7 @@ func TestOpenSourceKeepsValidatedFileDescriptor(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(`{"mode":"private"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p := New([]string{workspace}, nil, "")
+	p := New([]string{workspace}, "")
 	f, err := p.OpenSource(root, "config.json")
 	if err != nil {
 		t.Fatal(err)

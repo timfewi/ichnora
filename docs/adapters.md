@@ -1,107 +1,65 @@
-# Native adapters
+# Switch from native adapters
 
-The interface evidence below records binary/schema inspection on 2026-10-19
-at the listed versions, not a promise of compatibility with later releases.
-Fixtures in `cmd/ichnora/testdata/` are synthetic and follow these fields.
-Fixture tests exercise adapter entrypoints, not live harness conversations.
-The project does not install or pin the harnesses themselves.
+Ichnora no longer reads Claude Code, Codex or OpenCode transcripts. The hook
+command, OpenCode plugin, transcript import and cursor reconciliation are
+retired. Built-in automatic capture and context injection stop after the
+upgrade. Stdio MCP and the CLI still provide explicit project memory.
 
-## Inspected interfaces
+## Upgrade an existing setup
 
-| Harness     | Version | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ----------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | 2.1.302 | Hook input schemas in the binary: common `session_id`, `transcript_path`, `cwd`, `agent_id`; `SessionStart.source` ∈ startup/resume/clear/compact/fork with `hookSpecificOutput.additionalContext`; `PreCompact.trigger`, `PostCompact.compact_summary`; `SubagentStart/Stop` with `agent_id`, `agent_type`, `agent_transcript_path`; `SessionEnd.reason`. Child processes see `CLAUDE_CODE_SESSION_ID`. Native auto-memory: `autoMemoryEnabled` setting and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`.                 |
-| Codex       | 0.163.0 | `codex features list` exposes stable `hooks` and `memories` features. Embedded JSON schemas `session-start.command.input` (same `source` values, nullable `transcript_path`), `pre-compact`, `post-compact`, `subagent-start` (context output), `subagent-stop` (nullable `agent_transcript_path`), `session-end`, `stop`. Hooks are configured as `[hooks]` event tables in `config.toml` (`HookEventsToml`, matcher groups of `{type = "command", command, timeout}`). Child processes see `CODEX_THREAD_ID`. |
-| OpenCode    | 2.0.32  | V2 plugin context exposes `session.hook(name, fn)` with `context`, `compaction`, `generate`, `title`, `retry`, `model.request`; the `context` payload carries `sessionID`, `agent`, `messages` and a `system` list that plugins extend. Plugins are `{id, setup(ctx)}` modules loaded from the `plugins` setting. `OPENCODE_SESSION_ID` appears in the binary. No native auto-memory route was found.                                                                                                           |
+1. [Back up the current database](operations.md#backup-and-restore) before
+   upgrading. Keep the existing state directory, workspace roots and socket
+   paths so the new service uses the same database and enrolled worktrees.
+2. In your harness configuration, remove **only** the old Ichnora registrations:
+   - **Claude Code:** remove command hooks that run `ichnora hook claude` from
+     the user, project or local `settings.json` where you registered them.
+   - **Codex:** remove commands that run `ichnora hook codex` from the `[hooks]`
+     event tables in the applicable `config.toml` files.
+   - **OpenCode:** remove Ichnora's entry from the `plugins` setting, whether
+     it points at `share/ichnora/opencode` or a checkout copy. Keep unrelated
+     plugins.
 
-## Coverage matrix
+   Remove any `ICHNORA_HOOK_CONTEXT` and plugin-specific `ICHNORA_BIN` settings
+   you added for those registrations. Leave the MCP bridge and its
+   `ICHNORA_SOCKET` setting in place.
 
-| Boundary           | Claude Code                                                                                                                                  | Codex                                                      | OpenCode                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------- |
-| Session start      | `SessionStart(startup\|clear)` → index                                                                                                       | same                                                       | first `context` hook per session → index                             |
-| Resume             | `SessionStart(resume\|fork)` → bound task context                                                                                            | same                                                       | first `context` hook after plugin start                              |
-| Tool outcomes      | transcript `tool_result` (`is_error`), outputs excluded                                                                                      | rollout `function_call_output` exit code, outputs excluded | forwarded `tool` parts (`state.status`), inputs/outputs excluded     |
-| Checkpoint capture | MCP `memory_task` / CLI `task`                                                                                                               | same                                                       | same                                                                 |
-| Compaction         | `PreCompact`, `PostCompact` markers; context rebuilt at `SessionStart(compact)`; compaction summaries stored as derived markers without text | same; `compacted` rollout lines derived                    | `compaction` hook marker; context rebuilt into the compaction prompt |
-| Task switch        | explicit `resume` or `task create` binds the session (via the session environment variable)                                                  | same                                                       | same                                                                 |
-| Session end        | `SessionEnd` marker; not required (next hook or `reconcile` continues the cursor)                                                            | same                                                       | unsupported: no end hook; next `context` call reconciles             |
-| Child sessions     | `SubagentStop` ingests `agent_transcript_path` as `parent/agent_id`                                                                          | same; a null `agent_transcript_path` is a reported gap     | forwarded `parentID` marks a child session                           |
+3. Remove `session_sources` from the service JSON, or `sessionSources` from
+   `services.ichnora` in NixOS. Remove `--collect` and `--recall` from enrollment
+   scripts, and stop scheduled `ichnora import` or `ichnora reconcile` calls.
+   Remove old `policy --harness` checks; `policy PATH` still checks ordinary
+   project evidence files. The service rejects a configuration that still
+   contains `session_sources` or the transcript limits `ingest_bytes_per_call`,
+   `line_bytes`, `event_text_bytes` or `turn_text_bytes`. Update the service,
+   CLI and MCP bridge together: the socket now uses `ichnora/2` at `/v2/<op>`.
+   Restart the service with the updated configuration.
+4. [Register or reconnect the updated stdio MCP bridge](operations.md#register-clients)
+   in the enrolled project or mapped worktree. Use `memory_status({})` to
+   check `result.scope` against the intended project and worktree before
+   looking up memory. For CLI-only use, run `ichnora status` from that directory.
 
-Status reports observed boundary counts per project; `status --detail` (MCP
-`detail: true`) adds the declared matrix.
+Start a fresh conversation if previously injected context should not be
+carried forward.
 
-OpenCode forwards messages in order, using at most 200 messages and 512 KiB of
-escaped UTF-8 JSON per batch. A callback sends at most four batches within a
-three-second total deadline. Remaining versions stay in the plugin's pending
-queue even if a later callback compacts or replaces the message list. Only
-`accepted_messages` from a committed service response advances that queue;
-paused, skipped, failed and timed-out calls retain their pending messages.
-Messages over 64 KiB are replaced with explicit omission markers. The service
-reports committed `oversized_messages` and `malformed_messages` coverage counts
-under OpenCode's observed boundaries; retries do not inflate these counts.
+## Shared retrieval across harnesses
 
-## Hook registration
+[The agent workflow](../README.md#agent-workflow) shows the equivalent MCP and
+CLI commands for context, search, evidence, capture, checkpoints and explicit
+resume. None of them needs a native session ID. Use `memory_context`
+explicitly in an enrolled worktree in any MCP client; `ichnora context` returns
+the same compact result. Neither call selects or resumes a task.
 
-Register command hooks explicitly in the harness's own configuration. For
-Claude Code or Codex, use `ichnora hook claude` or `ichnora hook codex` for
-`SessionStart`, `PreCompact`, `PostCompact`, `SubagentStop`, `Stop` and
-`SessionEnd`. Supply the agent socket via `--socket` or `ICHNORA_SOCKET`, and
-add `--no-context` unless Ichnora owns automatic recall. Preserve existing hooks
-when adding Ichnora's matcher group. The inspected Codex interface requires
-owner trust through its startup hook review before new config hooks run;
-the package does not automate approval.
-
-OpenCode loads the plugin from the installed `share/ichnora/opencode` directory
-using its inspected V2 `plugins` interface. It inherits `ICHNORA_SOCKET` and
-`ICHNORA_HOOK_CONTEXT` from the session environment; set the latter to `off`
-for capture-only operation. A source-tree plugin requires `ICHNORA_BIN` to name
-the built executable. Full service and client setup is in
-[Operations](operations.md#register-clients-and-hooks-explicitly).
-
-## Shared retrieval and automatic recall
-
-Use `memory_context` explicitly in an enrolled worktree in any MCP client.
-When changing worktrees, reconnect the bridge from the new directory, confirm
+When changing worktrees, start the bridge from the new directory, confirm
 `memory_status` reports that worktree, then call `memory_context`. A shell
-changing directory does not move an existing bridge. The same compact result
-is available via `ichnora context`; neither call selects or resumes a task.
+changing directory does not move an existing bridge. A resumed session (for
+example `codex exec resume`) or a directory change inside a running session
+also keeps the bridge of the original directory, so start a new session there.
 
-Automatic recall stays opt-in. Choose one automatic recall owner per harness
-session. If native memory or another integration owns it, use capture-only
-settings for Ichnora. When a resume or compaction boundary has a task the
-session already selected explicitly, the hook uses the same scoped context
-selection and budgeted JSON as the MCP and CLI operations. An unchanged
-compact preview is not re-injected while the service remembers its delivery.
-An unbound startup has no task signal and only offers the open-task index.
+## Stored evidence
 
-## Known limits
-
-- Subagents of Claude Code and Codex share the parent's MCP bridge and
-  environment, so a checkpoint they write through MCP is attributed to the
-  parent session. Their transcript events stay attributed to the child session.
-- Codex rollout lines have no native event IDs; identities are digests of the
-  raw line, so byte-identical lines in one session collapse into one event.
-- Hidden reasoning, tool arguments and tool outputs are never stored; only the
-  tool name, call ID, outcome and literal command name are.
-- OpenCode message identities include the digest of the observed message
-  version. In-place streaming updates therefore become separate historical
-  source versions, while byte-identical retries remain idempotent. Earlier
-  versions remain historical evidence, not assertions of current state.
-  Replays from adapter version 1 reuse existing source records when content
-  and verified project/worktree attribution match. Changing attribution or
-  permitted content remains capturable after the upgrade.
-  The pending queue is process-local: restarting the plugin can only replay
-  versions still available in OpenCode's next message list.
-- Ichnora can stop re-injecting context; it cannot remove text already in a
-  running conversation. Context refresh happens only at the boundaries above;
-  otherwise a fresh conversation is needed.
-- `TestOpenCodePluginInEmbeddedRuntime` runs the plugin in OpenCode's embedded
-  runtime (`BUN_BE_BUN=1`) with a stand-in plugin context against the real
-  service. This does not establish compatibility with OpenCode's actual
-  plugin loader, `session.get` result shape or plain strings in `system`.
-  The plugin suppresses failed calls and incompatible context injection.
-- Hook scope comes from the hook process's working directory, which the
-  harnesses are expected to set to the session directory. Synthetic fixture
-  coverage does not establish that a live harness sets it correctly.
-- No end-to-end live harness coverage is claimed here. Check installed
-  versions and native registration before opting into collection or recall.
+The upgrade is not a deletion: stored sessions, events and turns keep their
+IDs, provenance and claim references. They remain subject to the same project
+scope and [retention rules](operations.md#retention). A stored transcript
+excerpt is historical evidence, not proof of the current state. Multiple
+versions of one OpenCode message do not add independent corroboration. The
+service no longer opens native transcript files, and removing adapter
+registrations does not delete those files.

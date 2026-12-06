@@ -25,10 +25,7 @@ buildGoModule {
     "-w"
     "-X main.version=${version}"
   ];
-  # The OpenCode adapter is executed by OpenCode's own runtime; it only
-  # forwards messages to `ichnora hook opencode`.
   postInstall = ''
-    install -Dm0644 adapters/opencode/index.js "$out/share/ichnora/opencode/index.js"
     install -Dm0644 -t "$out/share/doc/ichnora" LICENSE THIRD_PARTY_NOTICES.txt
     install -Dm0644 -t "$out/share/doc/ichnora/LICENSES" LICENSES/*.txt
   '';

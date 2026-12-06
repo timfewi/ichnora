@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,15 +11,12 @@ import (
 	"github.com/timfewi/ichnora/internal/contract"
 )
 
-// Deletion removes dependent projections, survives replay and re-enrollment,
+// Deletion removes dependent projections, survives re-enrollment,
 // and backup/restore preserves scope, provenance and acknowledged records.
-func TestRetentionTombstonesBackupAndRestore(t *testing.T) {
+func TestRetentionBackupAndRestore(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
-	session := "claude-ret"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "p", session+".jsonl"), session, e.alpha)
-	stop := map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": transcript, "cwd": e.alpha}
-	e.hook(e.alpha, "claude", stop)
+	project := e.enroll(e.alpha)
+	sessID, _, _ := e.seedStoredTurn(project, "retention", "", "Cache invalidation fix")
 	src := e.search(e.alpha, "cache invalidation fix")
 	if len(src.Items) == 0 {
 		t.Fatal("transcript not ingested")
@@ -28,7 +24,6 @@ func TestRetentionTombstonesBackupAndRestore(t *testing.T) {
 	obs := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Planning turn asked for cache invalidation",
 		Support: []contract.Ref{{Kind: "turn", Ref: src.Items[0].ID}}})[0]
 	keep := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Keep UTC timestamps"})[0]
-	sessID := "ses_" + strings.TrimPrefix(readSessionID(t, e, src.Items[0].ID), "ses_")
 
 	r := e.must(e.root, "", "retention", "preview", "--selector", "session", "--target", sessID)
 	var preview struct {
@@ -51,17 +46,10 @@ func TestRetentionTombstonesBackupAndRestore(t *testing.T) {
 	if it := find(e.search(e.alpha, "planning turn", "--view", "all").Items, obs); it == nil || it.Status != "unsupported" {
 		t.Fatalf("dependent claim must lose its support: %+v", it)
 	}
-	// Replay of the deleted session and re-enrollment do not resurrect it.
-	e.hook(e.alpha, "claude", stop)
 	e.must(e.root, "", "withdraw", "alpha")
-	e.enroll(e.alpha, "--collect")
-	e.hook(e.alpha, "claude", stop)
+	e.enroll(e.alpha)
 	if out := e.search(e.alpha, "cache invalidation fix"); out.Totals.Sources != 0 {
-		t.Fatalf("tombstoned session was re-imported: %+v", out.Items)
-	}
-	r = e.must(e.root, "", "import", "preview", "--harness", "claude", transcript)
-	if !strings.Contains(r.Raw, "tombstone") {
-		t.Fatalf("historical import must respect the tombstone: %s", r.Raw)
+		t.Fatalf("deleted session survived re-enrollment: %+v", out.Items)
 	}
 
 	// Backups stay outside workspaces; restore preserves acknowledged records.
@@ -94,59 +82,27 @@ func TestRetentionTombstonesBackupAndRestore(t *testing.T) {
 	}
 }
 
-func readSessionID(t *testing.T, e *testEnv, turn string) string {
-	t.Helper()
-	r := e.must(e.alpha, "", "read", turn)
-	var rd contract.ReadResult
-	r.into(t, &rd)
-	var data struct {
-		Session string `json:"session"`
-	}
-	json.Unmarshal(rd.Records[0].Data, &data)
-	return data.Session
-}
-
-// Crash/restart keeps acknowledged checkpoints and cursors; storage limits
-// pause ingestion instead of dropping acknowledged work.
+// Restart keeps acknowledged checkpoints; exhausted storage refuses writes.
 func TestRestartAndStorageBackpressure(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
+	e.enroll(e.alpha)
 	r := e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{NextAction: "continue after restart"}), "task", "create", "--title", "Durable task", "--checkpoint-stdin")
 	var task contract.TaskResult
 	r.into(t, &task)
-	session := "codex-restart"
-	rollout := e.fixture("codex-rollout.jsonl", filepath.Join(e.codexRoot, "r.jsonl"), session, e.alpha)
-	e.hook(e.alpha, "codex", map[string]any{"hook_event_name": "Stop", "session_id": session, "transcript_path": rollout, "cwd": e.alpha})
-	events := count(e.must(e.alpha, "", "status").Raw, "events")
-	// Simulated crash: stop without SessionEnd, append, restart, reconcile.
 	e.stop()
-	f, _ := os.OpenFile(rollout, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"timestamp":"2026-10-19T09:30:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Written while the service was down."}]}}` + "\n")
-	f.Close()
 	e.start()
 	r = e.must(e.alpha, "", "resume", task.Task.ID)
 	if !strings.Contains(r.Raw, "continue after restart") {
 		t.Fatalf("acknowledged checkpoint lost across restart: %s", r.Raw)
 	}
-	e.must(e.root, "", "reconcile")
-	if got := count(e.must(e.alpha, "", "status").Raw, "events"); got != events+1 {
-		t.Fatalf("reconcile after restart: events %d → %d, want +1", events, got)
-	}
-
-	// A tiny storage limit pauses ingestion and refuses captures explicitly.
 	e.stop()
 	e.cfg.Limits.MaxDBBytes, e.cfg.Limits.CaptureReserve = 1, 1
 	e.start()
-	out := e.hook(e.alpha, "codex", map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": session,
-		"transcript_path": rollout, "cwd": e.alpha, "model": "m", "permission_mode": "default"})
-	if !strings.Contains(out, "paused") {
-		t.Fatalf("hook must report paused ingestion: %s", out)
-	}
 	if r := e.cli(e.alpha, capture(t, contract.ClaimInput{Kind: "note", Title: "over limit"}), "capture"); r.errCode() != contract.CodeStorageFull || r.Code != 6 {
 		t.Fatalf("capture over the limit must be storage_full: %s", r.Raw)
 	}
-	if !strings.Contains(e.must(e.alpha, "", "status").Raw, "ingestion paused") {
-		t.Fatal("status must show the pause")
+	if !strings.Contains(e.must(e.alpha, "", "status").Raw, `"write_limit_bytes":2`) {
+		t.Fatal("status must show the configured write limit")
 	}
 }
 
@@ -193,7 +149,7 @@ func TestEnvironmentEpochRevalidation(t *testing.T) {
 }
 
 // Discovery offers candidates without reading them; excluded, nested,
-// unmapped and symlinked paths and foreign transcripts are not ingested.
+// unmapped and symlinked paths cannot grant evidence access.
 func TestEnrollmentAndSourceBoundaries(t *testing.T) {
 	e := newEnv(t, nil)
 	gamma := filepath.Join(e.ws, "gamma")
@@ -237,7 +193,7 @@ func TestEnrollmentAndSourceBoundaries(t *testing.T) {
 			t.Fatalf("enroll %s must be denied: %s", bad, r.Raw)
 		}
 	}
-	e.enroll(e.alpha, "--collect")
+	e.enroll(e.alpha)
 	for path, want := range map[string]string{
 		filepath.Join(e.alpha, "node_modules", "x.js"): "dependency tree",
 		filepath.Join(e.alpha, ".env"):                 "credential store",
@@ -256,34 +212,10 @@ func TestEnrollmentAndSourceBoundaries(t *testing.T) {
 			t.Fatalf("file reference %s must be denied: %s", ref, r.Raw)
 		}
 	}
-	// Hooks from a nested repository, an unmapped worktree or an unenrolled
-	// project record nothing, even with a transcript inside a session root.
-	foreign := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "other", "foreign.jsonl"), "foreign", gamma)
 	for _, dir := range []string{nested, worktree, gamma} {
-		out := e.hook(dir, "claude", map[string]any{"hook_event_name": "Stop", "session_id": "foreign", "transcript_path": foreign, "cwd": dir})
-		if out != "" {
-			t.Fatalf("hook from %s produced output %q", dir, out)
+		if r := e.cli(dir, "", "search", "cache invalidation"); r.errCode() != contract.CodeOutOfScope {
+			t.Fatalf("search from %s must have no scope: %s", dir, r.Raw)
 		}
-	}
-	if count(e.must(e.alpha, "", "status").Raw, "sessions") != 0 {
-		t.Fatal("an unrelated session was recorded")
-	}
-	// A transcript outside the session roots or behind a symlink is denied.
-	outside := e.fixture("claude-transcript.jsonl", filepath.Join(e.root, "elsewhere.jsonl"), "s-out", e.alpha)
-	linked := filepath.Join(e.claudeRoot, "linked.jsonl")
-	os.Symlink(outside, linked)
-	for _, path := range []string{outside, linked, filepath.Join(e.claudeRoot, "..", "elsewhere.jsonl")} {
-		r := e.must(e.root, "", "policy", path, "--harness", "claude")
-		if strings.Contains(r.Raw, `"allowed":true`) {
-			t.Fatalf("transcript %s must be denied: %s", path, r.Raw)
-		}
-		out := e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": "s-out", "transcript_path": path, "cwd": e.alpha})
-		if !strings.Contains(out, "not recorded") && out != "" {
-			t.Fatalf("unexpected hook output %q", out)
-		}
-	}
-	if strings.Contains(e.must(e.alpha, "", "search", "cache invalidation").Raw, `"kind":"turn"`) {
-		t.Fatal("a denied transcript was ingested")
 	}
 	// Mapping the worktree explicitly makes it part of alpha's scope.
 	e.must(e.root, "", "enroll", worktree, "--worktree-of", "alpha")

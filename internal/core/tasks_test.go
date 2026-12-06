@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/store"
 )
 
-func TestListTasksScopeOrderAndHookLimit(t *testing.T) {
+func TestListTasksScopeOrderAndLimit(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "db.sqlite"), store.Options{})
 	if err != nil {
@@ -67,25 +66,5 @@ func TestListTasksScopeOrderAndHookLimit(t *testing.T) {
 	}
 	if _, ok, err := c.loadTask(ctx, st.Read(), s, "tsk_foreign"); err != nil || ok {
 		t.Fatalf("foreign task visible: %t, %v", ok, err)
-	}
-
-	hook, err := c.hookTaskIndex(ctx, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var listed []string
-	for line := range strings.SplitSeq(hook, "\n") {
-		if task, ok := strings.CutPrefix(line, "- "); ok {
-			id, _, _ := strings.Cut(task, " ")
-			listed = append(listed, id)
-		}
-	}
-	if len(listed) != 8 {
-		t.Fatalf("hook should show eight open tasks: %s", hook)
-	}
-	for i, id := range listed {
-		if id != want[i].ID {
-			t.Fatalf("hook task %d: got %s, want %s", i, id, want[i].ID)
-		}
 	}
 }

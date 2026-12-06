@@ -27,23 +27,18 @@ type Limits struct {
 	CaptureReserve    int64 `json:"capture_reserve_bytes,omitempty"`
 	QueueDepth        int   `json:"queue_depth,omitempty"`
 	Readers           int   `json:"readers,omitempty"`
-	IngestBytes       int64 `json:"ingest_bytes_per_call,omitempty"`
-	LineBytes         int   `json:"line_bytes,omitempty"`
-	EventTextBytes    int   `json:"event_text_bytes,omitempty"`
-	TurnTextBytes     int   `json:"turn_text_bytes,omitempty"`
 	ToolTimeoutMillis int   `json:"tool_timeout_ms,omitempty"`
 	ToolOutputBytes   int   `json:"tool_output_bytes,omitempty"`
 }
 
 // Config is the service configuration.
 type Config struct {
-	PruneMissingProjects bool                `json:"prune_missing_projects,omitempty"`
-	StateDir             string              `json:"state_dir,omitempty"`
-	AgentSocket          string              `json:"agent_socket,omitempty"`
-	AdminSocket          string              `json:"admin_socket,omitempty"`
-	ReadOnlyWorktree     string              `json:"read_only_worktree,omitempty"`
-	WorkspaceRoots       []string            `json:"workspace_roots"`
-	SessionSources       map[string][]string `json:"session_sources"`
+	PruneMissingProjects bool     `json:"prune_missing_projects,omitempty"`
+	StateDir             string   `json:"state_dir,omitempty"`
+	AgentSocket          string   `json:"agent_socket,omitempty"`
+	AdminSocket          string   `json:"admin_socket,omitempty"`
+	ReadOnlyWorktree     string   `json:"read_only_worktree,omitempty"`
+	WorkspaceRoots       []string `json:"workspace_roots"`
 	// EnvironmentDescriptor is an optional host-generated JSON file.
 	EnvironmentDescriptor string `json:"environment_descriptor,omitempty"`
 	Tools                 Tools  `json:"tools"`
@@ -51,7 +46,7 @@ type Config struct {
 }
 
 // Load reads a configuration file strictly. A missing file yields defaults
-// with no workspace or session roots, so nothing can be enrolled or ingested.
+// with no workspace roots, so nothing can be enrolled.
 func Load(path string) (Config, error) {
 	var c Config
 	if path != "" {
@@ -90,17 +85,10 @@ func (c Config) WithDefaults() (Config, error) {
 	setDefault(&l.CaptureReserve, 32<<20)
 	setDefault(&l.QueueDepth, 64)
 	setDefault(&l.Readers, 4)
-	setDefault(&l.IngestBytes, 4<<20)
-	setDefault(&l.LineBytes, 1<<20)
-	setDefault(&l.EventTextBytes, 4096)
-	setDefault(&l.TurnTextBytes, 16384)
 	setDefault(&l.ToolTimeoutMillis, 5000)
 	setDefault(&l.ToolOutputBytes, 256<<10)
 	paths := append([]string{c.StateDir, c.AgentSocket, c.AdminSocket, c.ReadOnlyWorktree, c.EnvironmentDescriptor,
 		c.Tools.Tabula, c.Tools.AgentEvidence, c.Tools.ASTIndex, c.Tools.ASTRoot}, c.WorkspaceRoots...)
-	for _, roots := range c.SessionSources {
-		paths = append(paths, roots...)
-	}
 	for _, p := range paths {
 		if p != "" && !filepath.IsAbs(p) {
 			return c, errors.New("configuration paths must be absolute")
@@ -109,8 +97,8 @@ func (c Config) WithDefaults() (Config, error) {
 	if c.AgentSocket == "" || c.AdminSocket == "" {
 		return c, errors.New("agent_socket and admin_socket are required when XDG_RUNTIME_DIR is unset")
 	}
-	if c.ReadOnlyWorktree != "" && (len(c.SessionSources) > 0 || c.PruneMissingProjects || c.Tools != (Tools{})) {
-		return c, errors.New("read_only_worktree cannot use session sources, missing-project pruning or evidence tools")
+	if c.ReadOnlyWorktree != "" && (c.PruneMissingProjects || c.Tools != (Tools{})) {
+		return c, errors.New("read_only_worktree cannot use missing-project pruning or evidence tools")
 	}
 	return c, nil
 }

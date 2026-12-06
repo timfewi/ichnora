@@ -18,7 +18,7 @@ func connect(t *testing.T) (*mcp.ClientSession, map[string]*jsonschema.Resolved)
 	t.Helper()
 	ctx := t.Context()
 	st, ct := mcp.NewInMemoryTransports()
-	s := Server("test", server.Client{}, func() *contract.SessionHint { return nil })
+	s := Server("test", server.Client{})
 	ss, err := s.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)

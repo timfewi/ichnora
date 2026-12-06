@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -72,9 +71,9 @@ func (p *serviceProcess) kill(t *testing.T) {
 	p.wait = true
 }
 
-func TestSIGKILLPreservesAcknowledgedMemoryAndTranscriptCursor(t *testing.T) {
+func TestSIGKILLPreservesAcknowledgedMemory(t *testing.T) {
 	e := newEnv(t, nil)
-	e.enroll(e.alpha, "--collect")
+	e.enroll(e.alpha)
 	e.stop()
 	p := startServiceProcess(t, e)
 	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Acknowledged before SIGKILL"})[0]
@@ -82,11 +81,6 @@ func TestSIGKILLPreservesAcknowledgedMemoryAndTranscriptCursor(t *testing.T) {
 		"task", "create", "--title", "Crash durable task", "--checkpoint-stdin")
 	var task contract.TaskResult
 	r.into(t, &task)
-	session := "actual-crash"
-	transcript := e.fixture("claude-transcript.jsonl", filepath.Join(e.claudeRoot, "crash.jsonl"), session, e.alpha)
-	e.hook(e.alpha, "claude", map[string]any{"hook_event_name": "Stop", "session_id": session,
-		"transcript_path": transcript, "cwd": e.alpha})
-	events := count(e.must(e.alpha, "", "status").Raw, "events")
 	if wal, err := os.Stat(filepath.Join(e.state, dbName) + "-wal"); err != nil || wal.Size() == 0 {
 		t.Fatalf("test must crash with committed WAL records: %v", err)
 	}
@@ -97,20 +91,5 @@ func TestSIGKILLPreservesAcknowledgedMemoryAndTranscriptCursor(t *testing.T) {
 	}
 	if got := e.must(e.alpha, "", "resume", task.Task.ID); !strings.Contains(got.Raw, "continue after SIGKILL") {
 		t.Fatal("acknowledged checkpoint lost after SIGKILL")
-	}
-	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := fmt.Sprintf(`{"type":"user","uuid":"post-crash","sessionId":%q,"cwd":%q,"message":{"content":"After actual SIGKILL"}}`, session, e.alpha)
-	if _, err := fmt.Fprintln(f, line); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	e.must(e.root, "", "reconcile")
-	if got := count(e.must(e.alpha, "", "status").Raw, "events"); got != events+1 {
-		t.Fatalf("crash recovery lost or replayed cursor events: got %d, want %d", got, events+1)
 	}
 }
