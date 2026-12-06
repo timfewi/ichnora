@@ -97,10 +97,13 @@ Roles: R = reader, C = capture, A = admin.
 The MCP tools describe these fields in their input schemas and advertise the
 accepted values of `view`, `kinds`, claim `kind` and `status`, reference
 `kind`, update `status`, task `action` and `to`, verification `outcome` and the
-improvement `action`. Another value produces an MCP tool validation error
-before the bridge contacts the service; an optional field may still be sent
-empty. Socket clients receive `invalid_request`. The bridge fills in the
-`session` attribution hint itself, so no MCP schema advertises it.
+improvement `action`. Omit optional enum fields when not supplying a value.
+An explicit empty string or another unlisted value produces an MCP tool
+validation error before the bridge contacts the service. This does not change
+socket validation: an empty `view` defaults to `working`, and an empty claim
+`status` defaults to `observed`. Socket clients receive `invalid_request` for
+values the service rejects. The bridge fills in the `session` attribution
+hint itself, so no MCP schema advertises it.
 
 For `hook`, `no_context: true` skips recall without changing scope checks or
 collection. Omitting it or setting it to `false` keeps the event's usual recall
