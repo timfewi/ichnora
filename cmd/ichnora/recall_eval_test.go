@@ -56,17 +56,8 @@ func setupRecall(t *testing.T, claims []recallClaim) (*mcp.ClientSession, map[st
 		}
 	}
 	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, err := srv.Connect(t.Context(), st, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ss.Close() })
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "paired-recall", Version: "1"}, nil).Connect(t.Context(), ct, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cs.Close() })
+	cs, closeSession := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "paired-recall", Version: "1"})
+	t.Cleanup(closeSession)
 	var status struct {
 		Scope *contract.ScopeInfo `json:"scope"`
 	}
