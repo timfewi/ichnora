@@ -42,8 +42,12 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	if err != nil {
 		return ranked{}, err
 	}
+	visible, err := projectRefs(ctx, q, s, refs)
+	if err != nil {
+		return ranked{}, err
+	}
 	cl.Lineage = lineageOf(cl.ID, roots)
-	return rankEvaluatedClaim(cl, req, terms, s, refs, v, conflicts, len(roots), now), nil
+	return rankEvaluatedClaim(cl, req, terms, s, visible, v, conflicts, len(roots), now), nil
 }
 
 // rankEvaluatedClaim scores already-evaluated data without database, filesystem

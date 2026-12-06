@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -106,4 +107,36 @@ func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
 	check(true)
 	e.must(e.root, "", "revoke", sharedGrant.ID)
 	check(false)
+}
+
+func TestSearchDeduplicatesUsingOnlyVisibleReferences(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	recipient := e.enroll(e.beta)
+	writeFile(t, filepath.Join(e.beta, "manual.txt"), "retry once")
+	manual := contract.Ref{Kind: "file", Path: "manual.txt"}
+	sources := e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "First owner decision"},
+		contract.ClaimInput{Kind: "decision", Title: "Second owner decision"})
+	var grants []string
+	for _, source := range sources {
+		var grant struct {
+			ID string `json:"id"`
+		}
+		e.must(e.root, "", "share", source, "--to", recipient).into(t, &grant)
+		grants = append(grants, grant.ID)
+		e.captureIDs(e.beta, contract.ClaimInput{
+			Kind: "observation", Title: "Retry once", Depends: []contract.Ref{manual},
+			Support: []contract.Ref{manual, {Kind: "claim", Ref: source}},
+		})
+	}
+	if got := len(e.search(e.beta, "retry once").Items); got != 2 {
+		t.Fatalf("distinct visible sources should keep both items, got %d", got)
+	}
+	for _, grant := range grants {
+		e.must(e.root, "", "revoke", grant)
+	}
+	if got := len(e.search(e.beta, "retry once").Items); got != 1 {
+		t.Fatalf("revoked sources should not distinguish otherwise identical items, got %d", got)
+	}
 }
