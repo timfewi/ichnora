@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -62,13 +63,21 @@ func prepareState(cfg config.Config) (string, *os.File, error) {
 	if err := os.Chmod(resolved, 0o700); err != nil {
 		return "", nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(resolved, "lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := os.OpenFile(filepath.Join(resolved, "lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return "", nil, err
 	}
+	st, err := lock.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		lock.Close()
+		return "", nil, errors.New("state lock is not a regular file")
+	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		lock.Close()
-		return "", nil, errors.New("the state directory is locked by a running service or maintenance command")
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return "", nil, errors.New("the state directory is locked by a running service or maintenance command")
+		}
+		return "", nil, fmt.Errorf("cannot lock the state directory: %w", err)
 	}
 	return resolved, lock, nil
 }
@@ -92,12 +101,27 @@ func serve(configPath string, stderr io.Writer) int {
 // runService owns the state lock, database and sockets until ctx ends.
 // ready, if set, is closed once both sockets accept connections.
 func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready chan<- struct{}) error {
+	prototype := cfg.ReadOnlyWorktree != ""
+	if runtime.GOOS == "darwin" && !prototype {
+		return errors.New("macOS requires read_only_worktree in the service configuration")
+	}
 	stateDir, lock, err := prepareState(cfg)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
 	cfg.StateDir = stateDir
+	var binding *server.WorktreeBinding
+	agentRoles := []contract.Role{contract.RoleReader, contract.RoleCapture}
+	if prototype {
+		pol := policy.New(cfg.WorkspaceRoots, nil, cfg.StateDir)
+		binding, err = server.BindWorktree(pol, cfg.ReadOnlyWorktree)
+		if err != nil {
+			return err
+		}
+		defer binding.Close()
+		agentRoles = []contract.Role{contract.RoleReader}
+	}
 	if err := checkRestoreState(cfg.StateDir); err != nil {
 		return err
 	}
@@ -124,20 +148,21 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	cleanup()
 	srv := server.New(c, log)
 	errs := make(chan error, 2)
-	for _, l := range []struct {
-		path  string
-		roles []contract.Role
-	}{
-		{cfg.AgentSocket, []contract.Role{contract.RoleReader, contract.RoleCapture}},
-		{cfg.AdminSocket, []contract.Role{contract.RoleReader, contract.RoleCapture, contract.RoleAdmin}},
-	} {
-		ln, err := server.Listen(l.path)
-		if err != nil {
-			srv.Shutdown(context.Background())
-			return fmt.Errorf("socket %s unavailable: %w", l.path, err)
-		}
-		go func(roles []contract.Role) { errs <- srv.Serve(ln, roles) }(l.roles)
+	agent, err := server.Listen(cfg.AgentSocket, prototype)
+	if err != nil {
+		return fmt.Errorf("agent socket unavailable: %w", err)
 	}
+	defer agent.Close()
+	admin, err := server.Listen(cfg.AdminSocket, prototype)
+	if err != nil {
+		return fmt.Errorf("admin socket unavailable: %w", err)
+	}
+	defer admin.Close()
+	go func() { errs <- srv.Serve(agent, agentRoles, binding, prototype) }()
+	go func() {
+		roles := []contract.Role{contract.RoleReader, contract.RoleCapture, contract.RoleAdmin}
+		errs <- srv.Serve(admin, roles, nil, prototype)
+	}()
 	log.Info("serving", "version", version, "contract", contract.Version, "sqlite", st.SQLiteVersion(ctx),
 		"agent_socket", cfg.AgentSocket, "admin_socket", cfg.AdminSocket)
 	if ready != nil {

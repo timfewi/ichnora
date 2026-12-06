@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -26,7 +25,10 @@ Scope comes from the working directory of the CLI or bridge. If result.scope is
 missing or does not match the intended project and worktree, use the checkout
 instead of reading or writing memory.
 
-Use ichnora search QUERY (memory_search) for a short index of relevant IDs.
+Use ichnora context QUERY (memory_context) for a compact preview. Pass --task
+TASK_ID (MCP: task_id) to preview an explicitly selected task without resuming it.
+If result.context is absent, there is no memory block to use.
+Use ichnora search QUERY (memory_search) to explore more results.
 Use ichnora read ID (memory_read) for details. Before relying on a claim, use
 ichnora evidence CLAIM_ID (memory_evidence) to check its support and dependencies
 against current sources. A search hit, lead or historical record is not proof.
@@ -66,13 +68,9 @@ func allow(s *jsonschema.Schema, values ...string) {
 	}
 }
 
-// enum does the same for a named property. An optional property also accepts
-// the empty string, which the service reads as omitted.
+// enum advertises accepted values for a property; optional fields can be omitted.
 func enum(parent *jsonschema.Schema, name string, values ...string) {
 	allow(parent.Properties[name], values...)
-	if !slices.Contains(parent.Required, name) {
-		allow(parent.Properties[name], "")
-	}
 }
 
 // clientSet removes properties the bridge fills in itself, so agents neither
@@ -86,8 +84,12 @@ func searchSchema() *jsonschema.Schema {
 	s := clientSet(schema[contract.SearchRequest]())
 	enum(s, "view", "working", "history", "all", "review")
 	allow(s.Properties["kinds"].Items, "observation", "decision", "summary", "note", "source")
+	return withBudget(s, contract.DefaultBudget)
+}
+
+func withBudget(s *jsonschema.Schema, defaultBytes int) *jsonschema.Schema {
 	budget := s.Properties["max_bytes"]
-	budget.Default = json.RawMessage(strconv.Itoa(contract.DefaultBudget))
+	budget.Default = json.RawMessage(strconv.Itoa(defaultBytes))
 	budget.AnyOf = []*jsonschema.Schema{
 		{Minimum: new(float64(contract.MinBudget)), Maximum: new(float64(contract.MaxBudget))},
 		{Enum: []any{0}},
@@ -137,6 +139,11 @@ func Server(version string, client server.Client, hint func() *contract.SessionH
 		res.Content = []mcp.Content{&mcp.TextContent{Text: string(out)}}
 		return res, nil, nil
 	}
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget),
+		Description: "Get a few applicable claims or preview an explicit task without resuming it. Check memory_status({}) if scope is unknown. No context block if nothing useful applies; read or verify a claim by ID."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ContextRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, "context", in)
+		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_search", InputSchema: searchSchema(), Description: fmt.Sprintf(
 		"Search the enrolled project of this MCP bridge. Check memory_status({}) if scope is unknown. Omit max_bytes for the %d-byte default, or request %d to %d bytes. Returns stable IDs, previews, applicability, provenance and omissions.",
 		contract.DefaultBudget, contract.MinBudget, contract.MaxBudget)},

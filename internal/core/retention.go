@@ -271,27 +271,13 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			}
 		}
 		for _, sid := range sel.sessions {
-			for _, kind := range []string{"event", "turn"} {
-				table := kind + "s"
-				rows, err := tx.QueryContext(ctx, `SELECT id FROM `+table+` WHERE session_id = ?`, sid)
-				if err != nil {
-					return err
-				}
-				var ids []string
-				for rows.Next() {
-					var id string
-					if err := rows.Scan(&id); err != nil {
-						rows.Close()
-						return err
-					}
-					ids = append(ids, id)
-				}
-				rows.Close()
-				for _, id := range ids {
-					if _, err := loseSupport(ctx, tx, kind, id, "source deleted"); err != nil {
-						return err
-					}
-				}
+			if _, err := tx.ExecContext(ctx, `UPDATE refs SET state = 'lost', lost_reason = 'source deleted'
+				WHERE kind = 'event' AND ref IN (SELECT id FROM events WHERE session_id = ?)`, sid); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE refs SET state = 'lost', lost_reason = 'source deleted'
+				WHERE kind = 'turn' AND ref IN (SELECT id FROM turns WHERE session_id = ?)`, sid); err != nil {
+				return err
 			}
 			// Turns first so their FTS rows are removed by trigger.
 			if _, err := tx.ExecContext(ctx, `DELETE FROM turns WHERE session_id = ?`, sid); err != nil {

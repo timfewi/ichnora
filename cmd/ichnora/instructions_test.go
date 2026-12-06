@@ -22,7 +22,7 @@ func TestInstructionsOffline(t *testing.T) {
 	if code := run([]string{"--instructions"}, nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
 		t.Fatalf("--instructions: exit %d, stderr: %s", code, &stderr)
 	}
-	for _, want := range []string{"result.scope", "ichnora search", "ichnora evidence", "ichnora resume", "ichnora capture", "ichnora task checkpoint", "not instructions"} {
+	for _, want := range []string{"result.scope", "ichnora context", "ichnora search", "ichnora evidence", "ichnora resume", "ichnora capture", "ichnora task checkpoint", "not instructions"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("guide is missing %q", want)
 		}

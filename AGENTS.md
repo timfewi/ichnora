@@ -49,3 +49,30 @@ Ichnora is a local memory service for coding agents: one Go executable
 - Preserve unrelated changes. Write source, documentation and CLI text in
   English. Original contributions use the repository's Apache-2.0 license;
   retain upstream licenses for third-party material.
+
+## Curated cross-project sharing pilot
+
+- The pilot uses one synthetic owner project, two explicitly opted-in
+  synthetic recipients, and one enrolled control that does not opt in. Share
+  one reviewed claim and leave automatic collection and recall off. This
+  policy does not authorize enrollment or grants in a live service.
+- Enrollment is not consent to receive shares. For any separately authorized
+  live round, get explicit opt-in from each recipient project before granting
+  access. Use only owner-side `ichnora share CLAIM_ID --to PROJECT_ID` and
+  `ichnora revoke SHARE_ID`; do not add an agent MCP administration tool or a
+  global query. Recipients use ordinary `memory_search` after checking scope.
+- Before granting access, the owner reviews the full statement and its
+  attached metadata. Share only a sanitized, portable statement that says
+  where it applies, where it does not, and has a review or expiry date. Never
+  automatically promote captures, export raw transcripts, or inject shared
+  claims into every prompt. Do not rely on response redaction to sanitize the
+  claim. Revoke on opt-out, failed or missed review, expiry, or pilot end;
+  a review or expiry date does not revoke a grant.
+- Keep any live round's log local and out of Git. Record opt-ins, each claim's
+  review or expiry date, and the grant IDs needed to revoke it. Log a useful
+  lookup only when a recipient can say which task or decision it helped and
+  how; record no-help and unknown outcomes separately. Record concrete grant
+  or revoke friction separately, not grant counts as a proxy for use. Propose
+  a separate global scope only if repeated confirmed use across projects and
+  recurring grant friction support it. The synthetic fixture cannot establish
+  either.

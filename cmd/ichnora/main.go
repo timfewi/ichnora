@@ -28,6 +28,7 @@ const stdinJSONLimit = 1 << 20
 const usage = `usage: ichnora <command> [flags] [args]
 
 Agent commands (agent socket):
+  context QUERY           compact read-only context (--task, --file, --question, --max-bytes)
   search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --since, --until, --limit, --cursor)
   read ID...              batch details
   evidence CLAIM_ID       validate support and dependencies (--lines)
@@ -185,6 +186,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return restore(c.config, pos[0], stdout, stderr)
+	case "context":
+		var req contract.ContextRequest
+		var files list
+		fs.StringVar(&req.TaskID, "task", "", "explicit task ID to preview without resuming")
+		fs.StringVar(&req.Question, "question", "", "optional fuller question for one local lookup")
+		fs.Var(&files, "file", "project-relative path to prioritize (repeatable)")
+		pos, ok := parse()
+		if !ok {
+			return 2
+		}
+		req.Query, req.Files, req.MaxBytes = strings.Join(pos, " "), files, c.maxBytes
+		return call(false, "context", req)
 	case "search":
 		var req contract.SearchRequest
 		var kinds, files list

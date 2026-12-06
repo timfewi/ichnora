@@ -60,6 +60,69 @@ messages directly rather than scanning a native transcript directory. Optional
 [`internal/config/config.go`](../internal/config/config.go); the default resource
 limits and protocol are in [Contract](contract.md).
 
+## macOS read-only prototype
+
+The standalone prototype uses one local SQLite/FTS5 service and separate agent
+and operator Unix sockets, with no listener on the network. The Linux flake and
+NixOS module remain Linux-only. Native build and runtime verification are
+required before treating this as supported on macOS.
+
+Use a current macOS SDK and Clang (Xcode Command Line Tools), a native Go
+matching `go.mod`, and a native SQLite library built with FTS5. For example,
+with an already-installed Homebrew SQLite, `brew --prefix sqlite` identifies the
+installation to substitute for `SQLITE_PREFIX` below. Apple's default SQLite
+is not assumed to have FTS5. Run the following in a native macOS terminal or on
+a native `macos-*` Actions runner, with an absolute `SQLITE_PREFIX`:
+
+```sh
+export GOTOOLCHAIN=local CGO_ENABLED=1 CC=clang
+export CGO_CFLAGS="-I$SQLITE_PREFIX/include"
+export CGO_LDFLAGS="-L$SQLITE_PREFIX/lib -Wl,-rpath,$SQLITE_PREFIX/lib"
+
+# Build evidence: record the OS/architecture, SDK, Go and linked SQLite.
+sw_vers
+uname -m
+xcrun --show-sdk-version
+go version
+go build -tags libsqlite3 -o "$TMPDIR/ichnora" ./cmd/ichnora
+otool -L "$TMPDIR/ichnora"
+
+# Runtime evidence: run the synthetic service, CLI and stdio bridge scenario.
+go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1 -v
+```
+
+To set up a standalone synthetic instance manually, use the configuration
+above with `read_only_worktree` set to the absolute path of one existing
+worktree (e.g. `/Users/alice/code/alpha` under the configured workspace root).
+Keep both socket parent directories private, mode 0700, and their paths short
+(macOS Unix socket paths have a 103-byte limit). Do not configure transcript
+roots, missing-project pruning or external evidence tools. Start `serve` as the
+same non-root user as the CLI and bridge. Use `ichnora enroll --config CONFIG
+WORKTREE` from the operator terminal and record its `id` and `roots[].worktree`
+for the selected path. Before enrollment there is no agent scope. The operator
+can seed a synthetic file-backed claim by running `ichnora capture --socket
+ADMIN_SOCKET` from its enrolled worktree. Hooks and historical ingestion are
+unavailable on both sockets. The agent socket permits status, search, read,
+evidence and resume, not writes or administration. Keep the admin socket out
+of agent configuration; the roles do not isolate processes running as the same
+user.
+
+Launch `ichnora mcp --socket AGENT_SOCKET` from the bound worktree. Before any
+lookup, call `memory_status({})`; compare `result.scope.project_id` and
+`result.scope.worktree` with the enrollment, or use `ichnora status --socket
+AGENT_SOCKET` from the same directory. The server requires both the bound root
+and a matching enrolled worktree for the kernel-observed client directory. An
+argument or environment variable with a path cannot authorize another scope.
+
+When changing worktrees, disconnect the old MCP bridge. Stop the service and
+change `read_only_worktree` in operator configuration, then restart it (one
+state directory is locked by one service at a time). Start a new MCP bridge
+with its process working directory inside the newly selected worktree and
+repeat the status check. A missing scope, mismatched ID or refusal means use the
+checkout instead. Even another worktree mapped to the same project cannot use
+the old binding. A replaced worktree directory requires a service restart and
+operator recheck. Existing project-level claim and sharing rules are unchanged.
+
 ## Cleanup of removed projects
 
 Optional `prune_missing_projects: true` enables service-owned cleanup at startup

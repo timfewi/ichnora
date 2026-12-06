@@ -181,17 +181,8 @@ func TestRevocationRolesAndMCPParity(t *testing.T) {
 	call := func(role, tool string, args any) contract.Response {
 		t.Helper()
 		srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket, Role: role}, func() *contract.SessionHint { return nil })
-		st, ct := mcp.NewInMemoryTransports()
-		ss, err := srv.Connect(ctx, st, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer ss.Close()
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, ct, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer cs.Close()
+		cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
+		defer closeSession()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil {
 			t.Fatal(err)
@@ -322,6 +313,58 @@ func TestBudgetsAcrossOperations(t *testing.T) {
 				t.Fatalf("%s at 1024 claims completeness: %s", args[0], r.Raw)
 			}
 		}
+	}
+}
+
+func TestSocketDispatchContracts(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	if err := os.Chdir(e.alpha); err != nil {
+		t.Fatal(err)
+	}
+	agent := server.Client{Socket: e.cfg.AgentSocket}
+	reader := server.Client{Socket: e.cfg.AgentSocket, Role: "reader"}
+	admin := server.Client{Socket: e.cfg.AdminSocket}
+	call := func(client server.Client, op string, req any, code contract.Code) (contract.Response, int) {
+		t.Helper()
+		raw, perr := client.Call(t.Context(), op, req)
+		var res contract.Response
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("%s: decode envelope: %v (socket error %v)", op, err, perr)
+		}
+		if res.Contract != contract.Version || res.Op != op || res.OK != (code == "") {
+			t.Fatalf("%s: unexpected envelope %s", op, raw)
+		}
+		if code != "" && (perr == nil || perr.Code != code || res.Error == nil || res.Error.Code != code) {
+			t.Fatalf("%s: want %s, got %s (%v)", op, code, raw, perr)
+		}
+		return res, len(raw)
+	}
+	create := contract.TaskRequest{Action: "create", Title: "Dispatch test",
+		Checkpoint: &contract.Checkpoint{Objective: strings.Repeat("synthetic objective ", 150)}}
+	created, _ := call(agent, "task", create, "")
+	result, ok := created.Result.(map[string]any)
+	if !ok || result["durable"] != true {
+		t.Fatalf("write did not return a durable task result: %+v", created)
+	}
+	task, ok := result["task"].(map[string]any)
+	if !ok || task["title"] != create.Title {
+		t.Fatalf("write did not return the created task: %+v", created)
+	}
+	id, _ := task["id"].(string)
+	req := contract.ResumeRequest{TaskID: id, MaxBytes: contract.MinBudget}
+	resumed, size := call(reader, "resume", req, "")
+	if res, ok := resumed.Result.(map[string]any); !ok || size > contract.MinBudget || res["complete"] != false {
+		t.Fatalf("resume did not trim to its budget: %d bytes, %+v", size, resumed)
+	}
+	call(reader, "resume", map[string]any{"task_id": id, "unexpected": true}, contract.CodeInvalid)
+	call(reader, "task", create, contract.CodeForbidden)
+	call(agent, "projects", contract.AdminRequest{}, contract.CodeForbidden)
+	call(admin, "projects", contract.AdminRequest{}, "")
+	call(admin, "projects", map[string]bool{"unexpected": true}, contract.CodeInvalid)
+	unknown, _ := call(agent, "not-an-operation", struct{}{}, contract.CodeInvalid)
+	if unknown.Error.Message != "unknown operation" {
+		t.Fatalf("unknown operation: %+v", unknown)
 	}
 }
 

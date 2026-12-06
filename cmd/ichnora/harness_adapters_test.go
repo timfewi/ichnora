@@ -164,6 +164,57 @@ func TestHarnessAdaptersAndCrossHarnessResume(t *testing.T) {
 	}
 }
 
+func TestHookContextPreviewMatchesExplicitContext(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha, "--collect", "--recall")
+	e.enroll(e.beta, "--collect")
+	payload := map[string]any{"hook_event_name": "SessionStart", "source": "startup", "session_id": "context-preview"}
+	e.hook(e.alpha, "codex", payload)
+	t.Setenv("CODEX_THREAD_ID", "context-preview")
+	create := e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{Objective: "Synthetic hook task", NextAction: "run fixture"}),
+		"task", "create", "--title", "Fixture task", "--checkpoint-stdin")
+	var task contract.TaskResult
+	create.into(t, &task)
+	payload["source"] = "compact"
+	preview := e.must(e.alpha, "", "context", "--task", task.Task.ID, "--max-bytes", "4096")
+	var envelope struct {
+		Hook struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	out := e.hook(e.alpha, "codex", payload)
+	if err := json.Unmarshal([]byte(out), &envelope); err != nil {
+		t.Fatalf("expected native hook delivery: %v: %s", err, out)
+	}
+	if !strings.Contains(envelope.Hook.Context, strings.TrimSpace(preview.Raw)) {
+		t.Fatalf("native preview diverged from explicit context: %q, want %s", envelope.Hook.Context, preview.Raw)
+	}
+	if out = e.hook(e.alpha, "codex", payload); out != "" {
+		t.Fatalf("unchanged context was delivered twice: %s", out)
+	}
+	e.must(e.alpha, checkpointJSON(t, contract.Checkpoint{Objective: "Synthetic hook task", NextAction: "verify changed action"}),
+		"task", "checkpoint", task.Task.ID, "--expected-revision", "1", "--checkpoint-stdin")
+	if out = e.hook(e.alpha, "codex", payload); !strings.Contains(out, "verify changed action") {
+		t.Fatalf("updated checkpoint was not delivered: %s", out)
+	}
+	payload["session_id"] = "different-project"
+	if out = e.hook(e.beta, "codex", payload); out != "" {
+		t.Fatalf("recall-disabled project received a block: %s", out)
+	}
+
+	mapped := filepath.Join(e.ws, "mapped")
+	mkRepo(t, mapped, strings.Repeat("d", 40))
+	e.enroll(mapped, "--worktree-of", "alpha")
+	payload["session_id"], payload["source"] = "mapped-session", "startup"
+	e.hook(mapped, "codex", payload)
+	t.Setenv("CODEX_THREAD_ID", "mapped-session")
+	e.must(mapped, "", "resume", task.Task.ID)
+	payload["source"] = "compact"
+	if out = e.hook(mapped, "codex", payload); out != "" {
+		t.Fatalf("task from another worktree must not prompt a compact preview: %s", out)
+	}
+}
+
 // Service failure is bounded and explicit everywhere; hostile and forged
 // inputs fail inside the declared boundary.
 func TestUnavailableServiceAndHostileInputs(t *testing.T) {
@@ -277,11 +328,8 @@ func TestUnavailableServiceAndHostileInputs(t *testing.T) {
 	}
 	ctx := context.Background()
 	srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket}, func() *contract.SessionHint { return nil })
-	st, ct := mcp.NewInMemoryTransports()
-	ss, _ := srv.Connect(ctx, st, nil)
-	defer ss.Close()
-	cs, _ := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(ctx, ct, nil)
-	defer cs.Close()
+	cs, closeSession := connectMCP(t, ctx, srv, &mcp.Implementation{Name: "t", Version: "1"})
+	defer closeSession()
 	callRes, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "memory_status", Arguments: map[string]any{}})
 	if err != nil || !callRes.IsError {
 		t.Fatalf("MCP must report the failure as a tool error: %v %+v", err, callRes)

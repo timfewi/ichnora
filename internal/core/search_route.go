@@ -1,13 +1,62 @@
 package core
 
 import (
-	"github.com/timfewi/ichnora/internal/contract"
+	"context"
+	"database/sql"
+	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/timfewi/ichnora/internal/contract"
 )
 
 const recallProbeTimeout = 250 * time.Millisecond
+
+func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *evaluator, req contract.SearchRequest, budget int, since, until string, compact *contextSearch) (*contract.SearchResult, error) {
+	question := strings.TrimSpace(req.Question)
+	req.Question = ""
+	res, err := c.searchPage(ctx, db, s, primary, req, budget, since, until, compact)
+	if err != nil || question == "" || req.Query == "" || req.View != "working" || req.Cursor != "" || !res.Complete {
+		return res, err
+	}
+	probe, ref := planRecall(question, req.Query, res.Items)
+	if probe.Query == "" {
+		return res, nil
+	}
+	req.Query, req.View = probe.Query, probe.View
+	probeCtx, cancel := context.WithTimeout(ctx, recallProbeTimeout)
+	defer cancel()
+	ev, err := c.evaluator(probeCtx, db)
+	var extra *contract.SearchResult
+	if err == nil {
+		if compact != nil {
+			selection := *compact
+			selection.taskIndex = false
+			compact = &selection
+		}
+		extra, err = c.searchPage(probeCtx, db, s, ev, req, budget, since, until, compact)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) {
+		return res, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	primaryIDs := make(map[string]bool, len(res.Items))
+	for _, item := range res.Items {
+		primaryIDs[item.ID] = true
+	}
+	extra.Items = slices.DeleteFunc(extra.Items, func(item contract.Item) bool { return primaryIDs[item.ID] })
+	if len(extra.Items) > 0 {
+		res.Followup = &contract.SearchFollowup{Query: req.Query, View: req.View, ReferringClaimID: ref, Items: extra.Items, Complete: extra.Complete}
+	}
+	return res, nil
+}
 
 var pastQuestion = regexp.MustCompile(`(?i)\b(previously|formerly|used to be|before (the |this )?(change|migration|update)|previous (value|setting|version))\b`)
 var namedTarget = regexp.MustCompile(`(?i)\b(?:recorded under|defined in|specified in|documented in) ["']?([\pL\pN][\pL\pN _-]{1,79})["']?(?:[.!?;]|$)`)

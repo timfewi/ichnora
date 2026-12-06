@@ -56,3 +56,39 @@ jobs:
         run: |
           nix build --no-update-lock-file -L .#checks.aarch64-linux.package
           ./result/bin/ichnora version
+
+  macos-read-only-prototype:
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Configure native SQLite and CGo
+        run: |
+          brew install sqlite
+          sqlite_prefix=$(brew --prefix sqlite)
+          {
+            echo 'GOTOOLCHAIN=local'
+            echo 'CGO_ENABLED=1'
+            echo 'CC=clang'
+            echo "SQLITE_PREFIX=$sqlite_prefix"
+            echo "CGO_CFLAGS=-I$sqlite_prefix/include"
+            echo "CGO_LDFLAGS=-L$sqlite_prefix/lib -Wl,-rpath,$sqlite_prefix/lib"
+          } >> "$GITHUB_ENV"
+      - name: Build and verify SQLite linkage on macOS
+        run: |
+          sw_vers
+          uname -m
+          xcrun --show-sdk-version
+          go version
+          go build -tags libsqlite3 -o "$RUNNER_TEMP/ichnora" ./cmd/ichnora
+          otool -L "$RUNNER_TEMP/ichnora" | grep -F "$SQLITE_PREFIX/lib/"
+      - name: Run the native synthetic read-only scenario
+        run: go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1 -v

@@ -28,22 +28,26 @@ type progressRef struct {
 	SHA256 string `json:"sha256,omitempty"`
 }
 
-func (c *Core) loadTask(ctx context.Context, q querier, s Scope, id string) (contract.Task, bool, error) {
+const taskColumns = `id, title, state, revision, coalesce(worktree_id, ''), updated_at, progress_ref`
+
+func scanTask(row interface{ Scan(...any) error }) (contract.Task, error) {
 	var t contract.Task
-	var project, wt, ref string
-	err := q.QueryRowContext(ctx, `SELECT id, project_id, title, state, revision, coalesce(worktree_id, ''), updated_at, progress_ref
-		FROM tasks WHERE id = ?`, id).Scan(&t.ID, &project, &t.Title, &t.State, &t.Revision, &wt, &t.UpdatedAt, &ref)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && project != s.ProjectID {
-		return t, false, nil
+	var ref string
+	if err := row.Scan(&t.ID, &t.Title, &t.State, &t.Revision, &t.Worktree, &t.UpdatedAt, &ref); err != nil {
+		return t, err
 	}
-	if err != nil {
-		return t, false, err
-	}
-	t.Worktree = wt
 	var p progressRef
 	_ = json.Unmarshal([]byte(ref), &p)
 	t.ProgressRef = p.Path
-	return t, true, nil
+	return t, nil
+}
+
+func (c *Core) loadTask(ctx context.Context, q querier, s Scope, id string) (contract.Task, bool, error) {
+	t, err := scanTask(q.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ? AND project_id = ?`, id, s.ProjectID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, false, nil
+	}
+	return t, err == nil, err
 }
 
 func latestCheckpoint(ctx context.Context, q querier, task string) (*contract.Checkpoint, error) {
@@ -322,30 +326,21 @@ func bumpTask(ctx context.Context, tx *sql.Tx, id string, revision int64, state,
 }
 
 func (c *Core) listTasks(ctx context.Context, s Scope) (contract.TaskResult, error) {
-	rows, err := c.store.Read().QueryContext(ctx, `SELECT id FROM tasks WHERE project_id = ? ORDER BY
+	rows, err := c.store.Read().QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE project_id = ? ORDER BY
 		CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END, updated_at DESC LIMIT 50`, s.ProjectID)
 	if err != nil {
 		return contract.TaskResult{}, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return contract.TaskResult{}, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
+	defer rows.Close()
 	out := contract.TaskResult{Tasks: []contract.Task{}, Durable: true}
-	for _, id := range ids {
-		t, _, err := c.loadTask(ctx, c.store.Read(), s, id)
+	for rows.Next() {
+		t, err := scanTask(rows)
 		if err != nil {
-			return out, err
+			return contract.TaskResult{}, err
 		}
 		out.Tasks = append(out.Tasks, t)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // Resume builds the working context of one explicitly selected task afresh

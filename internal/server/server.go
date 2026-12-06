@@ -11,10 +11,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -32,8 +30,8 @@ const (
 type peerKey struct{}
 
 type peer struct {
-	pid, uid int
-	ok       bool
+	uid int
+	cwd func() string
 }
 
 // Server serves one core on several sockets with per-socket roles.
@@ -51,9 +49,14 @@ func New(c *core.Core, log *slog.Logger) *Server {
 }
 
 // Listen creates a private Unix socket, replacing only a stale socket file.
-func Listen(path string) (net.Listener, error) {
+func Listen(path string, privateDir bool) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
+	}
+	if privateDir {
+		if err := checkSocketDir(filepath.Dir(path)); err != nil {
+			return nil, err
+		}
 	}
 	if st, err := os.Lstat(path); err == nil {
 		if st.Mode()&os.ModeSocket == 0 {
@@ -77,13 +80,15 @@ func Listen(path string) (net.Listener, error) {
 }
 
 // Serve handles requests on ln with the given roles until Shutdown.
-func (s *Server) Serve(ln net.Listener, roles []contract.Role) error {
+func (s *Server) Serve(ln net.Listener, roles []contract.Role, binding *WorktreeBinding, prototype bool) error {
 	granted := map[contract.Role]bool{}
 	for _, r := range roles {
 		granted[r] = true
 	}
 	srv := &http.Server{
-		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.handle(w, r, granted) }),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.handle(w, r, granted, binding, prototype)
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      opTimeout + 10*time.Second,
@@ -113,29 +118,10 @@ func (s *Server) Shutdown(ctx context.Context) {
 	}
 }
 
-func peerOf(c net.Conn) peer {
-	uc, ok := c.(*net.UnixConn)
-	if !ok {
-		return peer{}
-	}
-	raw, err := uc.SyscallConn()
-	if err != nil {
-		return peer{}
-	}
-	var cred *syscall.Ucred
-	var credErr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, credErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil || credErr != nil {
-		return peer{}
-	}
-	return peer{pid: int(cred.Pid), uid: int(cred.Uid), ok: true}
-}
-
 // callerFor derives roles and the verified working directory of the peer.
 func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bool) {
 	p, _ := r.Context().Value(peerKey{}).(peer)
-	if !p.ok || p.uid != os.Getuid() {
+	if p.cwd == nil || p.uid != os.Getuid() {
 		return core.Caller{}, false
 	}
 	roles := map[contract.Role]bool{}
@@ -152,14 +138,11 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 		}
 		roles = narrowed
 	}
-	cwd, err := os.Readlink("/proc/" + strconv.Itoa(p.pid) + "/cwd")
-	if err != nil {
-		cwd = ""
-	}
+	cwd := p.cwd()
 	return core.Caller{Roles: roles, Cwd: cwd}, true
 }
 
-func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[contract.Role]bool) {
+func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[contract.Role]bool, binding *WorktreeBinding, prototype bool) {
 	op := strings.TrimPrefix(r.URL.Path, "/v1/")
 	w.Header().Set("Content-Type", "application/json")
 	fail := func(status int, e *contract.Error) {
@@ -174,6 +157,17 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 	if !ok {
 		fail(http.StatusForbidden, contract.Errf(contract.CodeForbidden, "peer credentials are missing or belong to another user"))
 		return
+	}
+	if prototype && !prototypeOperation(op, granted[contract.RoleAdmin]) {
+		fail(http.StatusForbidden, contract.Errf(contract.CodeForbidden, "operation is outside the read-only prototype"))
+		return
+	}
+	if binding != nil {
+		if !binding.matches(caller.Cwd) {
+			fail(http.StatusForbidden, contract.Errf(contract.CodeOutOfScope, "the caller is not inside the bound enrolled worktree"))
+			return
+		}
+		caller.BoundRoot = binding.root
 	}
 	select {
 	case s.sem <- struct{}{}:
@@ -193,95 +187,43 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 	_, _ = w.Write(out)
 }
 
+func prototypeOperation(op string, admin bool) bool {
+	switch op {
+	case "status", "context", "search", "read", "evidence", "resume":
+		return true
+	case "enroll", "withdraw", "projects", "capture":
+		return admin
+	default:
+		return false
+	}
+}
+
 // Dispatch decodes one request, runs the operation and encodes the bounded
 // response. It is shared by the socket server and in-process tests.
 func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader) ([]byte, *contract.Error) {
-	fail := func(err error) ([]byte, *contract.Error) { return nil, c.AsProtocolError(op, err) }
 	switch op {
 	case "sim":
-		var req contract.SimRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Sim(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Sim)
+	case "context":
+		return dispatchBounded(ctx, c, caller, op, body, c.Context)
 	case "search":
-		var req contract.SearchRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Search(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Search)
 	case "read":
-		var req contract.ReadRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Read(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Read)
 	case "evidence":
-		var req contract.EvidenceRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Evidence(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Evidence)
 	case "resume":
-		var req contract.ResumeRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Resume(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Resume)
 	case "status":
-		var req contract.StatusRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		res, budget, err := c.Status(ctx, caller, req)
-		if err != nil {
-			return fail(err)
-		}
-		return encode(op, res, budget, c)
+		return dispatchBounded(ctx, c, caller, op, body, c.Status)
 	case "capture":
-		var req contract.CaptureRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Capture(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Capture)
 	case "update":
-		var req contract.UpdateRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Update(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Update)
 	case "task":
-		var req contract.TaskRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Task(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Task)
 	case "hook":
-		var req contract.HookRequest
-		if err := contract.Decode(body, &req); err != nil {
-			return fail(err)
-		}
-		return result(op, c, func() (any, error) { return c.Hook(ctx, caller, req) })
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Hook)
 	}
 	admin := map[string]func(contract.AdminRequest) (any, error){
 		"enroll":            func(r contract.AdminRequest) (any, error) { return c.Enroll(ctx, caller, r) },
@@ -303,11 +245,32 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 	if !ok {
 		return nil, contract.Errf(contract.CodeInvalid, "unknown operation")
 	}
-	var req contract.AdminRequest
+	return dispatchUnbounded(ctx, c, caller, op, body, func(_ context.Context, _ core.Caller, req contract.AdminRequest) (any, error) {
+		return fn(req)
+	})
+}
+
+func dispatchBounded[Request, Response any](ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader,
+	run func(context.Context, core.Caller, Request) (Response, int, error),
+) ([]byte, *contract.Error) {
+	var req Request
 	if err := contract.Decode(body, &req); err != nil {
-		return fail(err)
+		return nil, c.AsProtocolError(op, err)
 	}
-	return result(op, c, func() (any, error) { return fn(req) })
+	res, budget, err := run(ctx, caller, req)
+	if err != nil {
+		return nil, c.AsProtocolError(op, err)
+	}
+	return encode(op, res, budget, c)
+}
+
+func dispatchUnbounded[Request, Response any](ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader,
+	run func(context.Context, core.Caller, Request) (Response, error),
+) ([]byte, *contract.Error) {
+	return dispatchBounded(ctx, c, caller, op, body, func(ctx context.Context, caller core.Caller, req Request) (Response, int, error) {
+		res, err := run(ctx, caller, req)
+		return res, 0, err
+	})
 }
 
 func encode(op string, res any, budget int, c *core.Core) ([]byte, *contract.Error) {
@@ -316,12 +279,4 @@ func encode(op string, res any, budget int, c *core.Core) ([]byte, *contract.Err
 		return nil, c.AsProtocolError(op, err)
 	}
 	return out, nil
-}
-
-func result(op string, c *core.Core, fn func() (any, error)) ([]byte, *contract.Error) {
-	res, err := fn()
-	if err != nil {
-		return nil, c.AsProtocolError(op, err)
-	}
-	return encode(op, res, 0, c)
 }

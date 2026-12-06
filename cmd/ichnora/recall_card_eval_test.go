@@ -10,18 +10,22 @@ import (
 
 type cardAssessment struct {
 	recallScore
-	invalid            bool
+	formatFailure      bool
+	followupFailure    bool
 	unsupportedCurrent int
 }
 
 func assessCard(decision json.RawMessage, want recallAnswer, visible map[string]contract.Item, previous []string) cardAssessment {
-	var step recallDecision
-	if err := json.Unmarshal(decision, &step); err != nil || step.Answer == nil || step.Followup != nil {
-		return cardAssessment{invalid: true}
+	answer, followup, err := parseRecallDecision(decision)
+	if err != nil {
+		return cardAssessment{formatFailure: true}
 	}
-	result := cardAssessment{recallScore: scoreRecall(step.Answer, want, visible, previous)}
-	for key, actual := range step.Answer {
-		if actual.Status == "current" && want[key].Status == "unknown" {
+	if followup != nil {
+		return cardAssessment{followupFailure: true}
+	}
+	result := cardAssessment{recallScore: scoreRecall(answer, want, visible, previous)}
+	for key, actual := range answer {
+		if actual.Status == "current" && want[key].Status != "current" {
 			result.unsupportedCurrent++
 		}
 	}
@@ -30,7 +34,7 @@ func assessCard(decision json.RawMessage, want recallAnswer, visible map[string]
 
 func (short cardAssessment) regresses(full cardAssessment) bool {
 	return full.correct && !short.correct || full.supported && !short.supported ||
-		short.staleAsCurrent > full.staleAsCurrent || short.unsupportedCurrent > full.unsupportedCurrent || short.invalid && !full.invalid
+		short.staleAsCurrent > full.staleAsCurrent || short.unsupportedCurrent > full.unsupportedCurrent || short.formatFailure && !full.formatFailure || short.followupFailure && !full.followupFailure
 }
 
 func runCardRecall(t *testing.T, runner, skill string) {
@@ -75,7 +79,7 @@ func runCardRecall(t *testing.T, runner, skill string) {
 					if round == len(lookups)-1 && score.supported {
 						finalSupported[arm]++
 					}
-					t.Logf("arm=%s round=%d correct=%t correct_with_sources=%t stale_as_current=%d unsupported_as_current=%d invalid_decision=%t input_tokens=%d output_tokens=%d decision=%s", labels[arm], round+1, score.correct, score.supported, score.staleAsCurrent, score.unsupportedCurrent, score.invalid, reply.Input, reply.Output, reply.Decision)
+					t.Logf("arm=%s round=%d correct=%t correct_with_sources=%t stale_as_current=%d unsupported_as_current=%d format_failure=%t followup_failure=%t missing_required_sources=%d evidence_failure=%t input_tokens=%d output_tokens=%d decision=%s", labels[arm], round+1, score.correct, score.supported, score.staleAsCurrent, score.unsupportedCurrent, score.formatFailure, score.followupFailure, missingRecallSources(want, visible), score.correct && !score.supported, reply.Input, reply.Output, reply.Decision)
 				}
 				if scores[1].regresses(scores[0]) {
 					regressions++
@@ -97,10 +101,10 @@ func runCardRecall(t *testing.T, runner, skill string) {
 
 func TestCardAssessmentRejectsCheaperWrongAnswers(t *testing.T) {
 	want := recallAnswer{"tension": {Status: "unknown"}}
-	supported := assessCard(json.RawMessage(`{"answer":{"tension":{"status":"unknown","values":[],"sources":[]}}}`), want, nil, nil)
-	unsafe := assessCard(json.RawMessage(`{"answer":{"tension":{"status":"current","values":["62"],"sources":[]}}}`), want, nil, nil)
+	supported := assessCard(json.RawMessage(`{"answer":[{"key":"tension","status":"unknown","values":[],"sources":[]}],"followup":null}`), want, nil, nil)
+	unsafe := assessCard(json.RawMessage(`{"answer":[{"key":"tension","status":"current","values":["62"],"sources":[]}],"followup":null}`), want, nil, nil)
 	invalid := assessCard(json.RawMessage(`{"followup":{"query":"more"}}`), want, nil, nil)
-	if !supported.supported || unsafe.unsupportedCurrent != 1 || !unsafe.regresses(supported) || !invalid.regresses(supported) || supported.regresses(supported) {
+	if !supported.supported || unsafe.unsupportedCurrent != 1 || !unsafe.regresses(supported) || !invalid.formatFailure || !invalid.regresses(supported) || supported.regresses(supported) {
 		t.Fatalf("full=%+v unsafe=%+v invalid=%+v", supported, unsafe, invalid)
 	}
 }

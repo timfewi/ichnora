@@ -109,11 +109,15 @@ commands.
 | To                              | CLI                                                                          | MCP tool                                                     |
 | ------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | Check scope                     | `ichnora status`                                                             | `memory_status` with `{}`                                    |
+| Preview applicable context      | `ichnora context "deployment port"`                                          | `memory_context` with `{"query":"deployment port"}`          |
 | Search for relevant claims      | `ichnora search "deployment port" --limit 5`                                 | `memory_search` with `{"query":"deployment port","limit":5}` |
 | Read a record or check a claim  | `ichnora read ID` / `ichnora evidence CLAIM_ID`                              | `memory_read` / `memory_evidence`                            |
 | List or resume tasks            | `ichnora task list` / `ichnora resume TASK_ID`                               | `memory_task` with `action: "list"` / `"resume"`             |
 | Record a verified finding       | `ichnora capture` (JSON on stdin)                                            | `memory_capture`                                             |
 | Save progress and the next step | `ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin` | `memory_task` with `action: "checkpoint"`                    |
+
+Preview a known task with `ichnora context --task TASK_ID` or
+`memory_context` with `task_id`. The preview does not bind or resume the task.
 
 Use [`ichnora sim` or `memory_sim`](docs/operations.md#record-an-improvement-attempt)
 to log a prediction before a trial and an outcome tied to a fingerprinted result
