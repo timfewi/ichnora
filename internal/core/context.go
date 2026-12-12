@@ -25,6 +25,18 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	if err := validateContextRequest(req); err != nil {
 		return nil, 0, err
 	}
+	var jobs []contract.Line
+	var scope Scope
+	if req.TaskID != "" {
+		scope, err = c.scope(ctx, caller)
+		if err != nil {
+			return nil, 0, err
+		}
+		jobs, err = c.taskJobs(ctx, caller, scope, req.TaskID)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
 	db, err := c.beginScopedRead(ctx, caller)
 	if err != nil {
 		return nil, 0, err
@@ -43,29 +55,88 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if err != nil {
 			return nil, 0, err
 		}
-		res.Context = block
-		if closed(block.Task.State) {
-			return res, budget, nil
+		if s != scope {
+			return nil, 0, errNoScope
 		}
+		block.Task.Jobs = jobs[:min(len(jobs), 3)]
+		block.Omitted = len(jobs) > 3
+		res.Context = block
 		selection.taskIndex = true
 		limit = 2
 	}
-	search := contract.SearchRequest{Query: req.Query, Question: req.Question, TaskID: req.TaskID, Files: req.Files, View: "working", Limit: 50}
-	if search.Question == "" {
-		search.Question = search.Query
+	var items []contract.ContextItem
+	var partial bool
+	if block.Task == nil || !closed(block.Task.State) {
+		search := contract.SearchRequest{Query: req.Query, Question: req.Question, TaskID: req.TaskID, Files: req.Files, View: "working", Limit: 50}
+		if search.Question == "" {
+			search.Question = search.Query
+		}
+		found, err := c.searchLookup(ctx, db, s, ev, search, budget, "", "", &selection)
+		if err != nil {
+			return nil, 0, err
+		}
+		items, partial = contextItems(found)
+		partial = partial || !found.Complete || found.Followup != nil && !found.Followup.Complete
+		block.Omitted = block.Omitted || partial || len(items) > limit
+		block.Items = items[:min(len(items), limit)]
+		if len(block.Items) > 0 {
+			res.Context = block
+		}
 	}
-	found, err := c.searchLookup(ctx, db, s, ev, search, budget, "", "", &selection)
+	if req.Explain {
+		err = explainContext(res, budget, jobs, items, partial)
+	}
+	return res, budget, err
+}
+
+// Fit the ordinary envelope first. Reporting selection must neither displace
+// a warning nor rerun an observation against a different filesystem state.
+func explainContext(res *contract.ContextResult, budget int, jobs []contract.Line, items []contract.ContextItem, partial bool) error {
+	counts := func() (int, int) {
+		if res.Context == nil {
+			return 0, 0
+		}
+		if res.Context.Task == nil {
+			return 0, len(res.Context.Items)
+		}
+		return len(res.Context.Task.Jobs), len(res.Context.Items)
+	}
+	jobLimit, itemLimit := counts()
+	raw, err := contract.FitResponse("context", res, budget)
 	if err != nil {
-		return nil, 0, err
+		return err
 	}
-	items, droppedFollowup := contextItems(found)
-	block.Items = items
-	block.Omitted = droppedFollowup || len(block.Items) > limit || !found.Complete || found.Followup != nil && !found.Followup.Complete
-	block.Items = block.Items[:min(len(block.Items), limit)]
-	if len(block.Items) > 0 {
-		res.Context = block
+	keptJobs, keptItems := counts()
+	e := &contract.ContextExplanation{Notice: Notice, PreviewBytes: len(raw), PartialLookup: partial, Choices: []contract.ContextChoice{}}
+	if res.Context != nil && res.Context.Task != nil {
+		t := res.Context.Task
+		e.TaskID, e.Constraints, e.Blockers, e.TaskTruncated = t.ID, len(t.Constraints), len(t.Blockers), t.Truncated
 	}
-	return res, budget, nil
+	add := func(ref, priority string, index, kept, limit int) {
+		reason := "included"
+		if index >= limit {
+			reason = "preview_limit"
+		} else if index >= kept {
+			reason = "byte_budget"
+		}
+		e.Choices = append(e.Choices, contract.ContextChoice{Ref: ref, Priority: priority, Reason: reason})
+	}
+	for i, job := range jobs {
+		priority := job.Outcome
+		if job.State == ApStale || job.Outcome == "passed" {
+			priority = job.State
+		}
+		add(job.Ref, priority, i, keptJobs, jobLimit)
+	}
+	for i, item := range items {
+		priority := item.Group
+		if item.FromFollowup && item.Group != "conflict" {
+			priority = "followup"
+		}
+		add(item.ID, priority, i, keptItems, itemLimit)
+	}
+	res.Context, res.Explanation = nil, e
+	return nil
 }
 
 func validateContextRequest(req contract.ContextRequest) error {
@@ -108,8 +179,23 @@ func (c *Core) contextTask(ctx context.Context, db querier, s Scope, id string) 
 	}
 	objective, objectiveCut := contract.Truncate(contextText(objective), 160)
 	next, nextCut := contract.Truncate(contextText(next), 160)
-	return &contract.ContextTask{ID: id, State: t.State, Objective: objective, NextAction: next,
-		ProgressFileAuthoritative: t.ProgressRef != "", Truncated: objectiveCut || nextCut}, cp.Decisions, nil
+	truncated := objectiveCut || nextCut
+	preview := func(values []string) []string {
+		var out []string
+		for _, v := range values[:min(2, len(values))] {
+			text, cut := contract.Truncate(contextText(v), 120)
+			out = append(out, text)
+			truncated = truncated || cut
+		}
+		truncated = truncated || len(values) > 2
+		return out
+	}
+	constraints, blockers := preview(cp.Constraints), preview(cp.Blockers)
+	return &contract.ContextTask{
+		ID: id, State: t.State, Objective: objective, NextAction: next,
+		Constraints: constraints, Blockers: blockers, Truncated: truncated,
+		ProgressFileAuthoritative: t.ProgressRef != "",
+	}, cp.Decisions, nil
 }
 
 func contextText(s string) string {

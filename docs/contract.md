@@ -27,8 +27,8 @@ set `ok` to false. CLI exit codes group service errors.
 See the [request types](../internal/contract/types.go), [page types](../internal/contract/pages.go)
 and [change feed](../internal/contract/changes.go) for field definitions.
 Readers can use `status`, `context`, `search`, `read`, `evidence`, `timeline`,
-`changes`, `resume`, `task list` and `sim history`. Capture authority adds
-`capture`, `update`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
+`changes`, `resume`, `jobs`, `task list` and `sim history`. Capture authority adds
+`capture`, `update`, `track`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
 allows only status, context, search, read, evidence and resume on its agent socket.
 
 | Admin operation                         | Request                                                                       | Result                                    |
@@ -48,6 +48,15 @@ allows only status, context, search, read, evidence and resume on its agent sock
 - `context` previews up to three claims for a focused query (512 bytes) or
   one explicit `task_id` in the calling worktree. An absent context means
   no useful preview. Consult the progress file if marked authoritative.
+- With `context_explain`, `context --explain` or `memory_context` with
+  `explain: true` returns `explanation` in place of the preview. It fits the
+  same preview to the same budget once and reports its envelope size in
+  `preview_bytes`. Each eligible job or claim has a reference, priority
+  class and selection reason (`included`, `preview_limit` or `byte_budget`).
+  Jobs and claims each retain their own rank order. `partial_lookup` marks
+  an incomplete candidate list. `omitted_budget` counts choices that did
+  not fit the explanation itself. Older superseded runs remain in `jobs`.
+  Repeating a query rechecks inputs, so its selection can change.
 - `search` accepts an empty query for the claim index. Use `view` set to
   `working` (default), `history`, `review` or `all`. Review includes conflicts,
   leads, stale, expired and review-due claims. Filter by `kinds`, `task_id`,
@@ -236,6 +245,63 @@ kind, ID, revision, sequence, position and action.
 4. Empty windows only describe recorded writes. Resume before acting to
    recheck files, validity and the environment. Keep task revisions for
    conditional writes separate from synchronization tokens.
+
+## Executions
+
+Feature `executions_v1` adds [jobs and track](../internal/contract/jobs.go).
+The capture-only socket operation `track` accepts watch, unwatch, start,
+heartbeat and finish. The CLI uses it for `watch NAME PATH [--tree|--progress]`,
+`unwatch NAME` and `run NAME [--task ID] [--on WATCH] -- COMMAND ...`.
+Names are 1–80 ASCII letters, digits, dots, underscores or hyphens starting
+with an alphanumeric character. Repeat `--on` or omit it to use all content
+watches. Only the invoking CLI launches the command. Its streams and exit
+replace the usual envelope and CLI status. Signals yield 128 plus the signal.
+
+The reader operation `jobs` backs both `memory_jobs` and the CLI.
+
+| CLI                           | MCP fields                                   | Result                                            |
+| ----------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| `jobs`                        | `{}`                                         | Ranked snapshot and watches                       |
+| `jobs --running`              | `running: true`                              | Running instances                                 |
+| `jobs NAME`                   | `name`                                       | Retained instances of one name                    |
+| `jobs --id ID`                | `id`                                         | Input evidence and any structured report          |
+| `jobs --cursor C`             | `cursor`                                     | Latest state per changed item                     |
+| `wait --cursor C`             | `wait: true`, `cursor`                       | Wait for any change                               |
+| `wait --id ID`                | `wait: true`, `id`                           | Wait for a specific execution                     |
+| `wait NAME`                   | `wait: true`, `name`                         | Wait for the latest start at first observation    |
+| `wait NAME --next --cursor C` | `wait: true`, `name`, `next: true`, `cursor` | First matching start after C, then its completion |
+
+Optional `task_id` (`--task`) filters jobs. Keep it unchanged with a cursor.
+Named watches in snapshots and deltas are worktree-wide. A name, ID or
+running filter only refreshes inputs of the selected executions.
+Only complete unfiltered or task snapshots and deltas return a continuation.
+On `omitted_budget`, retry the same input with a larger `max_bytes`. On
+`cursor_expired`, check scope and take a new snapshot. Deletion or eviction
+can expire deltas. A next wait can still use a cursor if no intervening start
+has been lost. Omit the next cursor to start watching from now. Wait timeout
+is 0–15 seconds (CLI default 15, MCP default 0). A timeout returns
+`timed_out: true`. Retry with the original cursor or the running ID.
+Cancellation stops the wait. Commits wake waiters directly. External file
+changes and lost wrappers are observed with a polling interval of up to
+two seconds. Scanning and contention can add latency.
+
+Check `state` (running, passed, failed or interrupted), historical
+`exit_code`, `applicability` (current, unknown or stale), `coverage`
+(declared_only or unknown), `reason` and `invalidated_by` independently.
+Failures, interruptions and stale runs rank first, then running, unknown
+and current passes. Ties use descending change sequence. Watch warnings
+survive budget trimming ahead of healthy watches and ordinary results.
+A lost wrapper may report `wrapper_exited`, `lease_expired` or `restored`.
+When automatic input coverage is unknown, `reason` can distinguish a
+missing, invalid or incomplete manifest from a missing, oversized or denied
+input. A requested structured report can yield `report_unavailable` or
+`report_conflict` while the historical exit remains unchanged. Explicit task
+context previews at most three executions, two constraints and two blockers.
+Resume puts constraints, conflicts, objective and blockers ahead of job
+warnings. Both show running instances and the most recently started finished
+instance per name. Older instances remain in jobs until eviction. Task
+revisions, checklists and the task change stream are independent.
+See [execution design](executions.md) for fingerprints, leases and limits.
 
 ## Timeline
 

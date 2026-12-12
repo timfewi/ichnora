@@ -20,6 +20,8 @@ use the [Unix socket client](../internal/server/client.go).
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. The [server](../internal/server/server.go) derives
 scope from the peer's working directory. A payload cannot choose its project.
+The server limits job requests separately to leave capacity for completions.
+Only those bounded job requests can queue briefly when all slots are busy.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
 and linked worktrees on first use, honoring exclusions and withdrawals.
 With `read_only_worktree`, which macOS requires, startup pins that worktree,
@@ -63,7 +65,31 @@ The same task reader decodes rows for the project-scoped task list and for
 individual task reads. [Context](../internal/core/context.go) reuses search
 and its optional lookup for a compact preview of a few claims or an explicit
 task without changing it. A named lookup keeps a conflicting target and its
-conflict partners visible next to the referring claim.
+conflict partners visible next to the referring claim. An optional explanation
+uses the same [preview budget](../internal/contract/context.go) to report
+which jobs and claims fit.
+
+## Follow an execution
+
+Only the [CLI wrapper](../cmd/ichnora/run.go) starts processes and forwards
+streams. The [request types](../internal/contract/jobs.go) separate capture
+updates from reader queries and validate stored lifecycle transitions.
+The [service](../internal/core/executions.go) owns starts, renewals and
+completions. A [kernel peer handle](../internal/server/peer_linux.go)
+speeds up [lost wrapper detection](../internal/core/wrappers.go) where
+available. Leases cover restarts. No process handle enters SQLite.
+
+The [Linux reader](../internal/policy/observe_linux.go) applies the
+[path policy](../internal/policy/policy.go) to files and trees. [Manifest
+hints](../internal/core/projectcheck.go) add scoped inputs for project-check.
+[Observations](../internal/core/observations.go) apply each reading to every
+dependent run and preserve the first invalidation. The [coordinator](../internal/core/execution_store.go)
+serializes scans per worktree outside SQL transactions and signals changes
+after committing bounded [worktree state](../internal/store/migrations/0008_executions.sql).
+[Job retrieval](../internal/core/jobs.go) selects relevant inputs, binds
+cursors independently of foreign claim edits, waits with adaptive polling
+and ranks results for task context and resume.
+See the [design](../docs/executions.md) for limits.
 
 ## Follow an edit and its history
 
@@ -81,7 +107,8 @@ windows. A quiet window still requires fresh applicability checks.
 [Retention](../internal/core/retention.go) marks
 event and turn references lost before deleting selected sessions and
 recomputing dependent claims in the same transaction. It also removes
-receipts and affected history, leaving a gap where necessary.
+receipts and affected history, leaving a gap where necessary. Project
+erasure clears watches and runs even when enrollment stays active.
 [Snapshot manifests](../internal/store/manifest.go) check the closed bytes
 before migration. [Staged restore](../cmd/ichnora/restore.go) checks the
 [schema and indexes](../internal/store/verify.go) and [record integrity](../internal/store/records.go)
@@ -90,6 +117,13 @@ keep malformed evidence and progress data out of working context. Restore invali
 
 ## Check behavior
 
+[Execution tests](../cmd/ichnora/execution_test.go) cover concurrency,
+recovery, invalidation and task handoffs. [Scheduling tests](../internal/core/executions_test.go)
+and [admission tests](../internal/server/execution_test.go) use a simulated
+clock. [File tests](../internal/policy/observe_linux_test.go)
+check digest compatibility and replacement during a scan. The [offline
+comparison](../tests/execution_benchmark.py) uses temporary projects and
+isolated services.
 [Timeline tests](../cmd/ichnora/timeline_test.go) cover backup consistency,
 checkpoint inheritance, local conflict notifications and deletion across
 historical cutoffs and SIM projections.

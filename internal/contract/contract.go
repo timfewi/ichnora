@@ -130,6 +130,17 @@ func Marshal(v any) ([]byte, error) {
 // Encode serializes a successful response within maxBytes (0 = unbounded),
 // trimming whole units from a Trimmable result until it fits.
 func Encode(op string, result any, maxBytes int) ([]byte, error) {
+	out, err := FitResponse(op, result, maxBytes)
+	if problem, ok := err.(*Error); ok {
+		return Marshal(Response{Contract: Version, OK: false, Op: op, Error: problem})
+	}
+	return out, err
+}
+
+// FitResponse trims result in place and returns the successful envelope.
+// Callers inspecting selection can distinguish an insufficient budget from
+// a fitting preview without decoding a second envelope.
+func FitResponse(op string, result any, maxBytes int) ([]byte, error) {
 	resp := Response{Contract: Version, OK: true, Op: op, Result: result}
 	const maxAttempts = 4096
 	if r, ok := result.(*ResumeResult); ok && maxBytes > 0 && len(r.Lines) > 0 {
@@ -160,8 +171,7 @@ func Encode(op string, result any, maxBytes int) ([]byte, error) {
 		}
 		t, ok := result.(Trimmable)
 		if !ok || attempt >= maxAttempts || !t.Trim() {
-			return Marshal(Response{Contract: Version, OK: false, Op: op,
-				Error: &Error{Code: CodeInsufficientBudget, Message: "result skeleton exceeds max_bytes", MinBytes: len(out)}})
+			return nil, &Error{Code: CodeInsufficientBudget, Message: "result skeleton exceeds max_bytes", MinBytes: len(out)}
 		}
 	}
 }

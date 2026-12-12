@@ -76,7 +76,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		return nil, 0, err
 	}
 	res := &StatusResult{
-		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes"},
+		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes", "executions_v1", "context_explain"},
 		Service: map[string]any{"version": Version, "contract": contract.Version, "sqlite": c.store.SQLiteVersion(ctx),
 			"schema": schema, "generation": gen, "restore_epoch": epoch, "model_calls": "none"},
 		Storage:  map[string]any{"bytes": c.store.Size(), "write_limit_bytes": c.cfg.Limits.MaxDBBytes + c.cfg.Limits.CaptureReserve},
@@ -84,7 +84,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit},
 	}
 	if caller.BoundRoot != "" {
-		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search"}
+		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search", "context_explain"}
 	}
 	if env, gap := c.environment(); env != nil {
 		res.Environment = map[string]any{"epoch": env.ActivationEpoch, "format": env.Format}

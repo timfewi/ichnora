@@ -412,14 +412,18 @@ func (c *Core) Resume(ctx context.Context, caller Caller, req contract.ResumeReq
 	if err != nil {
 		return nil, 0, err
 	}
-	res, err := c.buildResume(ctx, s, req.TaskID, budget)
+	jobs, err := c.taskJobs(ctx, caller, s, req.TaskID)
+	if err != nil {
+		return nil, 0, err
+	}
+	res, err := c.buildResume(ctx, s, req.TaskID, budget, jobs)
 	if err != nil {
 		return nil, 0, err
 	}
 	return res, budget, nil
 }
 
-func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget int) (*contract.ResumeResult, error) {
+func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget int, jobs []contract.Line) (*contract.ResumeResult, error) {
 	db, err := c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -576,6 +580,9 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 			}
 		}
 	}
+	for _, cons := range cp.Constraints {
+		add("constraint", cons, "", "", nil)
+	}
 	emitClaims("conflict")
 	if cp.Objective != "" {
 		add("objective", cp.Objective, "", "", nil)
@@ -584,6 +591,14 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 	for _, b := range cp.Blockers {
 		if open {
 			add("blocker", b, "", "", nil)
+		}
+	}
+	if len(jobs) > 0 {
+		res.Totals["execution"] = len(jobs)
+		for _, line := range jobs {
+			if line.Outcome != "passed" || line.State != ApCurrent {
+				res.Lines = append(res.Lines, line)
+			}
 		}
 	}
 	for _, r := range cp.Remaining {
@@ -609,8 +624,10 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 			res.Totals["checks_not_applicable"]++
 		}
 	}
-	for _, cons := range cp.Constraints {
-		add("constraint", cons, "", "", nil)
+	for _, line := range jobs {
+		if line.Outcome == "passed" && line.State == ApCurrent {
+			res.Lines = append(res.Lines, line)
+		}
 	}
 	emitClaims("lead")
 	for _, done := range cp.Completed {

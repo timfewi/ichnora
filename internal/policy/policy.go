@@ -97,8 +97,24 @@ func excludedComponent(rel string) (string, bool) {
 	return "", false
 }
 
+// Skip obviously unrelated globs before invoking filepath.Match on every
+// tree entry. Complex patterns always take the full matcher.
+var excludedFileLiteral = func() []string {
+	required := make([]string, len(excludedFiles))
+	for i, e := range excludedFiles {
+		part := strings.Trim(e.pattern, "*")
+		if !strings.ContainsAny(part, "*?[\\") {
+			required[i] = part
+		}
+	}
+	return required
+}()
+
 func excludedFile(name string) (string, bool) {
-	for _, e := range excludedFiles {
+	for i, e := range excludedFiles {
+		if !strings.Contains(name, excludedFileLiteral[i]) {
+			continue
+		}
 		if ok, _ := filepath.Match(e.pattern, name); ok {
 			return e.category, true
 		}

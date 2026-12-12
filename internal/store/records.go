@@ -54,6 +54,14 @@ func verifyRecords(ctx context.Context, db schemaReader) error {
 		query  string
 		decode func(*sql.Rows) error
 	}{
+		{"SELECT body FROM execution_state", func(rows *sql.Rows) error {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			_, err := contract.StoredExecutions(raw)
+			return err
+		}},
 		{"SELECT role,kind,ref,detail,root FROM refs", func(rows *sql.Rows) error {
 			var role, kind, key, detail, root string
 			if err := rows.Scan(&role, &kind, &key, &detail, &root); err != nil {

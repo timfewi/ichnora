@@ -13,7 +13,7 @@ buildGoModule {
   inherit version src;
   # NAR hash of `go mod vendor` for go.sum (computed with `nix hash path
   # vendor`); recompute after dependency changes.
-  vendorHash = "sha256-8gMQJJUk56OsEOlMbpviLeaEUVxgiPPBwRdaAaA/xt8=";
+  vendorHash = "sha256-03N/LR0s1QxagUAZimNpjmH6lPrzBVFOYlFvViGHty0=";
   subPackages = [ "cmd/ichnora" ];
   tags = [ "libsqlite3" ];
   env.CGO_ENABLED = "1";

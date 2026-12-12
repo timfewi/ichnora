@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/config"
@@ -26,7 +27,11 @@ const stdinJSONLimit = 1 << 20
 const usage = `usage: ichnora <command> [flags] [args]
 
 Agent commands (agent socket):
-  context QUERY           compact read-only context (--task, --file, --question, --max-bytes)
+  watch NAME PATH         register an input (--tree or --progress), unwatch NAME removes it
+  run NAME [--task ID] [--on WATCH] -- COMMAND ...    preserve child streams and status
+  jobs [NAME]             snapshot, delta (--cursor), or evidence (--id, --task, --running)
+  wait NAME               wait up to 15 seconds (--id ID instead of NAME, --next, --cursor, --timeout)
+  context QUERY           compact read-only context (--task, --file, --question, --max-bytes, --explain)
   search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --file-filter, --projection, --since, --until, --limit, --cursor)
   read ID...              batch details or one record (--chunked, --cursor)
   changes TASK_ID         task changes (--sync-token, --cursor, --kind, --projection, --limit)
@@ -180,9 +185,75 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return runRecall(ctx, c, format, stdin, stdout)
+	case "watch", "unwatch":
+		tree := fs.Bool("tree", false, "recursive directory")
+		progress := fs.Bool("progress", false, "metadata only")
+		pos, ok := parse()
+		if !ok || *tree && *progress {
+			return 2
+		}
+		if cmd == "unwatch" {
+			if len(pos) != 1 || *tree || *progress {
+				return 2
+			}
+			return call(false, "track", contract.TrackRequest{Action: cmd, Name: pos[0]})
+		}
+		if len(pos) != 2 {
+			return 2
+		}
+		kind := "file"
+		if *tree {
+			kind = "tree"
+		} else if *progress {
+			kind = "progress"
+		}
+		return call(false, "track", contract.TrackRequest{Action: cmd, Name: pos[0], Path: pos[1], Kind: kind})
+	case "jobs", "wait":
+		req := contract.JobsRequest{Wait: cmd == "wait"}
+		fs.StringVar(&req.ID, "id", "", "execution ID")
+		fs.StringVar(&req.TaskID, "task", "", "task ID")
+		fs.StringVar(&req.Cursor, "cursor", "", "jobs cursor")
+		if !req.Wait {
+			fs.BoolVar(&req.Running, "running", false, "only running jobs")
+		}
+		if req.Wait {
+			fs.BoolVar(&req.Next, "next", false, "require a new run")
+			fs.IntVar(&req.Timeout, "timeout", 15, "seconds to wait")
+		}
+		pos, ok := parse()
+		if !ok || len(pos) > 1 {
+			return 2
+		}
+		if len(pos) == 1 {
+			req.Name = pos[0]
+		}
+		req.MaxBytes = c.maxBytes
+		return call(false, "jobs", req)
+	case "run":
+		i := slices.Index(rest, "--")
+		if i < 1 || i+1 >= len(rest) {
+			fmt.Fprintln(stderr, "usage: ichnora run NAME [--task ID] [--on WATCH] -- COMMAND ...")
+			return 2
+		}
+		argv := rest[i+1:]
+		rest = rest[:i]
+		var on list
+		fs.Var(&on, "on", "content watch (repeatable, defaults to all)")
+		task := fs.String("task", "", "task ID")
+		pos, ok := parse()
+		if !ok || len(pos) != 1 {
+			return 2
+		}
+		cl, err := c.client(false)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		return runTracked(ctx, cl, contract.TrackRequest{Action: "start", Name: pos[0], TaskID: *task, On: on}, argv, stdin, stdout, stderr)
 	case "context":
 		var req contract.ContextRequest
 		var files list
+		fs.BoolVar(&req.Explain, "explain", false, "show preview selection and omissions without content")
 		fs.StringVar(&req.TaskID, "task", "", "explicit task ID to preview without resuming")
 		fs.StringVar(&req.Question, "question", "", "optional fuller question for one local lookup")
 		fs.Var(&files, "file", "project-relative path to prioritize (repeatable)")

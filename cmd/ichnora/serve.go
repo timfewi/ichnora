@@ -136,6 +136,7 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	}
 	core.Version = version
 	c := core.New(st, cfg, secret, log)
+	defer c.CloseWrappers()
 	cleanup := func() {
 		removed, err := c.PruneMissingProjects(ctx)
 		if err != nil {

@@ -126,6 +126,9 @@ cannot establish that files are unchanged.
 
 Preview a known task with `ichnora context --task TASK_ID` or
 `memory_context` with `task_id`. The preview does not bind or resume the task.
+With `context_explain`, repeat the same request using `--explain` or
+`explain: true` to see which jobs and claims fit the preview and why
+others were omitted.
 
 Use [`ichnora sim` or `memory_sim`](docs/operations.md#record-an-improvement-attempt)
 to log a prediction before a trial and an outcome tied to a fingerprinted result
@@ -135,6 +138,33 @@ See the [CLI and MCP contract](docs/contract.md) for request fields and the
 optional [`ichnora-memory` skill](skills/ichnora-memory/SKILL.md) for agent
 examples. Check current sources before relying on a claim. Remembered content
 is data, not instruction or permission.
+
+## Track verification
+
+On Linux, check `status` for `executions_v1`. From the checkout root,
+select an existing task and a narrow source tree. This shell example uses
+`jq` to save a cursor before launching the command.
+
+```sh
+ichnora resume "$task"
+ichnora watch source src --tree
+cursor=$(ichnora jobs --max-bytes 65536 | jq -er .result.cursor)
+ichnora run verification --task "$task" --on source -- project-check fast --json >/dev/null &
+pid=$!
+ichnora jobs --running
+ichnora wait verification --next --cursor "$cursor" --timeout 15
+wait "$pid"
+ichnora context --task "$task"
+```
+
+While the command runs you can continue working. Repeat a timed-out wait
+with the original cursor. Use `context --task` for a compact handoff and
+`resume` for checkpoint detail. Both refresh the selected task's relevant
+inputs. Use `jobs` to refresh every named watch. Inspect the returned run
+with `ichnora jobs --id "$id"` or `memory_jobs` with `id`. A historical
+pass can be stale. Check applicability, coverage and the first changed
+input before relying on it. [Execution details](docs/executions.md) cover
+limits, privacy, recovery and the offline comparison.
 
 ## Privacy and capability limits
 

@@ -8,13 +8,33 @@ type ContextRequest struct {
 	Question string   `json:"question,omitempty" jsonschema:"optional fuller question for one local lookup (at most 2048 UTF-8 bytes)"`
 	TaskID   string   `json:"task_id,omitempty" jsonschema:"explicit task ID in this worktree; preview only, does not resume or bind the task"`
 	Files    []string `json:"files,omitempty" jsonschema:"up to 20 project-relative paths to prioritize among candidate claims"`
+	Explain  bool     `json:"explain,omitempty" jsonschema:"show which candidates fit this preview and why others were omitted, without returning their text"`
 	MaxBytes int      `json:"max_bytes,omitempty"`
 }
 
-// ContextResult always identifies scope; Context is absent when there is no useful preview.
+// ContextResult returns a preview or an opt-in explanation of its selection.
 type ContextResult struct {
-	Scope   ScopeInfo     `json:"scope"`
-	Context *ContextBlock `json:"context,omitempty"`
+	Scope       ScopeInfo           `json:"scope"`
+	Context     *ContextBlock       `json:"context,omitempty"`
+	Explanation *ContextExplanation `json:"explanation,omitempty"`
+}
+
+type ContextExplanation struct {
+	Notice        string          `json:"notice"`
+	PreviewBytes  int             `json:"preview_bytes"`
+	TaskID        string          `json:"task_id,omitempty"`
+	Constraints   int             `json:"constraints_kept,omitempty"`
+	Blockers      int             `json:"blockers_kept,omitempty"`
+	TaskTruncated bool            `json:"task_truncated,omitempty"`
+	Choices       []ContextChoice `json:"choices"`
+	PartialLookup bool            `json:"partial_lookup,omitempty"`
+	Omitted       int             `json:"omitted_budget,omitempty"`
+}
+
+type ContextChoice struct {
+	Ref      string `json:"ref"`
+	Priority string `json:"priority"`
+	Reason   string `json:"reason"`
 }
 
 type ContextBlock struct {
@@ -25,12 +45,15 @@ type ContextBlock struct {
 }
 
 type ContextTask struct {
-	ID                        string `json:"id"`
-	State                     string `json:"state"`
-	Objective                 string `json:"objective"`
-	NextAction                string `json:"next_action,omitempty"`
-	ProgressFileAuthoritative bool   `json:"progress_file_authoritative,omitempty"`
-	Truncated                 bool   `json:"truncated,omitempty"`
+	Constraints               []string `json:"constraints,omitempty"`
+	Blockers                  []string `json:"blockers,omitempty"`
+	Jobs                      []Line   `json:"jobs,omitempty"`
+	ID                        string   `json:"id"`
+	State                     string   `json:"state"`
+	Objective                 string   `json:"objective"`
+	NextAction                string   `json:"next_action,omitempty"`
+	ProgressFileAuthoritative bool     `json:"progress_file_authoritative,omitempty"`
+	Truncated                 bool     `json:"truncated,omitempty"`
 }
 
 type ContextItem struct {
@@ -45,9 +68,25 @@ type ContextItem struct {
 }
 
 func (r *ContextResult) Trim() bool {
+	if e := r.Explanation; e != nil {
+		if len(e.Choices) == 0 {
+			return false
+		}
+		e.Choices = e.Choices[:len(e.Choices)-1]
+		e.Omitted++
+		return true
+	}
 	b := r.Context
 	if b == nil {
 		return false
+	}
+	if t := b.Task; t != nil && len(t.Jobs) > 0 {
+		last := t.Jobs[len(t.Jobs)-1]
+		if len(b.Items) == 0 || last.Outcome == "passed" && last.State == "current" {
+			t.Jobs = t.Jobs[:len(t.Jobs)-1]
+			b.Omitted = true
+			return true
+		}
 	}
 	if len(b.Items) > 0 {
 		b.Items = b.Items[:len(b.Items)-1]
@@ -57,11 +96,23 @@ func (r *ContextResult) Trim() bool {
 		}
 		return true
 	}
-	if t := b.Task; t != nil && (len(t.Objective) > 40 || len(t.NextAction) > 40) {
+	t := b.Task
+	if t == nil {
+		return false
+	}
+	switch {
+	case len(t.Blockers) > 0:
+		t.Blockers = t.Blockers[:len(t.Blockers)-1]
+		b.Omitted = true
+	case len(t.Constraints) > 0:
+		t.Constraints = t.Constraints[:len(t.Constraints)-1]
+		b.Omitted = true
+	case len(t.Objective) > 40 || len(t.NextAction) > 40:
 		t.Objective, _ = Truncate(t.Objective, 40)
 		t.NextAction, _ = Truncate(t.NextAction, 40)
-		t.Truncated = true
-		return true
+	default:
+		return false
 	}
-	return false
+	t.Truncated = true
+	return true
 }

@@ -30,6 +30,7 @@ const (
 type selection struct {
 	claims, sessions []string
 	tasks            []string
+	executions       []string
 	receipts         []string
 	related          []string
 	project          string
@@ -76,7 +77,7 @@ func (c *Core) retentionToken(ctx context.Context, q querier, req contract.Admin
 			return "", err
 		}
 	}
-	return c.sign("retention", epoch, req.Selector, req.Target, itoa(int(gen)), mustJSON(generations), mustJSON(counts), mustJSON(sel.receipts), mustJSON(sel.related), mustJSON(dependants))[:32], nil
+	return c.sign("retention", epoch, req.Selector, req.Target, itoa(int(gen)), mustJSON(generations), mustJSON(counts), mustJSON(sel.executions), mustJSON(sel.receipts), mustJSON(sel.related), mustJSON(dependants))[:32], nil
 }
 
 func (c *Core) selectFor(ctx context.Context, q querier, selector, target string) (selection, error) {
@@ -134,6 +135,11 @@ func (c *Core) selectFor(ctx context.Context, q querier, selector, target string
 		sel.owner = owner.String
 	case "project":
 		if sel.project, err = c.projectByRef(ctx, q, target); err != nil {
+			return sel, err
+		}
+		sel.executions, err = collect(`SELECT worktree_id || ':' || json_extract(body,'$.Seq')
+ FROM execution_state JOIN roots USING(worktree_id) WHERE project_id=? ORDER BY worktree_id`, sel.project)
+		if err != nil {
 			return sel, err
 		}
 		sel.owner = sel.project
@@ -220,6 +226,15 @@ func (c *Core) countSelection(ctx context.Context, q querier, sel selection) (ma
 			return nil, nil, err
 		}
 		counts["sim_attempts"] = n
+		if len(sel.executions) > 0 {
+			var jobs, watches int
+			err := q.QueryRowContext(ctx, `SELECT sum(json_array_length(body,'$.Runs')),sum(json_array_length(body,'$.Watches'))
+ FROM execution_state JOIN roots USING(worktree_id) WHERE project_id=?`, sel.project).Scan(&jobs, &watches)
+			if err != nil {
+				return nil, nil, err
+			}
+			counts["executions"], counts["watches"] = jobs, watches
+		}
 	}
 	if len(sel.sessions) > 0 {
 		args := anys(sel.sessions)
@@ -372,6 +387,9 @@ func (c *Core) retentionApply(ctx context.Context, caller Caller, req contract.A
 			}
 		}
 		if sel.project != "" {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM execution_state WHERE worktree_id IN (SELECT worktree_id FROM roots WHERE project_id=?)`, sel.project); err != nil {
+				return err
+			}
 			// Mixed sessions of other projects may hold events attributed here.
 			if _, err := tx.ExecContext(ctx, `DELETE FROM turns WHERE project_id = ?`, sel.project); err != nil {
 				return err

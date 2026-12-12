@@ -22,7 +22,9 @@ import (
 const (
 	maxBody     = 1 << 20
 	maxInFlight = 32
-	opTimeout   = 20 * time.Second
+	// Long waits must leave room for the operations that complete them.
+	maxJobRequests = maxInFlight - 4
+	opTimeout      = 20 * time.Second
 	// RoleHeader lets a client narrow, never widen, its socket's roles.
 	RoleHeader = "X-Ichnora-Role"
 )
@@ -30,22 +32,28 @@ const (
 type peerKey struct{}
 
 type peer struct {
-	uid int
-	cwd func() string
+	openWrapper func() core.Wrapper
+	uid         int
+	cwd         func() string
 }
 
 // Server serves one core on several sockets with per-socket roles.
 type Server struct {
-	core    *core.Core
-	log     *slog.Logger
-	mu      sync.Mutex
-	servers []*http.Server
-	sem     chan struct{}
+	core     *core.Core
+	log      *slog.Logger
+	mu       sync.Mutex
+	servers  []*http.Server
+	sem      chan struct{}
+	jobSlots chan struct{}
 }
 
 // New creates a server.
 func New(c *core.Core, log *slog.Logger) *Server {
-	return &Server{core: c, log: log, sem: make(chan struct{}, maxInFlight)}
+	return &Server{
+		core: c, log: log,
+		sem:      make(chan struct{}, maxInFlight),
+		jobSlots: make(chan struct{}, maxJobRequests),
+	}
 }
 
 // Listen creates a private Unix socket, replacing only a stale socket file.
@@ -139,7 +147,7 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 		roles = narrowed
 	}
 	cwd := p.cwd()
-	return core.Caller{Roles: roles, Cwd: cwd}, true
+	return core.Caller{Roles: roles, Cwd: cwd, OpenWrapper: p.openWrapper}, true
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[contract.Role]bool, binding *WorktreeBinding, prototype bool) {
@@ -169,13 +177,20 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 		}
 		caller.BoundRoot = binding.root
 	}
-	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	default:
+	if op == "jobs" {
+		select {
+		case s.jobSlots <- struct{}{}:
+			defer func() { <-s.jobSlots }()
+		default:
+			fail(http.StatusServiceUnavailable, contract.Errf(contract.CodeBusy, "too many job requests in flight, retry later"))
+			return
+		}
+	}
+	if !s.admit(r.Context(), op) {
 		fail(http.StatusServiceUnavailable, contract.Errf(contract.CodeBusy, "too many requests in flight; retry later"))
 		return
 	}
+	defer func() { <-s.sem }()
 	ctx, cancel := context.WithTimeout(r.Context(), opTimeout)
 	defer cancel()
 	body := http.MaxBytesReader(w, r.Body, maxBody)
@@ -185,6 +200,27 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 		return
 	}
 	_, _ = w.Write(out)
+}
+
+// A burst of simultaneous completions can briefly fill every remaining
+// slot. Only jobs already counted against jobSlots may queue behind them.
+// Other operations keep their existing fail-fast admission policy.
+func (s *Server) admit(ctx context.Context, op string) bool {
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+	}
+	if op != "jobs" {
+		return false
+	}
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+	case <-time.After(200 * time.Millisecond):
+	}
+	return false
 }
 
 func prototypeOperation(op string, admin bool) bool {
@@ -202,6 +238,10 @@ func prototypeOperation(op string, admin bool) bool {
 // response. It is shared by the socket server and in-process tests.
 func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, body io.Reader) ([]byte, *contract.Error) {
 	switch op {
+	case "track":
+		return dispatchUnbounded(ctx, c, caller, op, body, c.Track)
+	case "jobs":
+		return dispatchBounded(ctx, c, caller, op, body, c.Jobs)
 	case "sim":
 		return dispatchBounded(ctx, c, caller, op, body, c.Sim)
 	case "context":
