@@ -82,8 +82,10 @@ type restoreStage struct {
 // stageRestore validates and migrates a snapshot before changing live state.
 // Unique staging names let a later restore retry after an interrupted attempt.
 func stageRestore(ctx context.Context, stateDir, backup string) (stage restoreStage, err error) {
-	if _, err := store.Verify(ctx, backup); err != nil {
+	if st, err := os.Stat(backup); err != nil {
 		return stage, err
+	} else if !st.Mode().IsRegular() {
+		return stage, errors.New("backup must be a regular file")
 	}
 	stage.dir, err = os.MkdirTemp(stateDir, ".ichnora-restore-")
 	if err != nil {
@@ -95,7 +97,10 @@ func stageRestore(ctx context.Context, stateDir, backup string) (stage restoreSt
 		}
 	}()
 	stage.path = filepath.Join(stage.dir, dbName)
-	if _, err = store.Snapshot(ctx, backup, stage.path); err != nil {
+	if err = copyFile(backup, stage.path); err != nil {
+		return stage, err
+	}
+	if err = store.VerifySnapshot(ctx, backup, stage.path); err != nil {
 		return stage, err
 	}
 	stage.version, err = store.PrepareRestore(ctx, stage.path)
@@ -130,6 +135,13 @@ func preserveDatabase(ctx context.Context, target string) (string, error) {
 			return preserveCorruptDatabase(target, previous)
 		}
 		return "", err
+	}
+	// Keep healthy previous snapshots usable for a rollback. A corrupt
+	// current database must never prevent recovery from a verified copy.
+	if version, err := store.Verify(ctx, previous); err == nil && version >= 4 {
+		if err := store.SealSnapshot(previous, version); err != nil {
+			return "", err
+		}
 	}
 	if err := syncDir(filepath.Dir(target)); err != nil {
 		return "", err

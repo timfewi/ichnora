@@ -1,0 +1,282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["contract", "op", "ok"],
+  "properties": {
+    "contract": {
+      "const": "ichnora/2"
+    },
+    "op": {
+      "const": "evidence"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "min_bytes": {
+          "type": "integer"
+        },
+        "current_revision": {
+          "type": "integer"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "id",
+        "status",
+        "applicability",
+        "checks",
+        "gaps",
+        "gaps_total",
+        "complete",
+        "omitted_budget",
+        "budget"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "type": "string"
+        },
+        "applicability": {
+          "type": "string"
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "checked_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "independent_observations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "decision_record": {
+          "type": "boolean"
+        },
+        "source_worktree": {
+          "type": "string"
+        },
+        "conflict_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflicts_with": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "role",
+              "kind",
+              "ref",
+              "state",
+              "validation",
+              "stored"
+            ],
+            "properties": {
+              "role": {
+                "enum": ["support", "depends"]
+              },
+              "kind": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "state": {
+                "enum": ["ok", "lost"]
+              },
+              "stored": {
+                "type": "object"
+              },
+              "validation": {
+                "type": "string"
+              },
+              "basis": {
+                "enum": [
+                  "calling_worktree",
+                  "source_worktree",
+                  "environment",
+                  "premise",
+                  "stored_record"
+                ]
+              },
+              "outcome": {
+                "$ref": "#/$defs/outcome"
+              },
+              "reason_code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "checked_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "calling": {
+                "type": "object",
+                "required": ["outcome", "reason_code"],
+                "properties": {
+                  "outcome": {
+                    "$ref": "#/$defs/outcome"
+                  },
+                  "reason_code": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gaps_total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "omitted_budget": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "budget": {
+          "type": "object",
+          "required": ["max_bytes", "unit"],
+          "properties": {
+            "max_bytes": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 262144
+            },
+            "unit": {
+              "const": "UTF-8 bytes"
+            }
+          }
+        },
+        "valid_from": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "review_due_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "review_due": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "anyOf": [
+          {
+            "required": ["reason_code"]
+          },
+          {
+            "required": ["checked_at"]
+          },
+          {
+            "required": ["independent_observations"]
+          },
+          {
+            "properties": {
+              "checks": {
+                "contains": {
+                  "anyOf": [
+                    {
+                      "required": ["outcome"]
+                    },
+                    {
+                      "required": ["basis"]
+                    },
+                    {
+                      "required": ["reason_code"]
+                    },
+                    {
+                      "required": ["checked_at"]
+                    },
+                    {
+                      "required": ["calling"]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "required": ["reason_code", "checked_at", "independent_observations"],
+        "properties": {
+          "checks": {
+            "items": {
+              "required": ["outcome", "basis", "reason_code", "checked_at"]
+            }
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "ok": {
+          "const": true
+        }
+      },
+      "required": ["result"],
+      "not": {
+        "required": ["error"]
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        }
+      },
+      "required": ["error"],
+      "not": {
+        "required": ["result"]
+      }
+    }
+  ],
+  "$defs": {
+    "outcome": {
+      "enum": ["match", "mismatch", "unknown", "not_checked"]
+    }
+  }
+}

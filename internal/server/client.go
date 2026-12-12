@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -35,7 +36,7 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	unavailable := contract.Errf(contract.CodeUnavailable, "the Ichnora service socket is unavailable; no memory was read or written")
+	unavailable := contract.Errf(contract.CodeUnavailable, "the Ichnora service socket is unavailable. No request was sent")
 	if c.Socket == "" {
 		return nil, unavailable
 	}
@@ -56,19 +57,22 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 	}
 	resp, err := (&http.Client{Transport: transport}).Do(httpReq)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, contract.Errf(contract.CodeUnavailable, "the Ichnora service did not answer in time; the outcome is unknown")
+		var transportErr *net.OpError
+		if errors.As(err, &transportErr) && transportErr.Op == "dial" {
+			return nil, unavailable
 		}
-		return nil, unavailable
+		// Once connected the writer may have committed even if the
+		// client never received a single response byte.
+		return nil, contract.Errf(contract.CodeUnavailable, "no service response. The outcome is unknown")
 	}
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
-		return nil, unavailable
+		return nil, contract.Errf(contract.CodeUnavailable, "incomplete service response. The outcome is unknown")
 	}
 	var env contract.Response
 	if json.Unmarshal(out, &env) != nil {
-		return nil, contract.Errf(contract.CodeInternal, "the service returned an invalid response")
+		return nil, contract.Errf(contract.CodeInternal, "invalid service response. The outcome is unknown")
 	}
 	if !env.OK {
 		if env.Error == nil {

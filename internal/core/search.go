@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -18,25 +19,36 @@ import (
 var groupOrder = map[string]int{"conflict": 0, "working": 1, "lead": 2, "source": 3, "history": 4}
 
 type claimRow struct {
-	RowID                                                                                                          int64
+	RowID, Revision                                                                                                int64
 	ID, Project, Worktree, Task, Kind, Title, Body, Rationale, Status, Reason, Origin, Lineage, Transform, Created string
-	EventTime, Validated, Expires, SupersededBy                                                                    string
+	EventTime, Validated, Expires, SupersededBy, ValidFrom, ReviewDueAt                                            string
 }
 
-const claimColumns = `c.rowid, c.id, c.project_id, coalesce(c.worktree_id, ''), coalesce(c.task_id, ''), c.kind, c.title, c.body,
+const claimColumns = `c.rowid, c.revision, c.id, c.project_id, coalesce(c.worktree_id, ''), coalesce(c.task_id, ''), c.kind, c.title, c.body,
 	c.rationale, c.status, c.status_reason, c.origin, c.lineage, c.transform, c.created_at, coalesce(c.event_time, ''),
-	coalesce(c.validated_at, ''), coalesce(c.expires_at, ''), coalesce(c.superseded_by, '')`
+	coalesce(c.validated_at, ''), coalesce(c.expires_at, ''), coalesce(c.superseded_by, ''),coalesce(c.valid_from,''),coalesce(c.review_due_at,'')`
 
 func scanClaim(rows interface{ Scan(...any) error }) (claimRow, error) {
 	var r claimRow
-	err := rows.Scan(&r.RowID, &r.ID, &r.Project, &r.Worktree, &r.Task, &r.Kind, &r.Title, &r.Body, &r.Rationale, &r.Status,
-		&r.Reason, &r.Origin, &r.Lineage, &r.Transform, &r.Created, &r.EventTime, &r.Validated, &r.Expires, &r.SupersededBy)
+	err := rows.Scan(&r.RowID, &r.Revision, &r.ID, &r.Project, &r.Worktree, &r.Task, &r.Kind, &r.Title, &r.Body, &r.Rationale, &r.Status,
+		&r.Reason, &r.Origin, &r.Lineage, &r.Transform, &r.Created, &r.EventTime, &r.Validated, &r.Expires, &r.SupersededBy, &r.ValidFrom, &r.ReviewDueAt)
+	if err == nil {
+		err = contract.StoredValidity(r.ValidFrom, r.Expires, r.ReviewDueAt)
+	}
 	return r, err
 }
 
 type refRow struct {
 	Role, Kind, Ref, Root, State, Lost string
 	Detail                             contract.Ref
+}
+
+// Keep the original SIM key for lookups, even when its displayed ID is hidden.
+func (r refRow) displayRef() string {
+	if r.Kind == "attempt" {
+		return r.Detail.Ref
+	}
+	return r.Ref
 }
 
 // storedRef is the response projection, separate from the capture input.
@@ -61,32 +73,28 @@ func (r refRow) stored(ctx context.Context, q querier, owner string, shared bool
 	return out, nil
 }
 
-func loadRefs(ctx context.Context, q querier, id string) ([]refRow, error) {
-	rows, err := q.QueryContext(ctx, `SELECT role, kind, ref, detail, root, state, lost_reason FROM refs WHERE claim_id = ? ORDER BY role, kind, ref`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []refRow
-	for rows.Next() {
-		var r refRow
-		var detail string
-		if err := rows.Scan(&r.Role, &r.Kind, &r.Ref, &detail, &r.Root, &r.State, &r.Lost); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(detail), &r.Detail)
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 const deletedClaimSupport = "source claim deleted"
+
+func privateSupport(kind string) bool {
+	switch kind {
+	case "checkpoint", "attempt", "event", "turn":
+		return true
+	}
+	return false
+}
 
 // projectRefs omits hidden premises and preserves the deletion reason without
 // the lost premise's ID or details.
-func projectRefs(ctx context.Context, q querier, s Scope, refs []refRow) ([]refRow, error) {
+func projectRefs(ctx context.Context, q querier, s Scope, refs []refRow, shared bool) ([]refRow, error) {
 	var out []refRow
 	for _, r := range refs {
+		if shared && privateSupport(r.Kind) {
+			continue
+		}
+		if r.State == "lost" && r.Lost == "source deleted" {
+			out = append(out, refRow{Role: r.Role, Kind: r.Kind, State: r.State, Lost: r.Lost})
+			continue
+		}
 		if r.Kind == "claim" {
 			_, visible, err := inScopeClaim(ctx, q, s, r.Ref)
 			if err != nil {
@@ -99,13 +107,23 @@ func projectRefs(ctx context.Context, q querier, s Scope, refs []refRow) ([]refR
 				continue
 			}
 		}
+		if err := visibleFields(ctx, q, s, &r.Lost, &r.Detail.Locator, &r.Detail.Ref, &r.Detail.Digest); err != nil {
+			return nil, err
+		}
+		if r.Kind == "attempt" {
+			if err := visibleFields(ctx, q, s, &r.Detail.Path); err != nil {
+				return nil, err
+			}
+		}
+		if r.Kind == "external" || r.Kind == "check" {
+			r.Ref = r.Detail.Ref + r.Detail.Locator
+		}
 		out = append(out, r)
 	}
 	return out, nil
 }
 
-// projectCheckpoint filters only the decoded response, not the stored history.
-func projectCheckpoint(ctx context.Context, q querier, s Scope, cp *contract.Checkpoint) error {
+func filterDecisions(ctx context.Context, q querier, s Scope, cp *contract.Checkpoint) error {
 	visible := cp.Decisions[:0]
 	for _, id := range cp.Decisions {
 		_, ok, err := inScopeClaim(ctx, q, s, id)
@@ -118,6 +136,43 @@ func projectCheckpoint(ctx context.Context, q querier, s Scope, cp *contract.Che
 	}
 	cp.Decisions = visible
 	return nil
+}
+
+// projectCheckpoint filters only the decoded response, not the stored history.
+func projectCheckpoint(ctx context.Context, q querier, s Scope, cp *contract.Checkpoint) error {
+	if err := filterDecisions(ctx, q, s, cp); err != nil {
+		return err
+	}
+	for _, list := range [][]string{cp.Constraints, cp.Remaining, cp.Completed, cp.Blockers} {
+		for i, text := range list {
+			v, err := visibleText(ctx, q, s, text)
+			if err != nil {
+				return err
+			}
+			list[i] = v
+		}
+	}
+	fields := []*string{&cp.Objective, &cp.NextAction}
+	for i := range cp.Verification {
+		v := &cp.Verification[i]
+		fields = append(fields, &v.Check, &v.At, &v.Inputs.Epoch, &v.Inputs.Revision)
+		for path, digest := range v.Inputs.Files {
+			visiblePath, err := visibleText(ctx, q, s, path)
+			if err != nil {
+				return err
+			}
+			visibleDigest, err := visibleText(ctx, q, s, digest)
+			if err != nil {
+				return err
+			}
+			if visiblePath != path || visibleDigest != digest {
+				// A withheld input must not yield a successful partial check.
+				delete(v.Inputs.Files, path)
+				v.Inputs.Files["[unavailable]"] = ""
+			}
+		}
+	}
+	return visibleFields(ctx, q, s, fields...)
 }
 
 func depsOf(refs []refRow) []contract.Ref {
@@ -207,6 +262,12 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 	default:
 		return nil, 0, contract.Errf(contract.CodeInvalid, "view must be working, history, all or review")
 	}
+	if req.Projection != "" && req.Projection != "compact" {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "projection must be compact or omitted")
+	}
+	if f := req.FileFilter; f != "" && (len(f) > 512 || !filepath.IsLocal(f) || f == "." || filepath.Clean(f) != f || strings.ContainsRune(f, 0)) {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "file_filter must be a clean project-relative path")
+	}
 	if len(req.Question) > 2048 {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "question must be at most 2048 UTF-8 bytes")
 	}
@@ -241,7 +302,19 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 		return nil, 0, err
 	}
 	res, err := c.searchLookup(ctx, snapshot, s, ev, req, budget, since, until, nil)
+	if err == nil && req.Projection == "compact" {
+		compactItems(res.Items)
+		if res.Followup != nil {
+			compactItems(res.Followup.Items)
+		}
+	}
 	return res, budget, err
+}
+
+func compactItems(items []contract.Item) {
+	for i, it := range items {
+		items[i] = contract.Item{ID: it.ID, Group: it.Group, Kind: it.Kind, Status: it.Status, Revision: it.Revision, Applicability: it.Applicability, ReasonCode: it.ReasonCode, ReviewDue: it.ReviewDue, ConflictCount: len(it.ConflictsWith)}
+	}
 }
 
 type contextSearch struct {
@@ -262,7 +335,7 @@ func (c *Core) lookupScope(ctx context.Context, db querier, caller Caller) (Scop
 	return s, ev, nil
 }
 
-func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *evaluator, req contract.SearchRequest, budget int, since, until string, compact *contextSearch) (*contract.SearchResult, error) {
+func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *evaluator, req contract.SearchRequest, budget int, since, until string, compact *contextSearch) (*contract.SearchResult, error) {
 	if req.DerivedFrom != "" {
 		if _, visible, err := inScopeClaim(ctx, snapshot, s, req.DerivedFrom); err != nil {
 			return nil, err
@@ -290,7 +363,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *ev
 	}
 	var all []ranked
 	supportMemo := map[string][]string{}
-	rankNow := c.Now()
+	rankNow := ev.at
 	var checkpointIDs []string
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
@@ -298,20 +371,30 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *ev
 			match = ""
 		}
 	}
-	err := walkClaims(ctx, snapshot, s, req, match, since, until, func(cl claimRow) error {
-		r, err := c.rankClaim(ctx, snapshot, ev, s, cl, req, terms, supportMemo, rankNow, compact != nil)
+	err := walkClaimBatches(ctx, snapshot, s, req, match, since, until, func(batch []claimRow) error {
+		ids := make([]string, len(batch))
+		for i, cl := range batch {
+			ids[i] = cl.ID
+		}
+		evidence, err := batchEvidence(ctx, snapshot, s, ids, ev.now)
 		if err != nil {
 			return err
 		}
-		if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
-			all = append(all, r)
+		for _, cl := range batch {
+			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
+			if err != nil {
+				return err
+			}
+			if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
+				all = append(all, r)
+			}
 		}
 		return nil
 	}, checkpointIDs...)
 	if err != nil {
 		return nil, err
 	}
-	if compact == nil && req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
+	if compact == nil && req.FileFilter == "" && req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
 		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
 		if err != nil {
 			return nil, err
@@ -339,7 +422,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot *sql.Tx, s Scope, ev *ev
 	seenStatements := map[string]int{}
 	var visible []ranked
 	for _, r := range all {
-		if req.View == "review" && (r.group == "working" || r.item.Status == "invalidated" || r.item.Status == "superseded") {
+		if req.View == "review" && ((r.group == "working" && !r.item.ReviewDue) || r.item.Status == "invalidated" || r.item.Status == "superseded") {
 			continue
 		}
 
@@ -449,10 +532,10 @@ func appendOnce(list []string, s string) []string {
 }
 
 // conflictsOf lists unresolved contradictions with other active, visible claims.
-func conflictsOf(ctx context.Context, q querier, s Scope, id string) ([]string, error) {
+func conflictsOf(ctx context.Context, q querier, s Scope, id, now string) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.id FROM links l JOIN claims c ON c.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
-		WHERE l.relation = 'contradicts' AND (l.from_id = ? OR l.to_id = ?) AND c.status IN ('observed', 'inferred', 'disputed')
-		AND `+visibleClaimSQL+` ORDER BY c.id`, id, id, id, s.ProjectID, s.ProjectID)
+		WHERE l.relation = 'contradicts' AND (l.from_id = ? OR l.to_id = ?) AND `+activeConflictSQL+`
+		AND `+visibleClaimSQL+` ORDER BY c.id`, id, id, id, now, now, s.ProjectID, s.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +573,9 @@ func (c *Core) Read(ctx context.Context, caller Caller, req contract.ReadRequest
 	if err != nil {
 		return nil, 0, err
 	}
+	if req.Chunked && len(req.IDs) != 1 || !req.Chunked && req.Cursor != "" {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "chunked reads require one ID and read cursors require chunked mode")
+	}
 	if len(req.IDs) == 0 || len(req.IDs) > 20 {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "read between 1 and 20 ids")
 	}
@@ -519,6 +605,13 @@ func (c *Core) Read(ctx context.Context, caller Caller, req contract.ReadRequest
 		}
 		res.Records = append(res.Records, rec)
 	}
+	if req.Chunked && len(res.Records) == 1 {
+		if err := c.recordChunk(ctx, db, s, req.Cursor, res); err != nil {
+			return nil, 0, err
+		}
+	} else if req.Cursor != "" {
+		return nil, 0, errCursor
+	}
 	return res, budget, nil
 }
 
@@ -543,7 +636,7 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
-		conflicts, err := conflictsOf(ctx, db, s, id)
+		conflicts, err := conflictsOf(ctx, db, s, id, ev.now)
 		if err != nil {
 			return contract.Record{}, false, err
 		}
@@ -551,7 +644,7 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
-		refs, err = projectRefs(ctx, db, s, refs)
+		refs, err = projectRefs(ctx, db, s, refs, cl.Project != s.ProjectID)
 		if err != nil {
 			return contract.Record{}, false, err
 		}
@@ -569,22 +662,46 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			if err != nil {
 				return contract.Record{}, false, err
 			}
-			outRefs = append(outRefs, refOut{r.Role, r.Kind, r.Ref, r.State, r.Lost, detail})
+			outRefs = append(outRefs, refOut{r.Role, r.Kind, r.displayRef(), r.State, r.Lost, detail})
 		}
-		var alts []string
-		_ = json.Unmarshal([]byte(c.claimAlternatives(ctx, db, id)), &alts)
+		var alternatives, consequences string
+		if err := db.QueryRowContext(ctx, `SELECT alternatives,consequences FROM claims WHERE id = ?`, id).Scan(&alternatives, &consequences); err != nil {
+			return contract.Record{}, false, err
+		}
+		alts, err := contract.StoredList(alternatives)
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		effects, err := contract.StoredList(consequences)
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		if err := projectClaim(ctx, db, s, &cl); err != nil {
+			return contract.Record{}, false, err
+		}
+		for _, list := range [][]string{alts, effects} {
+			for i, text := range list {
+				list[i], err = visibleText(ctx, db, s, text)
+				if err != nil {
+					return contract.Record{}, false, err
+				}
+			}
+		}
 		data := withoutEmpty(map[string]any{"kind": cl.Kind, "title": cl.Title, "body": cl.Body, "rationale": cl.Rationale,
-			"alternatives": alts, "task_id": cl.Task, "status_reason": cl.Reason, "replaced_by": cl.SupersededBy,
+			"alternatives": alts, "consequences": effects, "task_id": cl.Task, "status_reason": cl.Reason, "replaced_by": cl.SupersededBy,
 			"conflicts_with": conflicts, "refs": outRefs, "independent_support": len(roots), "derivation": cl.Transform,
 			"provenance": withoutEmpty(map[string]any{"origin": originLabel(cl.Origin), "created_at": contract.Seconds(cl.Created),
-				"event_time": contract.Seconds(cl.EventTime), "validated_at": contract.Seconds(cl.Validated), "expires_at": cl.Expires})})
+				"event_time": contract.Seconds(cl.EventTime), "validated_at": contract.Seconds(cl.Validated), "expires_at": cl.Expires, "valid_from": cl.ValidFrom, "review_due_at": cl.ReviewDueAt})})
+		if cl.ReviewDueAt != "" && cl.ReviewDueAt <= ev.now {
+			data["review_due"] = true
+		}
 		if cl.Project != s.ProjectID {
 			data["shared_from"] = "another project"
 		} else if cl.Worktree != s.Worktree {
 			data["source_worktree"] = cl.Worktree
 		}
-		return contract.Record{ID: id, Type: "claim", Data: raw(data), Status: cl.Status, Applicability: v.state,
-			Reasons: firstN(v.reasons, 8)}, true, nil
+		return contract.Record{ID: id, Revision: cl.Revision, Type: "claim", Data: raw(data), Status: cl.Status, Applicability: v.state,
+			ReasonCode: v.code, Reasons: firstN(v.reasons, 8)}, true, nil
 	case strings.HasPrefix(id, "tsk_"):
 		t, ok, err := c.loadTask(ctx, db, s, id)
 		if err != nil || !ok {
@@ -598,7 +715,9 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			return contract.Record{}, false, err
 		}
 		var children int
-		_ = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoints WHERE task_id = ? AND accepted = 0`, id).Scan(&children)
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoints WHERE task_id = ? AND accepted = 0`, id).Scan(&children); err != nil {
+			return contract.Record{}, false, err
+		}
 		return contract.Record{ID: id, Type: "task", Data: raw(map[string]any{"task": t, "checkpoint": cp,
 			"unaccepted_child_conclusions": children}), Status: t.State}, true, nil
 	case strings.HasPrefix(id, "ckp_"):
@@ -613,8 +732,8 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err != nil {
 			return contract.Record{}, false, err
 		}
-		var cp contract.Checkpoint
-		if err := json.Unmarshal([]byte(body), &cp); err != nil {
+		cp, err := contract.StoredCheckpoint(body)
+		if err != nil {
 			return contract.Record{}, false, err
 		}
 		if err := projectCheckpoint(ctx, db, s, &cp); err != nil {
@@ -632,8 +751,17 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			flags, tool_name, outcome, text, invalid, id_basis FROM events WHERE id = ? AND project_id = ?`, id, s.ProjectID).
 			Scan(&e.Session, &e.Kind, &e.Time, &e.Seq, &e.Ingested, &e.Source, &e.Digest, &e.Adapter, &e.Flags, &e.Tool, &e.Outcome,
 				&e.Text, &e.Invalid, &e.Basis)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return contract.Record{}, false, nil
+		}
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		if _, err := contract.DecodeStoredObject[map[string]json.RawMessage](e.Flags); err != nil {
+			return contract.Record{}, false, err
+		}
+		if err := visibleFields(ctx, db, s, &e.Text, &e.Invalid, &e.Outcome, &e.Flags); err != nil {
+			return contract.Record{}, false, err
 		}
 		data := map[string]any{"envelope": contract.EventEnvelope, "session": e.Session, "kind": e.Kind,
 			"event_time": nullable(e.Time), "seq": e.Seq.Int64, "seq_known": e.Seq.Valid, "ingested_at": e.Ingested,
@@ -646,8 +774,14 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		var truncated bool
 		err := db.QueryRowContext(ctx, `SELECT session_id, text, digest, invalid, event_time, prev_id, next_id, truncated
 			FROM turns WHERE id = ? AND project_id = ?`, id, s.ProjectID).Scan(&session, &text, &digest, &invalid, &at, &prev, &next, &truncated)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return contract.Record{}, false, nil
+		}
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		if err := visibleFields(ctx, db, s, &text, &invalid); err != nil {
+			return contract.Record{}, false, err
 		}
 		return contract.Record{ID: id, Type: "turn", Data: raw(map[string]any{"session": session, "text": text, "digest": digest,
 			"truncated": truncated, "invalidated": invalid, "event_time": nullable(at), "previous": nullable(prev), "next": nullable(next)}),
@@ -659,8 +793,17 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		err := db.QueryRowContext(ctx, `SELECT harness, native_id, parent_id, boundaries, first_seen, last_seen,
 			(SELECT count(*) FROM events WHERE session_id = s.id), (SELECT count(*) FROM events WHERE session_id = s.id AND project_id IS NULL)
 			FROM sessions s WHERE id = ? AND project_id = ?`, id, s.ProjectID).Scan(&harness, &native, &parent, &boundaries, &first, &last, &events, &unattributed)
-		if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return contract.Record{}, false, nil
+		}
+		if err != nil {
+			return contract.Record{}, false, err
+		}
+		if _, err := contract.DecodeStoredObject[map[string]json.RawMessage](boundaries); err != nil {
+			return contract.Record{}, false, err
+		}
+		if err := visibleFields(ctx, db, s, &boundaries); err != nil {
+			return contract.Record{}, false, err
 		}
 		return contract.Record{ID: id, Type: "session", Data: raw(map[string]any{"harness": harness, "native_id": native,
 			"parent": nullable(parent), "boundaries": json.RawMessage(boundaries), "first_seen": first, "last_seen": last,
@@ -668,12 +811,6 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			"completion": "a session ending is not evidence that its task was accepted"})}, true, nil
 	}
 	return contract.Record{}, false, nil
-}
-
-func (c *Core) claimAlternatives(ctx context.Context, q querier, id string) string {
-	var a string
-	_ = q.QueryRowContext(ctx, `SELECT alternatives FROM claims WHERE id = ?`, id).Scan(&a)
-	return a
 }
 
 // withoutEmpty drops absent values, so a record lists only what it holds.
@@ -707,201 +844,32 @@ func nullable(s sql.NullString) any {
 	return nil
 }
 
-// Evidence validates each support reference and dependency of a claim
-// against current sources and returns bounded excerpts where available.
-func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.EvidenceRequest) (*contract.EvidenceResult, int, error) {
-	if !caller.Has(contract.RoleReader) {
-		return nil, 0, errForbidden
-	}
-	budget, err := contract.Budget(req.MaxBytes)
-	if err != nil {
-		return nil, 0, err
-	}
-	if req.ExcerptLines == 0 {
-		req.ExcerptLines = 20
-	}
-	if req.ExcerptLines < 1 || req.ExcerptLines > 40 {
-		return nil, 0, contract.Errf(contract.CodeInvalid, "excerpt_lines must be 1-40")
-	}
-	db, err := c.beginScopedRead(ctx, caller)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer db.Rollback()
-	s, err := c.scopeAt(ctx, db, caller)
-	if err != nil {
-		return nil, 0, err
-	}
-	if _, ok, err := inScopeClaim(ctx, db, s, req.ID); err != nil {
-		return nil, 0, err
-	} else if !ok {
-		return nil, 0, contract.Errf(contract.CodeNotFound, "no such claim in the caller's scope")
-	}
-	cl, err := scanClaim(db.QueryRowContext(ctx, `SELECT `+claimColumns+` FROM claims c WHERE c.id = ?`, req.ID))
-	if err != nil {
-		return nil, 0, err
-	}
-	refs, err := loadRefs(ctx, db, req.ID)
-	if err != nil {
-		return nil, 0, err
-	}
-	ev, err := c.evaluator(ctx, db)
-	if err != nil {
-		return nil, 0, err
-	}
-	v, err := ev.effective(db, s, cl, refs, 0)
-	if err != nil {
-		return nil, 0, err
-	}
-	res := &contract.EvidenceResult{ID: req.ID, Status: cl.Status, Applicability: v.state, Checks: []contract.SupportCheck{},
-		Gaps: []string{}, Complete: true, Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
-	res.Reasons = firstN(v.reasons, 8)
-	if cl.Project == s.ProjectID && cl.Worktree != s.Worktree {
-		res.SourceWorktree = cl.Worktree
-	}
-	root := ev.roots[cl.Worktree]
-	// Sharing a claim shares its statement and validation, not the origin
-	// project's source text.
-	shared := cl.Project != s.ProjectID
-	if shared {
-		res.Gaps = append(res.Gaps, "excerpts withheld: claim shared from another project")
-	}
-	projected, err := projectRefs(ctx, db, s, refs)
-	if err != nil {
-		return nil, 0, err
-	}
-	if len(projected) != len(refs) {
-		res.Gaps = append(res.Gaps, "some claim support is unavailable in scope")
-	}
-	for _, r := range projected {
-		detail, err := r.stored(ctx, db, cl.Project, shared)
-		if err != nil {
-			return nil, 0, err
-		}
-		chk := contract.SupportCheck{Role: r.Role, Kind: r.Kind, Ref: r.Ref, Stored: raw(detail), State: r.State}
-		if r.State == "lost" {
-			gap := r.Lost
-			if r.Ref != "" {
-				gap = r.Kind + " " + r.Ref + ": " + gap
-			}
-			res.Gaps = append(res.Gaps, gap)
-		}
-		switch r.Kind {
-		case "attempt":
-			chk.Validation = "observed attempt; historical evidence"
-			if !shared {
-				problem, attempt, _ := strings.Cut(r.Ref, "/")
-				var prediction, outcome string
-				err := db.QueryRowContext(ctx, `SELECT prediction, outcome FROM sim_attempts
-					WHERE project_id = ? AND problem = ? AND attempt = ? AND observed_at != ''`, cl.Project, problem, attempt).Scan(&prediction, &outcome)
-				if errors.Is(err, sql.ErrNoRows) {
-					chk.Validation = "missing observed attempt"
-					res.Gaps = append(res.Gaps, chk.Validation)
-				} else if err != nil {
-					return nil, 0, err
-				} else {
-					chk.Excerpt = raw(map[string]string{"prediction": prediction, "outcome": outcome})
-				}
-			}
-		case "event", "turn":
-			table := map[string]string{"event": "events", "turn": "turns"}[r.Kind]
-			var text, invalid string
-			err := db.QueryRowContext(ctx, `SELECT text, invalid FROM `+table+` WHERE id = ? AND project_id = ?`, r.Ref, cl.Project).Scan(&text, &invalid)
-			switch {
-			case err != nil:
-				chk.Validation = "missing: source record deleted or expired"
-				res.Gaps = append(res.Gaps, r.Kind+" "+r.Ref+": source record missing")
-			case invalid != "":
-				chk.Validation = "invalidated: " + invalid
-			default:
-				chk.Validation = "present"
-				if !shared {
-					ex, _ := contract.Truncate(text, 2048)
-					chk.Excerpt = raw(map[string]string{"text": ex})
-				}
-			}
-		case "claim":
-			if r.State == "lost" {
-				chk.Validation = r.Lost
-				break
-			}
-			sv, err := ev.premise(db, s, cl, r.Ref, 1)
-			if err != nil {
-				return nil, 0, err
-			}
-			chk.Validation = "source applicability: " + sv.state
-			if !shared && len(sv.reasons) > 0 {
-				chk.Validation += " (" + sv.reasons[0] + ")"
-			}
-		case "file", "ast":
-			c.fileEvidence(ctx, ev, root, r, req.ExcerptLines, !shared, &chk, res)
-		case "json_field", "revision", "environment", "tabula":
-			dv := verdict{state: ApCurrent}
-			ev.dep(&dv, root, r.Detail)
-			chk.Validation = dv.state + ": " + strings.Join(dv.reasons, "; ")
-			if r.Kind == "tabula" {
-				chk.Adapter = "tabula"
-			}
-		default:
-			chk.Validation = "unverifiable: caller assertion"
-		}
-		res.Checks = append(res.Checks, chk)
-	}
-	if len(refs) == 0 {
-		res.Gaps = append(res.Gaps, "no support or dependencies recorded")
-	}
-	res.GapsTotal = len(res.Gaps)
-	return res, budget, nil
-}
-
-func (c *Core) fileEvidence(ctx context.Context, ev *evaluator, root string, r refRow, lines int, excerpt bool, chk *contract.SupportCheck, res *contract.EvidenceResult) {
-	if root == "" {
-		chk.Validation = "unknown: worktree root no longer mapped"
-		return
-	}
-	f := ev.file(root, r.Detail.Path)
-	switch {
-	case f.reason != "":
-		chk.Validation = "missing: " + f.reason
-		res.Gaps = append(res.Gaps, "file "+r.Detail.Path+" unavailable")
-		return
-	case f.digest != r.Detail.SHA256:
-		chk.Validation = "changed since capture"
-		chk.Current = f.digest
-	default:
-		chk.Validation = "unchanged"
-	}
-	if !excerpt {
-		return
-	}
-	// Exact excerpts come from agent-evidence with the stored digest as guard.
-	start := r.Detail.Line
-	if start < 1 {
-		start = 1
-	}
-	out := c.tools.Read(ctx, root, r.Detail.Path, start, lines, 4096, r.Detail.SHA256)
-	chk.Adapter = "agent-evidence:" + out.Status
-	if out.Status == "ok" {
-		chk.Excerpt = out.Output
-	}
-	if r.Kind == "ast" {
-		abs, err := c.pol.Source(root, r.Detail.Path)
-		if err == nil {
-			a := c.tools.ASTFreshness(ctx, abs)
-			chk.Adapter += "; ast-index:" + a.Status
-		}
-	}
-}
-
 // scopeGeneration identifies the state visible to a scope: the policy
 // generation, the project's own generation and those of projects that share
 // claims into it. Changes elsewhere leave it, and its cursors, unchanged.
 func (c *Core) scopeGeneration(ctx context.Context, q querier, s Scope) (string, error) {
+	return c.scopeVersion(ctx, q, s, true)
+}
+
+// A bounded change feed accepts subsequent writes to the calling project.
+// A foreign project has no local sequence, so its changes require resync.
+func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn bool) (string, error) {
 	policyGen, err := store.Generation(ctx, q)
 	if err != nil {
 		return "", err
 	}
-	parts := []string{itoa(int(policyGen)), itoa(int(store.ProjectGeneration(ctx, q, s.ProjectID)))}
+	epoch, err := store.RestoreEpoch(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	parts := []string{epoch, itoa(int(policyGen))}
+	if includeOwn {
+		own, err := store.ProjectGeneration(ctx, q, s.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, itoa(int(own)))
+	}
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT shared.project_id`+activeSharesFromSQL+` ORDER BY shared.project_id`, s.ProjectID)
 	if err != nil {
 		return "", err
@@ -912,7 +880,11 @@ func (c *Core) scopeGeneration(ctx context.Context, q querier, s Scope) (string,
 		if err := rows.Scan(&p); err != nil {
 			return "", err
 		}
-		parts = append(parts, p+"="+itoa(int(store.ProjectGeneration(ctx, q, p))))
+		g, err := store.ProjectGeneration(ctx, q, p)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, p+"="+itoa(int(g)))
 	}
 	return strings.Join(parts, ":"), rows.Err()
 }

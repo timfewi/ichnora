@@ -33,7 +33,7 @@ func TestRestorePreservesCommittedWALInPreviousSnapshot(t *testing.T) {
 		t.Fatalf("restore after SIGKILL: %s", stderr.String())
 	}
 	previous, err := filepath.Glob(filepath.Join(e.state, dbName+".previous-*"))
-	if err != nil || len(previous) != 1 {
+	if err != nil || len(previous) != 2 || previous[1] != store.ManifestPath(previous[0]) {
 		t.Fatalf("previous snapshots: %v %v", previous, err)
 	}
 	if _, err := store.Verify(context.Background(), previous[0]); err != nil {
@@ -77,6 +77,7 @@ func TestRestoreRejectsSchemaThatDoesNotMatchMigrationLedger(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	resealFixture(t, backup)
 	var stderr bytes.Buffer
 	if code := restore(e.cfgPath, backup, &bytes.Buffer{}, &stderr); code == 0 {
 		t.Fatal("backup schema did not match its ledger but was restored")
@@ -143,6 +144,9 @@ func TestRestoreRejectsDamagedBackupBeforePreservingCurrentState(t *testing.T) {
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
+			// Exercise the underlying integrity checks even when the
+			// checksum agrees with a damaged snapshot.
+			resealFixture(t, backup)
 			target := filepath.Join(e.state, dbName)
 			before, err := os.ReadFile(target)
 			if err != nil {

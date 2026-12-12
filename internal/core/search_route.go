@@ -28,7 +28,7 @@ func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *e
 	req.Query, req.View = probe.Query, probe.View
 	probeCtx, cancel := context.WithTimeout(ctx, recallProbeTimeout)
 	defer cancel()
-	ev, err := c.evaluator(probeCtx, db)
+	ev, err := c.evaluatorAt(probeCtx, db, primary.at)
 	var extra *contract.SearchResult
 	if err == nil {
 		if compact != nil {

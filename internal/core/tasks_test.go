@@ -20,7 +20,7 @@ func TestListTasksScopeOrderAndLimit(t *testing.T) {
 	defer st.Close()
 	c := &Core{store: st}
 	s := Scope{ProjectID: "alpha", Project: "alpha"}
-	if out, err := c.listTasks(ctx, s); err != nil || !out.Durable || out.Tasks == nil || len(out.Tasks) != 0 {
+	if out, err := c.listTasks(ctx, st.Read(), s, contract.TaskRequest{Action: "list"}); err != nil || !out.Durable || out.Tasks == nil || len(out.Tasks) != 0 {
 		t.Fatalf("empty list: %+v, %v", out, err)
 	}
 
@@ -38,7 +38,7 @@ func TestListTasksScopeOrderAndLimit(t *testing.T) {
 				ref := progressRef{}
 				if i%2 == 0 {
 					task.Worktree, task.ProgressRef = "worktree", "progress.md"
-					ref = progressRef{Path: task.ProgressRef, SHA256: "synthetic digest"}
+					ref = progressRef{Path: task.ProgressRef, SHA256: digestBytes([]byte("synthetic digest"))}
 				}
 				if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, worktree_id, title, state, revision, created_at, updated_at, progress_ref, origin)
 					VALUES (?, 'alpha', NULLIF(?, ''), ?, ?, ?, 'now', ?, ?, '{}')`, id, task.Worktree, task.Title, task.State, task.Revision, task.UpdatedAt, mustJSON(ref)); err != nil {
@@ -55,7 +55,7 @@ func TestListTasksScopeOrderAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := c.listTasks(ctx, s)
+	out, err := c.listTasks(ctx, st.Read(), s, contract.TaskRequest{Action: "list"})
 	if err != nil || !out.Durable || !slices.Equal(out.Tasks, want[:50]) {
 		t.Fatalf("scoped list: got %+v, %v; want %+v", out, err, want[:50])
 	}

@@ -4,6 +4,7 @@ package mcpbridge
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -31,13 +32,19 @@ Use ichnora context QUERY (memory_context) for a compact preview. Pass --task
 TASK_ID (MCP: task_id) to preview an explicitly selected task without resuming it.
 If result.context is absent, there is no memory block to use.
 Use ichnora search QUERY (memory_search) to explore more results.
+Check result.features and the tool schema before using optional fields.
+Use file_filter for an exact local path and projection compact for IDs.
 Use ichnora read ID (memory_read) for details. Before relying on a claim, use
 ichnora evidence CLAIM_ID (memory_evidence) to check its support and dependencies
 against current sources. A search hit, lead or historical record is not proof.
 
 To continue a task, use ichnora resume TASK_ID (memory_task with action resume)
 for the explicitly selected ID. If the ID is unknown, use ichnora task list
-(memory_task with action list); do not guess which one to resume.
+(memory_task with action list). Follow next_cursor or retry the same page
+with min_bytes. Read the checkpoint if a constraint or header was omitted.
+Use ichnora timeline ID (memory_timeline) to trace a decision. A past
+assertion does not verify past file contents. Use ichnora changes TASK_ID
+(memory_changes) to follow stored edits. Resume even after an empty window.
 
 With write access, use ichnora capture (memory_capture) for a settled decision
 or verified finding, not a session log. Cite evidence in support. Use depends
@@ -46,12 +53,14 @@ For work that spans sessions, checkpoint the task at a stopping point. Record
 progress, blockers, verification and the next action. Use the current revision:
 ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin
 (MCP: memory_task with action checkpoint). Both CLI writes take JSON on stdin.
-On a revision conflict, resume and merge before checkpointing again.`
+Omit a list to preserve it or send [] to clear it. Use expected_revision
+for a claim update and expected_revisions for all replacement targets.
+Reuse request_id only for the same intent within the retry window.
+On a revision conflict, reload and merge deliberately before writing again.`
 
-// TaskInput extends the task request with the resume action and a budget.
+// TaskInput extends the task request with the resume action.
 type TaskInput struct {
 	contract.TaskRequest
-	MaxBytes int `json:"max_bytes,omitempty" jsonschema:"response byte budget for action resume"`
 }
 
 // schema infers a tool's input schema from its request type.
@@ -77,6 +86,7 @@ func enum(parent *jsonschema.Schema, name string, values ...string) {
 
 func searchSchema() *jsonschema.Schema {
 	s := schema[contract.SearchRequest]()
+	enum(s, "projection", "compact")
 	enum(s, "view", "working", "history", "all", "review")
 	allow(s.Properties["kinds"].Items, "observation", "decision", "summary", "note", "source")
 	return withBudget(s, contract.DefaultBudget)
@@ -122,6 +132,17 @@ func simSchema() *jsonschema.Schema {
 	return s
 }
 
+//go:embed schema/ichnora-2-evidence.json
+var evidenceSchemaJSON []byte
+
+func evidenceSchema() *jsonschema.Schema {
+	var s jsonschema.Schema
+	if err := json.Unmarshal(evidenceSchemaJSON, &s); err != nil {
+		panic(err)
+	}
+	return &s
+}
+
 // Server builds the MCP server.
 func Server(version string, client server.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ichnora", Version: version}, &mcp.ServerOptions{Instructions: Instructions})
@@ -132,6 +153,10 @@ func Server(version string, client server.Client) *mcp.Server {
 			out = contract.EncodeError(op, perr)
 		}
 		res.Content = []mcp.Content{&mcp.TextContent{Text: string(out)}}
+		if op == "evidence" {
+			// Give both consumers exactly the same bounded service envelope.
+			return res, json.RawMessage(out), nil
+		}
 		return res, nil, nil
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget),
@@ -145,11 +170,22 @@ func Server(version string, client server.Client) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SearchRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "search", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_read", Description: "Read up to 20 records (claims, tasks, checkpoints, events, turns, sessions) by ID."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_read", Description: "Read up to 20 records by ID. For one large record use chunked and follow next_cursor through completion."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ReadRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "read", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_evidence", Description: "Validate a claim's support and dependencies against current sources, with bounded excerpts."},
+	changeSchema := withBudget(schema[contract.ChangesRequest](), contract.DefaultBudget)
+	enum(changeSchema, "kind", "claim", "task")
+	enum(changeSchema, "projection", "compact")
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_changes", InputSchema: changeSchema, Description: "Page through local task and claim edits up to one sequence bound. Use sync_token after the last page. Resume to recheck external dependencies."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ChangesRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, "changes", in)
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_timeline", InputSchema: withBudget(schema[contract.TimelineRequest](), contract.DefaultBudget), Description: "Explain one decision and its replacement history or read the ordered checkpoints and transitions of a task. Historical assertions require independent verification."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.TimelineRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, "timeline", in)
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_evidence", OutputSchema: evidenceSchema(), Description: "Validate a claim's support and dependencies against current sources, with bounded excerpts."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.EvidenceRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "evidence", in)
 		})
@@ -172,7 +208,7 @@ func Server(version string, client server.Client) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SimRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "sim", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_status", Description: "Call with {} to check this MCP bridge's project before searching. A null result.scope and its scope_gap explain an unresolved working directory. Also reports service health, storage, environment and observed adapter coverage; detail adds static adapter declarations."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_status", Description: "Call with {} to check this MCP bridge's project before searching. A null result.scope and its scope_gap explain an unresolved working directory. Also reports optional features, health, storage, environment and stored observations. Detail includes zero counters."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.StatusRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "status", in)
 		})

@@ -44,3 +44,23 @@ class SolverTest(unittest.TestCase):
                     answer, usage = solver.solve(solver.LUNA, "test")
                     self.assertEqual(answer, {})
                     self.assertEqual(usage["input_tokens"], 12)
+class HandoffTest(unittest.TestCase):
+    def test_author_recipient_and_paired_outcomes(self):
+        import handoff
+        from unittest.mock import Mock
+
+        views = {"none": "", "full": "full", "compact": "kurz"}
+        decisions = [({"handoff": "record"}, {})] + [({"replay": "cursor"}, {})] * 3
+        with (patch.object(handoff, "first_shift", return_value=({}, "stage")),
+              patch.object(handoff, "resume_context", return_value=("look", views)),
+              patch.object(solver, "solve", side_effect=decisions) as solve,
+              patch.object(handoff, "grade", side_effect=[{"success": True}, {"success": False}, {"success": False}])):
+            result = handoff.live(Mock(), solver.CLAUDE, solver.LUNA, rotation=1)
+        self.assertEqual([call.args[0] for call in solve.call_args_list],
+                         [solver.LUNA, solver.CLAUDE, solver.CLAUDE, solver.CLAUDE])
+        self.assertEqual(result["order"], ("full", "compact", "none"))
+        self.assertEqual(result["compared_with_none"], {"full": "rescued", "compact": "both_fail"})
+        result["arms"]["none"]["success"] = True
+        self.assertEqual(handoff.outcomes(result["arms"]), {"full": "both_pass", "compact": "harmed"})
+        self.assertEqual(result["arms"]["compact"]["memory_bytes"], 4)
+        self.assertIn("elapsed_us", result["arms"]["none"])

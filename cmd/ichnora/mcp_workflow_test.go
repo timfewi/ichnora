@@ -15,23 +15,30 @@ import (
 	"github.com/timfewi/ichnora/internal/mcpbridge"
 )
 
-// An agent that follows the advertised schemas keeps a decision validated,
-// checkpoints and resumes a task, and records an improvement attempt.
-func TestStdioMCPWorkflowWithoutNativeSession(t *testing.T) {
-	e := newEnv(t, nil)
+func stdioClient(t *testing.T, dir string) *mcp.ClientSession {
+	t.Helper()
 	ctx := t.Context()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(ctx, self, "mcp")
-	cmd.Dir = e.alpha
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "ICHNORA_TEST_MAIN=1")
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	t.Cleanup(func() { cs.Close() })
+	return cs
+}
+
+// An agent that follows the advertised schemas keeps a decision validated,
+// checkpoints and resumes a task, and records an improvement attempt.
+func TestStdioMCPWorkflowWithoutNativeSession(t *testing.T) {
+	e := newEnv(t, nil)
+	ctx := t.Context()
+	cs := stdioClient(t, e.alpha)
 	call := func(tool string, args map[string]any, into any) {
 		t.Helper()
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})

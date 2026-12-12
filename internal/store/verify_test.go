@@ -89,6 +89,15 @@ func TestRestoreMigratesKnownSchemaPrefixes(t *testing.T) {
 				ANALYZE`); err != nil {
 				t.Fatal(err)
 			}
+			if m.version >= 5 {
+				// A synthetic insert after journal introduction includes
+				// the matching creation in the same project.
+				if _, err := db.ExecContext(ctx, `UPDATE projects SET change_seq=1 WHERE id='old';
+                    INSERT INTO claim_changes(project_id,claim_id,revision,seq,position,recorded_at,action,status)
+                    VALUES('old','record',1,1,1,'2026-01-01T00:00:00.000000000Z','created','observed')`); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}

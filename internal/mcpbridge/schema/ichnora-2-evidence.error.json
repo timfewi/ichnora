@@ -1,0 +1,9 @@
+{
+  "contract": "ichnora/2",
+  "op": "evidence",
+  "ok": false,
+  "error": {
+    "code": "not_found",
+    "message": "no such claim in the caller's scope"
+  }
+}

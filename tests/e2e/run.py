@@ -20,7 +20,13 @@ def main():
     parser.add_argument("--seed", default=secrets.token_hex(8))
     parser.add_argument("--live", action="store_true", help="call both providers after the fixture checks")
     parser.add_argument("--model", choices=MODELS, help="with --live, run just one model")
+    parser.add_argument("--author", choices=MODELS, help="first shift model with --live and --model")
+    parser.add_argument("--rotation", type=int, default=0, help="rotate the three live conditions by this offset")
     args = parser.parse_args()
+    if args.author and not (args.live and args.model):
+        parser.error("--author needs --live and an explicit recipient via --model")
+    if args.rotation and not args.live:
+        parser.error("--rotation requires --live")
     if args.model and not args.live:
         parser.error("--model requires --live")
     output = args.output.resolve()
@@ -36,7 +42,7 @@ def main():
         report = output / (trial + ".json")
         with tempfile.TemporaryDirectory(prefix="ich-e2e-") as temp:
             entry = Path(temp, "trial.py")
-            entry.write_text(f"import sys\nsys.path.insert(0, {str(HERE)!r})\nfrom handoff import run\nrun(machine, {trial!r}, {str(report)!r})\n")
+            entry.write_text(f"import sys\nsys.path.insert(0, {str(HERE)!r})\nfrom handoff import run\nrun(machine, {trial!r}, {str(report)!r}, author={args.author!r}, rotation={args.rotation!r})\n")
             env = dict(os.environ, XDG_RUNTIME_DIR=temp, TMPDIR=temp, ICHNORA_E2E_SEED=args.seed, PYTHONDONTWRITEBYTECODE="1")
             logpath = output / (trial + ".log")
             print(f"Starting {trial}: {logpath}", flush=True)

@@ -111,21 +111,21 @@ func (c *Core) readDocument(root, path string) jsonDocument {
 	return jsonDocument{fields: fields, digest: digestBytes(data)}
 }
 
-func (doc jsonDocument) check(key, want string) (string, string) {
+func (doc jsonDocument) check(key, want string) (string, string, string) {
 	field, ok := doc.fields[key]
 	switch {
 	case doc.fields == nil:
-		return ApUnknown, "JSON field cannot be read"
+		return ApUnknown, "field_unavailable", "JSON field cannot be read"
 	case !ok:
-		return ApStale, "JSON field missing"
+		return ApStale, "field_missing", "JSON field missing"
 	case field.duplicate:
-		return ApUnknown, "JSON field occurs more than once"
+		return ApUnknown, "field_ambiguous", "JSON field occurs more than once"
 	case field.literal == "":
-		return ApStale, "JSON field is not scalar"
+		return ApStale, "field_type_changed", "JSON field is not scalar"
 	case field.literal != want:
-		return ApStale, "JSON field changed"
+		return ApStale, "field_changed", "JSON field changed"
 	default:
-		return ApCurrent, "JSON field matched"
+		return ApCurrent, "field_matched", "JSON field matched"
 	}
 }
 
@@ -141,7 +141,7 @@ func (c *Core) prepareField(root, role string, r contract.Ref, fields *documentC
 	if doc.err != nil {
 		return preparedRef{}, doc.err
 	}
-	if state, _ := doc.check(r.Field, value); state != ApCurrent {
+	if state, _, _ := doc.check(r.Field, value); state != ApCurrent {
 		return preparedRef{}, contract.Errf(contract.CodeInvalid, "JSON field does not match the declared value")
 	}
 	if r.SHA256 != "" && r.SHA256 != doc.digest {
@@ -153,6 +153,6 @@ func (c *Core) prepareField(root, role string, r contract.Ref, fields *documentC
 
 func (e *evaluator) fieldDependency(v *verdict, root string, r contract.Ref) {
 	doc := e.fields.document(e.c, root, r.Path)
-	state, reason := doc.check(r.Field, r.Value)
-	v.mark(state, reason+": "+r.Path+" / "+r.Field)
+	state, code, reason := doc.check(r.Field, r.Value)
+	v.mark(state, code, reason+": "+r.Path+" / "+r.Field)
 }

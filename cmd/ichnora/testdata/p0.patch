@@ -1,0 +1,101 @@
+--- a/internal/contract/contract.go
++++ b/internal/contract/contract.go
+@@ -9,0 +10 @@
++	"strconv"
+@@ -144,0 +146,14 @@
++		}
++		// If even the first item does not fit, report the size of this
++		// one-item response, accounting for the new max_bytes digit count.
++		// The caller can retry at the same offset without skipping an item.
++		if page, ok := result.(*SearchResult); ok && page.Followup == nil && len(page.Items) == 1 {
++			base := len(out) - len(strconv.Itoa(page.Budget.MaxBytes))
++			need := len(out)
++			for base+len(strconv.Itoa(need)) > need {
++				need = base + len(strconv.Itoa(need))
++			}
++			page.MinBytes = need
++			if need > MaxBudget {
++				page.Recovery = "narrow the query or request a compact projection"
++			}
+--- a/internal/contract/types.go
++++ b/internal/contract/types.go
+@@ -126,0 +127,2 @@
++	MinBytes   int             `json:"min_bytes,omitempty"`
++	Recovery   string          `json:"recovery,omitempty"`
+@@ -151 +153,3 @@
+-	if r.Cursor != nil {
++	if len(r.Items) == 0 {
++		r.NextCursor = ""
++	} else if r.Cursor != nil {
+@@ -310 +314,2 @@
+-// Checkpoint holds the structured state of a task.
++// Checkpoint is a patch on input and a full snapshot after merge. omitzero
++// preserves explicit [] across the client hop while omitting nil (no edit).
+@@ -313,4 +318,4 @@
+-	Constraints  []string       `json:"constraints,omitempty"`
+-	Completed    []string       `json:"completed,omitempty"`
+-	Remaining    []string       `json:"remaining,omitempty"`
+-	Blockers     []string       `json:"blockers,omitempty"`
++	Constraints  []string       `json:"constraints,omitzero"`
++	Completed    []string       `json:"completed,omitzero"`
++	Remaining    []string       `json:"remaining,omitzero"`
++	Blockers     []string       `json:"blockers,omitzero"`
+@@ -318,2 +323,2 @@
+-	Decisions    []string       `json:"decisions,omitempty" jsonschema:"claim IDs"`
+-	Verification []Verification `json:"verification,omitempty" jsonschema:"check results with the inputs they ran against"`
++	Decisions    []string       `json:"decisions,omitzero" jsonschema:"claim IDs"`
++	Verification []Verification `json:"verification,omitzero" jsonschema:"check results with the inputs they ran against"`
+@@ -331 +336 @@
+-	Checkpoint       *Checkpoint `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: given lists and non-empty strings replace the stored ones"`
++	Checkpoint       *Checkpoint `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: omit to preserve, [] clears a list, non-empty strings replace"`
+--- a/internal/core/tasks.go
++++ b/internal/core/tasks.go
+@@ -112,10 +112,13 @@
+-	for _, f := range []struct {
+-		dst *[]string
+-		src []string
+-	}{
+-		{&out.Constraints, next.Constraints}, {&out.Completed, next.Completed}, {&out.Remaining, next.Remaining},
+-		{&out.Blockers, next.Blockers}, {&out.Decisions, next.Decisions},
+-	} {
+-		if f.src != nil {
+-			*f.dst = f.src
+-		}
++	out.Constraints = replaceList(prev.Constraints, next.Constraints)
++	out.Completed = replaceList(prev.Completed, next.Completed)
++	out.Remaining = replaceList(prev.Remaining, next.Remaining)
++	out.Blockers = replaceList(prev.Blockers, next.Blockers)
++	out.Decisions = replaceList(prev.Decisions, next.Decisions)
++	out.Verification = replaceList(prev.Verification, next.Verification)
++	return out
++}
++
++// A patch distinguishes [] from absence. Keep the compact snapshot format.
++func replaceList[T any](prev, next []T) []T {
++	if next == nil {
++		return prev
+@@ -123,2 +126,2 @@
+-	if next.Verification != nil {
+-		out.Verification = next.Verification
++	if len(next) == 0 {
++		return nil
+@@ -126 +129 @@
+-	return out
++	return next
+@@ -381 +383,0 @@
+-		text, _ = contract.Truncate(text, 600)
+@@ -457 +458,0 @@
+-		text, _ = contract.Truncate(text, 600)
+@@ -495 +496 @@
+-	var stale []contract.Verification
++	var previousChecks []contract.Line
+@@ -501 +502,2 @@
+-			stale = append(stale, v)
++			previousChecks = append(previousChecks, contract.Line{Section: "history", Text: "Check " + v.Check + " " + v.Outcome,
++				State: verdict.state, Reasons: firstN(verdict.reasons, 3)})
+@@ -537,2 +539,3 @@
+-	for _, v := range stale {
+-		add("history", "Check "+v.Check+" "+v.Outcome+" ran against different inputs; not applicable now", "", "stale", nil)
++	for _, line := range previousChecks {
++		res.Lines = append(res.Lines, line)
++		res.Totals["history"]++

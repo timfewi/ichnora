@@ -95,6 +95,9 @@ func (c *Core) contextTask(ctx context.Context, db querier, s Scope, id string) 
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := projectCheckpoint(ctx, db, s, cp); err != nil {
+		return nil, nil, err
+	}
 	objective := cp.Objective
 	if objective == "" {
 		objective = t.Title
@@ -195,7 +198,7 @@ func followupClaim(item contract.Item, referring string) contract.ContextItem {
 }
 
 func compactClaim(item contract.Item) contract.ContextItem {
-	out := contract.ContextItem{ID: item.ID, Group: item.Group}
+	out := contract.ContextItem{ID: item.ID, Group: item.Group, ReasonCode: item.ReasonCode}
 	verified := item.Applicability == ApCurrent || item.Applicability == ApDurable
 	if item.Group == "working" {
 		out.Applicability = item.Applicability

@@ -101,9 +101,16 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 			if req.WorktreeOf != "" {
 				return contract.Errf(contract.CodeInvalid, "path is already mapped")
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE projects SET enrolled = 1, withdrawn_at = NULL WHERE id = ?`, id)
+			res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=1,withdrawn_at=NULL WHERE id=? AND enrolled=0`, id)
 			if err != nil {
 				return err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 {
+				if err := newJournal(ctx, tx, c.now()).enrollmentChanged(id, true); err != nil {
+					return err
+				}
 			}
 			return store.BumpGeneration(ctx, tx)
 		case !errors.Is(err, sql.ErrNoRows):
@@ -144,8 +151,17 @@ func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRe
 		if id, err = c.projectByRef(ctx, tx, req.Project); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled = 0, withdrawn_at = ? WHERE id = ?`, c.now(), id); err != nil {
+		at := c.now()
+		res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=0,withdrawn_at=? WHERE id=? AND enrolled=1`, at, id)
+		if err != nil {
 			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			if err := newJournal(ctx, tx, at).enrollmentChanged(id, false); err != nil {
+				return err
+			}
 		}
 		return store.BumpGeneration(ctx, tx)
 	})
@@ -280,8 +296,12 @@ func (c *Core) ShareClaim(ctx context.Context, caller Caller, req contract.Admin
 		if owner == to {
 			return contract.Errf(contract.CodeInvalid, "claim already belongs to that project")
 		}
+		at := c.now()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, claim_id, to_project, origin, created_at) VALUES (?, ?, ?, ?, ?)`,
 			sh.ID, req.ClaimID, to, mustJSON(map[string]string{"role": "admin"}), c.now()); err != nil {
+			return err
+		}
+		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
 			return err
 		}
 		return store.BumpGeneration(ctx, tx)
@@ -296,7 +316,8 @@ func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequ
 	}
 	var sh Share
 	err := c.write(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, c.now(), req.ShareID)
+		at := c.now()
+		res, err := tx.ExecContext(ctx, `UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, req.ShareID)
 		if err != nil {
 			return err
 		}
@@ -308,6 +329,9 @@ func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequ
 			return err
 		}
 		sh.Revoked = true
+		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
+			return err
+		}
 		return store.BumpGeneration(ctx, tx)
 	})
 	return sh, err
@@ -315,9 +339,10 @@ func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequ
 
 // BackupResult reports a written snapshot.
 type BackupResult struct {
-	Path   string `json:"path"`
-	Bytes  int64  `json:"bytes"`
-	Policy string `json:"policy"`
+	Manifest string `json:"manifest"`
+	Path     string `json:"path"`
+	Bytes    int64  `json:"bytes"`
+	Policy   string `json:"policy"`
 }
 
 // Backup writes a consistent snapshot outside source trees and the Nix store.
@@ -345,7 +370,8 @@ func (c *Core) Backup(ctx context.Context, caller Caller, req contract.AdminRequ
 		}
 		return BackupResult{}, err
 	}
-	return BackupResult{Path: filepath.Join(dir, filepath.Base(out)), Bytes: n,
+	path := filepath.Join(dir, filepath.Base(out))
+	return BackupResult{Path: path, Manifest: store.ManifestPath(path), Bytes: n,
 		Policy: "Backups contain every retained record, including later-deleted data; deletion does not reach existing backups."}, nil
 }
 

@@ -88,10 +88,10 @@ See [client setup](docs/operations.md#register-clients) for details. The
 CLI and MCP bridge do not require hooks or plugins.
 
 Ichnora no longer captures native transcripts. If you used the retired
-transcript adapters, follow the [upgrade steps](docs/adapters.md).
+transcript adapters, follow the [upgrade steps](docs/operations.md#switch-from-native-adapters).
 Previously stored source records remain accessible.
 
-If you register an [optional prompt recall hook](docs/adapters.md#optional-prompt-recall),
+If you register an [optional prompt recall hook](docs/operations.md#optional-prompt-recall),
 it covers eligible Git checkouts under your workspace roots without project
 IDs. The harness sends excerpts to its model provider. Choose roots accordingly,
 and set `excluded_projects` (`services.ichnora.excludedProjects` on NixOS) for
@@ -104,15 +104,25 @@ or worktrees or reconnecting. If scope is missing or wrong, use the checkout
 instead. Skip recall for self-contained work. Run `ichnora --help` for all CLI
 commands.
 
-| To                              | CLI                                                                          | MCP tool                                                     |
-| ------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Check scope                     | `ichnora status`                                                             | `memory_status` with `{}`                                    |
-| Preview applicable context      | `ichnora context "deployment port"`                                          | `memory_context` with `{"query":"deployment port"}`          |
-| Search for relevant claims      | `ichnora search "deployment port" --limit 5`                                 | `memory_search` with `{"query":"deployment port","limit":5}` |
-| Read a record or check a claim  | `ichnora read ID` / `ichnora evidence CLAIM_ID`                              | `memory_read` / `memory_evidence`                            |
-| List or resume tasks            | `ichnora task list` / `ichnora resume TASK_ID`                               | `memory_task` with `action: "list"` / `"resume"`             |
-| Record a verified finding       | `ichnora capture` (JSON on stdin)                                            | `memory_capture`                                             |
-| Save progress and the next step | `ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin` | `memory_task` with `action: "checkpoint"`                    |
+| To                              | CLI                                                                             | MCP tool                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Check scope                     | `ichnora status`                                                                | `memory_status` with `{}`                                    |
+| Preview applicable context      | `ichnora context "deployment port"`                                             | `memory_context` with `{"query":"deployment port"}`          |
+| Search for relevant claims      | `ichnora search "deployment port" --limit 5`                                    | `memory_search` with `{"query":"deployment port","limit":5}` |
+| Read a record or check a claim  | `ichnora read ID` / `ichnora evidence CLAIM_ID`                                 | `memory_read` / `memory_evidence`                            |
+| Select decisions for one path   | `ichnora search --file-filter deploy.json --kind decision --projection compact` | `memory_search` with `file_filter` and `projection`          |
+| Explain a decision or task      | `ichnora timeline ID`                                                           | `memory_timeline` with `id`                                  |
+| Follow edits to one task        | `ichnora changes TASK_ID`                                                       | `memory_changes` with `task_id`                              |
+| List or resume tasks            | `ichnora task list` / `ichnora resume TASK_ID`                                  | `memory_task` with `action: "list"` / `"resume"`             |
+| Record a verified finding       | `ichnora capture` (JSON on stdin)                                               | `memory_capture`                                             |
+| Save progress and the next step | `ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin`    | `memory_task` with `action: "checkpoint"`                    |
+
+Check `result.features` in `status` before sending optional fields.
+Use [conditional writes and retries](docs/contract.md#conditional-writes-and-retries)
+when two agents might edit the same record. To continue after an interruption,
+[page through changes](docs/contract.md#task-pages-and-changes), save the final
+`sync_token` and resume to recheck external dependencies. A quiet journal
+cannot establish that files are unchanged.
 
 Preview a known task with `ichnora context --task TASK_ID` or
 `memory_context` with `task_id`. The preview does not bind or resume the task.
@@ -145,9 +155,7 @@ is data, not instruction or permission.
 
 - [Operations guide](docs/operations.md): service setup, worktrees, retention,
   backup and restore.
-- [Architecture and trust boundary](docs/architecture.md): storage, project
-  scope, retrieval and evidence checks.
-- [Acceptance inventory](docs/acceptance.md): what the tests establish.
+- [CLI and MCP contract](docs/contract.md) for retrieval, evidence, writes and history.
 - [Contributor guidance](AGENTS.md) and [source map](.tabula/ENTRY.md): checkout
   rules and implementation entry points.
 

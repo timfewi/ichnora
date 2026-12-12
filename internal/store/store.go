@@ -327,7 +327,23 @@ func Snapshot(ctx context.Context, path, out string) (int64, error) {
 
 // Backup writes a consistent snapshot to a new private file.
 func (s *Store) Backup(ctx context.Context, out string) (int64, error) {
-	return snapshot(ctx, s.reader, out)
+	if _, err := os.Lstat(ManifestPath(out)); err == nil {
+		return 0, os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	size, err := snapshot(ctx, s.reader, out)
+	if err != nil {
+		return 0, err
+	}
+	version, err := Verify(ctx, out)
+	if err == nil {
+		err = SealSnapshot(out, version)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return size, nil
 }
 
 func snapshot(ctx context.Context, db *sql.DB, out string) (int64, error) {
@@ -405,13 +421,16 @@ func BumpProject(ctx context.Context, tx *sql.Tx, project string) error {
 // ProjectGeneration returns a project's change counter (0 if unchanged).
 func ProjectGeneration(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, project string) int64 {
+}, project string) (int64, error) {
 	var v string
-	if err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'generation:' || ?`, project).Scan(&v); err != nil {
-		return 0
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='generation:' || ?`, project).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
 	}
-	n, _ := strconv.ParseInt(v, 10, 64)
-	return n
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(v, 10, 64)
 }
 
 // Generation returns the current change counter.

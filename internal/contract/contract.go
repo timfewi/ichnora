@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -42,6 +43,7 @@ const (
 	CodeStorageFull        Code = "storage_full"
 	CodeUnavailable        Code = "service_unavailable"
 	CodeInternal           Code = "internal"
+	CodeInvalidStored      Code = "invalid_stored_data"
 )
 
 // ExitCode maps an error code to the CLI exit status documented in contract.md.
@@ -129,11 +131,11 @@ func Marshal(v any) ([]byte, error) {
 // trimming whole units from a Trimmable result until it fits.
 func Encode(op string, result any, maxBytes int) ([]byte, error) {
 	resp := Response{Contract: Version, OK: true, Op: op, Result: result}
-	// Keep a bound for general trimmable results, but allow a resume result
-	// enough attempts to remove every line and shorten its three text headers.
-	maxAttempts := 4096
-	if resume, ok := result.(*ResumeResult); ok && len(resume.Lines)+3 > maxAttempts {
-		maxAttempts = len(resume.Lines) + 3
+	const maxAttempts = 4096
+	if r, ok := result.(*ResumeResult); ok && maxBytes > 0 && len(r.Lines) > 0 {
+		if err := r.fitLines(op, maxBytes); err != nil {
+			return nil, err
+		}
 	}
 	for attempt := 0; ; attempt++ {
 		out, err := Marshal(resp)
@@ -143,12 +145,34 @@ func Encode(op string, result any, maxBytes int) ([]byte, error) {
 		if maxBytes <= 0 || len(out) <= maxBytes {
 			return out, nil
 		}
+		// If even the first item does not fit, report the size of this
+		// one-item response, accounting for the new max_bytes digit count.
+		// The caller can retry at the same offset without skipping an item.
+		if page, ok := result.(*SearchResult); ok && page.Followup == nil && len(page.Items) == 1 {
+			need := retryBytes(len(out), page.Budget.MaxBytes)
+			page.MinBytes = need
+			if need > MaxBudget {
+				page.Recovery = "narrow the query or request a compact projection"
+			}
+		}
+		if page, ok := result.(interface{ retrySize(int) }); ok {
+			page.retrySize(len(out))
+		}
 		t, ok := result.(Trimmable)
 		if !ok || attempt >= maxAttempts || !t.Trim() {
 			return Marshal(Response{Contract: Version, OK: false, Op: op,
 				Error: &Error{Code: CodeInsufficientBudget, Message: "result skeleton exceeds max_bytes", MinBytes: len(out)}})
 		}
 	}
+}
+
+func retryBytes(size, budget int) int {
+	base := size - len(strconv.Itoa(budget))
+	need := size
+	for base+len(strconv.Itoa(need)) > need {
+		need = base + len(strconv.Itoa(need))
+	}
+	return need
 }
 
 // EncodeError serializes a failure.
@@ -187,6 +211,46 @@ func Decode(r io.Reader, v any) error {
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return Errf(CodeInvalid, "trailing data after request")
+	}
+	return nil
+}
+
+// fitLines sizes an exact prefix without re-encoding a shrinking tail.
+// Count the same encoder's escapes and separators as the final envelope.
+// Only the omitted count and the literal true/false vary in the header.
+func (r *ResumeResult) fitLines(op string, budget int) error {
+	empty := *r
+	empty.Lines = r.Lines[:0]
+	empty.Complete = false
+	empty.Omitted = 0
+	header, err := Marshal(Response{Contract: Version, OK: true, Op: op, Result: &empty})
+	if err != nil {
+		return err
+	}
+	size := len(header) - 1 // remove the single zero of omitted_budget
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	for i, line := range r.Lines {
+		buf.Reset()
+		if err := enc.Encode(line); err != nil {
+			return err
+		}
+		size += buf.Len() - 1 // discard the trailing newline
+		if i > 0 {
+			size++
+		}
+		remaining := len(r.Lines) - i - 1
+		total := size + len(strconv.Itoa(r.Omitted+remaining))
+		if remaining == 0 && r.Complete {
+			total--
+		}
+		if total > budget {
+			r.Omitted += remaining + 1
+			r.Lines = r.Lines[:i]
+			r.Complete = false
+			break
+		}
 	}
 	return nil
 }

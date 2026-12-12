@@ -3,13 +3,11 @@ package core
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"sort"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/store"
 )
 
 // Explicit task transitions; everything else is a conflict.
@@ -23,10 +21,7 @@ var transitions = map[string]map[string]bool{
 
 func closed(state string) bool { return state == "completed" || state == "cancelled" }
 
-type progressRef struct {
-	Path   string `json:"path,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-}
+type progressRef = contract.ProgressRef
 
 const taskColumns = `id, title, state, revision, coalesce(worktree_id, ''), updated_at, progress_ref`
 
@@ -36,16 +31,18 @@ func scanTask(row interface{ Scan(...any) error }) (contract.Task, error) {
 	if err := row.Scan(&t.ID, &t.Title, &t.State, &t.Revision, &t.Worktree, &t.UpdatedAt, &ref); err != nil {
 		return t, err
 	}
-	var p progressRef
-	_ = json.Unmarshal([]byte(ref), &p)
+	p, err := contract.StoredProgress(ref)
 	t.ProgressRef = p.Path
-	return t, nil
+	return t, err
 }
 
 func (c *Core) loadTask(ctx context.Context, q querier, s Scope, id string) (contract.Task, bool, error) {
 	t, err := scanTask(q.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ? AND project_id = ?`, id, s.ProjectID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, false, nil
+	}
+	if err == nil {
+		t.Title, err = visibleText(ctx, q, s, t.Title)
 	}
 	return t, err == nil, err
 }
@@ -54,13 +51,13 @@ func latestCheckpoint(ctx context.Context, q querier, task string) (*contract.Ch
 	var body string
 	err := q.QueryRowContext(ctx, `SELECT body FROM checkpoints WHERE task_id = ? AND accepted = 1 ORDER BY revision DESC LIMIT 1`, task).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return &contract.Checkpoint{}, nil
+		return nil, contract.InvalidStoredData()
 	}
 	if err != nil {
 		return nil, err
 	}
-	var cp contract.Checkpoint
-	return &cp, json.Unmarshal([]byte(body), &cp)
+	cp, err := contract.StoredCheckpoint(body)
+	return &cp, err
 }
 
 func validateCheckpoint(cp *contract.Checkpoint) error {
@@ -109,31 +106,61 @@ func merge(prev, next *contract.Checkpoint) contract.Checkpoint {
 	if next.NextAction != "" {
 		out.NextAction = next.NextAction
 	}
-	for _, f := range []struct {
-		dst *[]string
-		src []string
-	}{
-		{&out.Constraints, next.Constraints}, {&out.Completed, next.Completed}, {&out.Remaining, next.Remaining},
-		{&out.Blockers, next.Blockers}, {&out.Decisions, next.Decisions},
-	} {
-		if f.src != nil {
-			*f.dst = f.src
-		}
-	}
-	if next.Verification != nil {
-		out.Verification = next.Verification
-	}
+	out.Constraints = replaceList(prev.Constraints, next.Constraints)
+	out.Completed = replaceList(prev.Completed, next.Completed)
+	out.Remaining = replaceList(prev.Remaining, next.Remaining)
+	out.Blockers = replaceList(prev.Blockers, next.Blockers)
+	out.Decisions = replaceList(prev.Decisions, next.Decisions)
+	out.Verification = replaceList(prev.Verification, next.Verification)
 	return out
+}
+
+// A patch distinguishes [] from absence. Keep the compact snapshot format.
+func replaceList[T any](prev, next []T) []T {
+	if next == nil {
+		return prev
+	}
+	if len(next) == 0 {
+		return nil
+	}
+	return next
+}
+
+// TaskOperation sends reads through the byte-budget dispatcher. A write
+// acknowledgement always travels intact after its transaction commits.
+func (c *Core) TaskOperation(ctx context.Context, caller Caller, req contract.TaskRequest) (*contract.TaskResult, int, error) {
+	out, err := c.Task(ctx, caller, req)
+	if err != nil {
+		return nil, 0, err
+	}
+	if out.Page != nil {
+		return &out, out.Budget.MaxBytes, nil
+	}
+	return &out, 0, nil
 }
 
 // Task creates, checkpoints, transitions or lists tasks.
 func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest) (contract.TaskResult, error) {
 	var out contract.TaskResult
-	need := contract.RoleCapture
 	if req.Action == "list" {
-		need = contract.RoleReader
+		if !caller.Has(contract.RoleReader) {
+			return out, errForbidden
+		}
+		if req.RequestID != "" {
+			return out, contract.Errf(contract.CodeInvalid, "request_id requires a write")
+		}
+		db, err := c.beginScopedRead(ctx, caller)
+		if err != nil {
+			return out, err
+		}
+		defer db.Rollback()
+		s, err := c.scopeAt(ctx, db, caller)
+		if err != nil {
+			return out, err
+		}
+		return c.listTasks(ctx, db, s, req)
 	}
-	if !caller.Has(need) {
+	if !caller.Has(contract.RoleCapture) {
 		return out, errForbidden
 	}
 	s, err := c.scope(ctx, caller)
@@ -141,66 +168,94 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 		return out, err
 	}
 	switch req.Action {
-	case "list":
-		return c.listTasks(ctx, s)
 	case "create", "checkpoint", "transition":
 	default:
 		return out, contract.Errf(contract.CodeInvalid, "action must be create, checkpoint, transition or list")
 	}
-	if err := c.checkCapacity(); err != nil {
-		return out, err
-	}
-	if req.Checkpoint != nil {
-		if err := validateCheckpoint(req.Checkpoint); err != nil {
-			return out, err
-		}
+	if req.Limit != 0 || req.Cursor != "" || req.MaxBytes != 0 {
+		return out, contract.Errf(contract.CodeInvalid, "task writes do not support paging")
 	}
 	var progress progressRef
-	if req.Action == "create" {
+	plan := writePlan{op: "task", key: req.RequestID, request: req}
+	plan.prepare = func() error {
+		if req.Checkpoint != nil {
+			if err := validateCheckpoint(req.Checkpoint); err != nil {
+				return err
+			}
+		}
+		if req.Action != "create" {
+			return nil
+		}
 		if err := boundedText("title", req.Title, 200, true); err != nil {
-			return out, err
+			return err
 		}
 		if req.ProgressRef != "" {
 			file, err := c.pol.OpenSource(s.Root, req.ProgressRef)
 			if err != nil {
-				return out, err
+				return err
 			}
 			d, err := digestFile(file)
 			if err != nil {
-				return out, contract.Errf(contract.CodeInvalid, "progress file cannot be digested")
+				return contract.Errf(contract.CodeInvalid, "progress file cannot be digested")
 			}
 			progress = progressRef{Path: req.ProgressRef, SHA256: d}
 		}
+		return nil
 	}
-	err = c.write(ctx, func(tx *sql.Tx) error {
-		if err := c.checkCapacity(); err != nil {
+	plan.replay = func(q querier, a acknowledgement) error {
+		t, ok, err := c.loadTask(ctx, q, s, a.ID)
+		if err != nil {
 			return err
 		}
+		if !ok {
+			return errRef
+		}
+		dateErr := contract.StoredTime(a.Updated)
+		if a.Revision < 1 || a.Revision > t.Revision || transitions[a.State] == nil || dateErr != nil ||
+			(req.Action == "transition") != (a.Checkpoint == "") ||
+			req.Action == "transition" && a.State != req.To ||
+			req.Action == "create" && (a.Revision != 1 || a.State != "active") ||
+			req.Action != "create" && (a.ID != req.TaskID || a.Revision != req.ExpectedRevision+1) {
+			return contract.InvalidStoredData()
+		}
+		t.Revision, t.State, t.UpdatedAt = a.Revision, a.State, a.Updated
+		out.Task, out.CheckpointID, out.Replayed = &t, a.Checkpoint, true
+		if req.Action == "checkpoint" {
+			out.Accepted = new(true)
+		}
+		return nil
+	}
+	plan.apply = func(tx *sql.Tx, a *acknowledgement) error {
 		origin := mustJSON(map[string]string{"role": "capture"})
-		if req.Checkpoint != nil {
-			for _, d := range req.Checkpoint.Decisions {
-				if _, ok, err := inScopeClaim(ctx, tx, s, d); err != nil {
+		checkDecisions := func(cp contract.Checkpoint) error {
+			for _, id := range cp.Decisions {
+				if _, ok, err := inScopeClaim(ctx, tx, s, id); err != nil {
 					return err
 				} else if !ok {
 					return errRef
 				}
 			}
+			a.include("claim", cp.Decisions...)
+			return nil
 		}
 		switch req.Action {
 		case "create":
 			id := newID("tsk_")
 			if _, err := tx.ExecContext(ctx, `INSERT INTO tasks (id, project_id, worktree_id, title, state, revision, progress_ref, origin,
 				created_at, updated_at) VALUES (?, ?, ?, ?, 'active', 1, ?, ?, ?, ?)`, id, s.ProjectID, s.Worktree, req.Title,
-				mustJSON(progress), origin, c.now(), c.now()); err != nil {
+				mustJSON(progress), origin, a.at, a.at); err != nil {
 				return err
 			}
 			cp := contract.Checkpoint{}
 			if req.Checkpoint != nil {
 				cp = merge(&cp, req.Checkpoint)
 			}
+			if err := checkDecisions(cp); err != nil {
+				return err
+			}
 			out.CheckpointID = newID("ckp_")
 			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
-				VALUES (?, ?, 1, 1, ?, ?, ?)`, out.CheckpointID, id, mustJSON(cp), origin, c.now()); err != nil {
+				VALUES (?, ?, 1, 1, ?, ?, ?)`, out.CheckpointID, id, mustJSON(cp), origin, a.at); err != nil {
 				return err
 			}
 			req.TaskID = id
@@ -225,15 +280,23 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			if err != nil {
 				return err
 			}
+			if req.Checkpoint.Decisions == nil {
+				if err := filterDecisions(ctx, tx, s, prev); err != nil {
+					return err
+				}
+				a.include("claim", prev.Decisions...)
+			} else if err := checkDecisions(*req.Checkpoint); err != nil {
+				return err
+			}
 			next := merge(prev, req.Checkpoint)
 			accepted := true
 			out.Accepted = &accepted
 			out.CheckpointID = newID("ckp_")
 			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
-				VALUES (?, ?, ?, 1, ?, ?, ?)`, out.CheckpointID, t.ID, t.Revision+1, mustJSON(next), origin, c.now()); err != nil {
+				VALUES (?, ?, ?, 1, ?, ?, ?)`, out.CheckpointID, t.ID, t.Revision+1, mustJSON(next), origin, a.at); err != nil {
 				return err
 			}
-			if err := bumpTask(ctx, tx, t.ID, t.Revision, t.State, c.now()); err != nil {
+			if err := bumpTask(ctx, tx, t.ID, t.Revision, t.State, a.at); err != nil {
 				return err
 			}
 		case "transition":
@@ -254,23 +317,29 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 				return &contract.Error{Code: contract.CodeConflict, Message: "transition not allowed from the current state", CurrentRevision: t.Revision}
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO transitions (task_id, revision, from_state, to_state, reason, origin, at)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Revision+1, t.State, req.To, req.Reason, origin, c.now()); err != nil {
+				VALUES (?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Revision+1, t.State, req.To, req.Reason, origin, a.at); err != nil {
 				return err
 			}
-			if err := bumpTask(ctx, tx, t.ID, t.Revision, req.To, c.now()); err != nil {
+			if err := bumpTask(ctx, tx, t.ID, t.Revision, req.To, a.at); err != nil {
 				return err
 			}
 		}
-		return store.BumpProject(ctx, tx, s.ProjectID)
-	})
-	if err != nil {
+		t, ok, err := c.loadTask(ctx, tx, s, req.TaskID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errRef
+		}
+		out.Task = &t
+		a.ID, a.Revision, a.State, a.Updated, a.Checkpoint = t.ID, t.Revision, t.State, t.UpdatedAt, out.CheckpointID
+		a.include("task", t.ID)
+		a.include("checkpoint", out.CheckpointID)
+		return a.journal.task(s.ProjectID, t, req.Action)
+	}
+	if err := c.coordinatedWrite(ctx, caller, s, plan); err != nil {
 		return contract.TaskResult{}, err
 	}
-	t, _, err := c.loadTask(ctx, c.store.Read(), s, req.TaskID)
-	if err != nil {
-		return out, err
-	}
-	out.Task = &t
 	out.Durable = true
 	return out, nil
 }
@@ -287,21 +356,44 @@ func bumpTask(ctx context.Context, tx *sql.Tx, id string, revision int64, state,
 	return nil
 }
 
-func (c *Core) listTasks(ctx context.Context, s Scope) (contract.TaskResult, error) {
-	rows, err := c.store.Read().QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE project_id = ? ORDER BY
-		CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END, updated_at DESC LIMIT 50`, s.ProjectID)
+func (c *Core) listTasks(ctx context.Context, db querier, s Scope, req contract.TaskRequest) (contract.TaskResult, error) {
+	var out contract.TaskResult
+	budget, err := contract.Budget(req.MaxBytes)
 	if err != nil {
-		return contract.TaskResult{}, err
+		return out, err
+	}
+	if req.Limit == 0 {
+		req.Limit = 50
+	}
+	page, limit, err := c.rankedPage(ctx, db, s, "task-list", nil, req.Cursor, req.Limit, budget)
+	if err != nil {
+		return out, err
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM tasks WHERE project_id=?", s.ProjectID).Scan(&page.Total); err != nil {
+		return out, err
+	}
+	if page.Start > page.Total {
+		return out, errCursor
+	}
+	rows, err := db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE project_id = ? ORDER BY
+        CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT ? OFFSET ?`, s.ProjectID, limit, page.Start)
+	if err != nil {
+		return out, err
 	}
 	defer rows.Close()
-	out := contract.TaskResult{Tasks: []contract.Task{}, Durable: true}
+	out = contract.TaskResult{Page: &page, Tasks: []contract.Task{}, Durable: true}
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
 			return contract.TaskResult{}, err
 		}
+		t.Title, err = visibleText(ctx, db, s, t.Title)
+		if err != nil {
+			return contract.TaskResult{}, err
+		}
 		out.Tasks = append(out.Tasks, t)
 	}
+	page.SetLength(len(out.Tasks))
 	return out, rows.Err()
 }
 
@@ -351,6 +443,9 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 	if err != nil {
 		return nil, err
 	}
+	if err := projectCheckpoint(ctx, db, s, cp); err != nil {
+		return nil, err
+	}
 	ev, err := c.evaluator(ctx, db)
 	if err != nil {
 		return nil, err
@@ -360,9 +455,13 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 	res.Authority = "No project progress file is referenced; this checkpoint is the task record."
 	if t.ProgressRef != "" {
 		var ref string
-		_ = db.QueryRowContext(ctx, `SELECT progress_ref FROM tasks WHERE id = ?`, t.ID).Scan(&ref)
-		var p progressRef
-		_ = json.Unmarshal([]byte(ref), &p)
+		if err := db.QueryRowContext(ctx, `SELECT progress_ref FROM tasks WHERE id = ?`, t.ID).Scan(&ref); err != nil {
+			return nil, err
+		}
+		p, err := contract.StoredProgress(ref)
+		if err != nil {
+			return nil, err
+		}
 		f := ev.file(ev.roots[t.Worktree], p.Path)
 		state := "unchanged since the task referenced it"
 		switch {
@@ -375,10 +474,10 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 	}
 	if closed(t.State) {
 		res.NextAction = ""
+		res.Totals["state"]++
 		res.Lines = append(res.Lines, contract.Line{Section: "state", Text: "Task is " + t.State + "; it is not active work. Reopen it explicitly to continue."})
 	}
 	add := func(section, text, ref, state string, reasons []string) {
-		text, _ = contract.Truncate(text, 600)
 		res.Lines = append(res.Lines, contract.Line{Section: section, Text: text, Ref: ref, State: state, Reasons: reasons})
 		res.Totals[section]++
 	}
@@ -408,7 +507,14 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		orderedIDs = append(orderedIDs, id)
 	}
 	sort.Strings(orderedIDs)
-	for _, id := range orderedIDs {
+	var evidence map[string]candidateEvidence
+	for i, id := range orderedIDs {
+		if i%candidateBatch == 0 {
+			evidence, err = batchEvidence(ctx, db, s, orderedIDs[i:min(i+candidateBatch, len(orderedIDs))], ev.now)
+			if err != nil {
+				return nil, err
+			}
+		}
 		cl, ok := linked[id]
 		if !ok {
 			if _, ok, err := inScopeClaim(ctx, db, s, id); err != nil {
@@ -421,16 +527,13 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 				return nil, err
 			}
 		}
-		refs, err := loadRefs(ctx, db, id)
-		if err != nil {
-			return nil, err
-		}
+		refs := evidence[id].refs
 		v, err := ev.effective(db, s, cl, refs, 0)
 		if err != nil {
 			return nil, err
 		}
-		conflicts, err := conflictsOf(ctx, db, s, id)
-		if err != nil {
+		conflicts := evidence[id].conflicts
+		if err := projectClaim(ctx, db, s, &cl); err != nil {
 			return nil, err
 		}
 		group := classify(cl.Status, v.state, len(conflicts))
@@ -454,8 +557,7 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		if len(conflicts) > 0 {
 			reasons = append(reasons, "conflicts with "+strings.Join(conflicts, ", "))
 		}
-		text, _ = contract.Truncate(text, 600)
-		claims = append(claims, decided{group, contract.Line{Section: section, Text: text, Ref: id, State: v.state, Reasons: reasons}, cl.Created})
+		claims = append(claims, decided{group, contract.Line{Section: section, Text: text, Ref: id, Status: cl.Status, ReasonCode: v.code, State: v.state, Reasons: reasons}, cl.Created})
 	}
 	sort.Slice(claims, func(i, j int) bool {
 		if groupOrder[claims[i].group] != groupOrder[claims[j].group] {
@@ -492,13 +594,18 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		}
 	}
 	emitClaims("working")
-	var stale []contract.Verification
+	var previousChecks []contract.Line
 	for _, v := range cp.Verification {
 		verdict := ev.inputs(s, t.Worktree, v.Inputs)
+		line := contract.Line{Section: "check", Text: v.Check + " " + v.Outcome, Outcome: v.Outcome, ReasonCode: verdict.code, State: verdict.state, Reasons: firstN(verdict.reasons, 3)}
 		if verdict.state == ApCurrent {
-			add("check", v.Check+" "+v.Outcome, "", "applicable", firstN(verdict.reasons, 3))
+			line.State = "applicable"
+			res.Lines = append(res.Lines, line)
+			res.Totals["check"]++
 		} else {
-			stale = append(stale, v)
+			line.Section = "history"
+			line.Text = "Check " + line.Text
+			previousChecks = append(previousChecks, line)
 			res.Totals["checks_not_applicable"]++
 		}
 	}
@@ -523,10 +630,19 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		}
 		children = append(children, ch)
 	}
+	if err := crow.Err(); err != nil {
+		crow.Close()
+		return nil, err
+	}
 	crow.Close()
 	for _, ch := range children {
-		var body contract.Checkpoint
-		_ = json.Unmarshal([]byte(ch.body), &body)
+		body, err := contract.StoredCheckpoint(ch.body)
+		if err != nil {
+			return nil, err
+		}
+		if err := projectCheckpoint(ctx, db, s, &body); err != nil {
+			return nil, err
+		}
 		summary := body.NextAction
 		if summary == "" && len(body.Completed) > 0 {
 			summary = strings.Join(body.Completed, "; ")
@@ -534,8 +650,9 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		add("child_conclusion", "Unaccepted child conclusion from "+ch.session+": "+summary, ch.id, "unaccepted", nil)
 	}
 	emitClaims("history")
-	for _, v := range stale {
-		add("history", "Check "+v.Check+" "+v.Outcome+" ran against different inputs; not applicable now", "", "stale", nil)
+	for _, line := range previousChecks {
+		res.Lines = append(res.Lines, line)
+		res.Totals["history"]++
 	}
 	return res, nil
 }

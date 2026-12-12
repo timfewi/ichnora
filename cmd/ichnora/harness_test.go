@@ -93,6 +93,14 @@ func newEnv(t testing.TB, mutate func(*config.Config)) *testEnv {
 
 func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
 	t.Helper()
+	e := configureEnv(t, parent, mutate)
+	e.start()
+	return e
+}
+
+// configureEnv leaves the empty state directory for the chosen service.
+func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
+	t.Helper()
 	root, err := os.MkdirTemp(parent, "ich")
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +134,6 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 		os.Chdir(wd)
 		os.RemoveAll(root)
 	})
-	e.start()
 	return e
 }
 

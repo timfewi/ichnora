@@ -39,6 +39,11 @@ func Verify(ctx context.Context, path string) (int, error) {
 	if err := verifyIntegrity(ctx, tx); err != nil {
 		return 0, err
 	}
+	if v == all[len(all)-1].version {
+		if err := verifyRecords(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	return v, nil
 }
 
@@ -71,6 +76,15 @@ func PrepareRestore(ctx context.Context, path string) (int, error) {
 		return 0, err
 	}
 	if err := verifySearchIndexes(ctx, db); err != nil {
+		return 0, err
+	}
+	if err := verifyRecords(ctx, db); err != nil {
+		return 0, err
+	}
+	// A restore is a new history boundary. No retry or synchronization
+	// token issued against the old state can safely survive it.
+	if _, err := db.ExecContext(ctx, `DELETE FROM write_receipts;
+      INSERT OR REPLACE INTO meta(key,value) VALUES ('restore_epoch',lower(hex(randomblob(16))))`); err != nil {
 		return 0, err
 	}
 	return v, checkpoint(ctx, db)

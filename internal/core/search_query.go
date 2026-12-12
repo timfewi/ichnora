@@ -18,6 +18,17 @@ const maxSearchCandidates = 10000
 var errSearchTooBroad = contract.Errf(contract.CodeInvalid, "search exceeds 10000 matching records; narrow the query or filters")
 
 func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func(claimRow) error, checkpointIDs ...string) error {
+	return walkClaimBatches(ctx, q, s, req, match, since, until, func(batch []claimRow) error {
+		for _, cl := range batch {
+			if err := visit(cl); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, checkpointIDs...)
+}
+
+func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func([]claimRow) error, checkpointIDs ...string) error {
 	var where []string
 	var args []any
 	from := `claims c`
@@ -26,8 +37,18 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 		where = append(where, `claims_fts MATCH ?`)
 		args = append(args, match)
 	}
-	where = append(where, visibleClaimSQL)
-	args = append(args, s.ProjectID, s.ProjectID)
+	if req.FileFilter != "" {
+		// Resolve only exact local paths, even when the lexical query is
+		// empty. Drive the lookup from the path index before ranking.
+		where = append(where, `c.rowid IN (SELECT local.rowid FROM refs r CROSS JOIN claims local ON local.id=r.claim_id
+            WHERE r.kind IN ('file','ast','json_field')
+              AND CASE WHEN json_valid(r.detail) THEN json_extract(r.detail,'$.path') END=?
+              AND local.project_id=?)`)
+		args = append(args, req.FileFilter, s.ProjectID)
+	} else {
+		where = append(where, visibleClaimSQL)
+		args = append(args, s.ProjectID, s.ProjectID)
+	}
 	if len(req.Kinds) > 0 {
 		var kinds []string
 		for _, kind := range req.Kinds {
@@ -42,8 +63,8 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 		where = append(where, `c.kind IN (`+strings.Join(kinds, ",")+`)`)
 	}
 	if req.TaskID != "" {
-		task := `c.task_id = ?`
-		args = append(args, req.TaskID)
+		task := `(c.project_id=? AND c.task_id = ?)`
+		args = append(args, s.ProjectID, req.TaskID)
 		if len(checkpointIDs) > 0 {
 			task = `(` + task + ` OR c.id IN (SELECT value FROM json_each(?)))`
 			args = append(args, mustJSON(checkpointIDs))
@@ -55,8 +76,8 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 		args = append(args, req.DerivedFrom)
 	}
 	if req.SessionID != "" {
-		where = append(where, `json_extract(c.origin, '$.session') = ?`)
-		args = append(args, req.SessionID)
+		where = append(where, `c.project_id=? AND json_extract(c.origin, '$.session') = ?`)
+		args = append(args, s.ProjectID, req.SessionID)
 	}
 	if since != "" {
 		where = append(where, `coalesce(c.event_time, c.created_at) >= ?`)
@@ -90,17 +111,37 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 			return err
 		}
 		// Release the cursor before evaluating references on the same snapshot.
-		for _, cl := range batch {
-			visited++
-			if visited > maxSearchCandidates {
-				return errSearchTooBroad
+		fetched := len(batch)
+		if fetched > 0 {
+			after = batch[fetched-1].RowID
+		}
+		if match != "" {
+			visible := batch[:0]
+			for _, cl := range batch {
+				if strings.Contains(cl.Title, "clm_") || strings.Contains(cl.Body, "clm_") || strings.Contains(cl.Rationale, "clm_") {
+					text := cl.Title + " " + cl.Body + " " + cl.Rationale
+					ok, err := visibleMatch(ctx, q, s, text, claimHighlights, cl.RowID, match)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						continue
+					}
+				}
+				visible = append(visible, cl)
 			}
-			if err := visit(cl); err != nil {
+			batch = visible
+		}
+		visited += len(batch)
+		if visited > maxSearchCandidates {
+			return errSearchTooBroad
+		}
+		if len(batch) > 0 {
+			if err := visit(batch); err != nil {
 				return err
 			}
-			after = cl.RowID
 		}
-		if len(batch) < candidateBatch {
+		if fetched < candidateBatch {
 			return nil
 		}
 	}
@@ -145,6 +186,20 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 				return nil, err
 			}
 			count++
+			if strings.Contains(text, "clm_") {
+				ok, err := visibleMatch(ctx, q, s, text, turnHighlights, after, match)
+				if err != nil {
+					rows.Close()
+					return nil, err
+				}
+				if !ok {
+					continue
+				}
+				if err := visibleFields(ctx, q, s, &text); err != nil {
+					rows.Close()
+					return nil, err
+				}
+			}
 			if len(out) >= maxSearchCandidates {
 				rows.Close()
 				return nil, errSearchTooBroad

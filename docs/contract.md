@@ -1,263 +1,103 @@
 # Contract `ichnora/2`
 
-One core implements this contract. The service exposes it as `POST /v2/<op>`
-with a JSON body on its Unix sockets. The CLI and stdio MCP bridge are clients.
-Additive fields keep the version; removing or changing a field's meaning
-requires a new version.
-
-Version 2 retires native `hook`, `import_preview`, `import_apply` and
-`reconcile` operations, the native `session` attribution hint, and the
-`collect` and `recall` fields. Results change too: `status.storage` reports
-`write_limit_bytes` instead of `ingestion_limit_bytes` and no longer has
-`ingestion_paused`; `status.counts` drops `collect` and `recall`;
-`status.adapters.*` drops `declared` and `context_refresh`; and project
-results drop `collect` and `recall`. `policy` applies to project evidence files
-only. The explicit `search.session_id` filter still selects stored history.
-The change does not rename existing record IDs or change the storage schema or
-historical source record format. See [migration](adapters.md) for client and
-service upgrades.
-
-## Local hook format
-
-`ichnora recall` is a CLI adapter, not a socket operation or MCP tool. It uses
-reader-role `status` and `search` requests under the same deadline. For its
-opt-in flags and harness-specific I/O see [optional prompt recall](adapters.md#optional-prompt-recall).
-The regular service envelope below does not apply to the hook's stdout.
+The CLI and stdio MCP bridge use JSON over Unix sockets at `POST /v2/<op>`.
+Check [scope](operations.md#socket-discovery-and-project-scope),
+`status.result.features` and the bridge's tool schemas before using optional
+fields. Retry incomplete status with a larger budget. Omit unused fields.
+Unknown request fields are rejected. Ignore additive response fields.
 
 ## Envelope and errors
 
-Success: `{"contract":"ichnora/2","ok":true,"op":"<op>","result":{…}}`.
-Failure: `{"contract":"ichnora/2","ok":false,"op":"<op>","error":{"code":"…","message":"…"}}`.
-Messages are fixed, bounded strings and never echo request payloads, paths of
-other projects or source content.
+```json
+{ "contract": "ichnora/2", "ok": true, "op": "search", "result": {} }
+```
 
-| Code                  | Meaning                                                                                                                          | CLI exit |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `invalid_request`     | Malformed JSON, unknown field, invalid value or limit.                                                                           | 2        |
-| `budget_too_small`    | `max_bytes` below the declared minimum (1024).                                                                                   | 2        |
-| `insufficient_budget` | A result skeleton did not fit an accepted budget (prevented by the bounds below).                                                | 2        |
-| `forbidden`           | Role lacks the operation (for example admin over the agent socket).                                                              | 4        |
-| `out_of_scope`        | No enrolled project for the caller, or the ID is outside the caller's scope. Indistinguishable from `not_found` for foreign IDs. | 4        |
-| `not_found`           | Unknown ID within the caller's scope.                                                                                            | 4        |
-| `conflict`            | Revision precondition failed; the response names the current revision.                                                           | 5        |
-| `cursor_expired`      | Cursor scope, generation or query no longer matches.                                                                             | 5        |
-| `policy_denied`       | An evidence path or reference violates the source policy.                                                                        | 4        |
-| `busy`                | Writer queue full or lock wait exceeded; retry later.                                                                            | 6        |
-| `storage_full`        | Write capacity limit reached; no write was acknowledged.                                                                         | 6        |
-| `service_unavailable` | Client could not reach the socket (client-side only).                                                                            | 3        |
-| `internal`            | Unexpected failure; details only in the service log, without payloads.                                                           | 1        |
+Failures replace `result` with `error` containing `code` and `message`, and
+set `ok` to false. CLI exit codes group service errors.
 
-## Output budget
-
-Every read-family response (`context`, `search`, `read`, `evidence`, `resume`,
-`status`) accepts `max_bytes` (minimum 1024, maximum 262144). Omitting the
-field or sending zero requests the default: 2048 for context, 8192 otherwise.
-The MCP tools `memory_context` and `memory_search` advertise these bounds
-and reject invalid budgets before the bridge contacts the service. Socket
-clients receive the service error above.
-
-The limit covers the complete serialized UTF-8 response, including envelope,
-provenance, cursor and omissions; `budget.unit` says `UTF-8 bytes`. The result
-skeleton (scope, totals of conflicts, leads, unknown applicability, sources and
-history, omission counts, next cursor) is bounded to fit the minimum; tests
-check the worst case with a 64-byte project name. Whole items are then kept in
-priority order (conflicts, working results, leads, sources, history) and the
-rest are omitted and counted. Previews are truncated at a UTF-8 boundary to at
-most 280 bytes and flagged. A claim without a body has no `preview`; its
-`title` is the whole statement. Zero `totals` and `omitted` counts are left
-out, output timestamps have whole-second precision, and `reasons` explain a
-verdict or rank without repeating `applicability` or a full term match. As a
-last resort `resume` shortens its free-text header fields to 96 bytes with an
-ellipsis. `complete` is `false` whenever
-anything was omitted. Byte counts are bytes, not tokens; no token estimate is
-reported. `insufficient_budget` is reserved for a skeleton that still does not
-fit, which the bounds above are designed to prevent. Improvement history also uses
-this error when its first complete attempt exceeds the requested budget.
-
-## Identifiers and cursors
-
-Record IDs have the prefixes `prj_`, `clm_`, `tsk_`, `ckp_`, `evt_`, `trn_`,
-`ses_`, or `shr_`. Stored event, turn and session IDs keep their original
-native-derived identities. Every read re-checks the record's project against
-the caller's current scope; revocation or withdrawal removes access even when
-a caller still holds an ID. Cursors are HMAC-signed with a per-state secret
-and bind the scope digest, database generation, query digest, evaluated result
-order and offset; a relevant write, revocation or policy change expires them.
-A source-file edit, environment change or expiry that changes result membership or ordering
-also expires the cursor, even when the database has not been written.
+- **1** `internal`, `invalid_stored_data`
+- **2** `invalid_request`, `budget_too_small`, `insufficient_budget`
+- **3** `service_unavailable` (a write may have committed)
+- **4** `forbidden`, `out_of_scope`, `not_found`, `policy_denied`
+- **5** `conflict`, `cursor_expired`
+- **6** `busy`, `storage_full`
 
 ## Operations
 
-In normal mode, scoped operations can register an eligible Git checkout on
-first use based on the kernel-observed peer directory. See [project scope and
-exclusions](operations.md#socket-discovery-and-project-scope). With the
-[read-only worktree binding](operations.md#macos-read-only-prototype),
-the agent socket returns `out_of_scope` even for `status` if the peer's working
-directory does not resolve to the bound enrolled worktree. The prototype
-exposes only status, search, read, evidence and resume on that socket.
+See the [request types](../internal/contract/types.go), [page types](../internal/contract/pages.go)
+and [change feed](../internal/contract/changes.go) for field definitions.
+Readers can use `status`, `context`, `search`, `read`, `evidence`, `timeline`,
+`changes`, `resume`, `task list` and `sim history`. Capture authority adds
+`capture`, `update`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
+allows only status, context, search, read, evidence and resume on its agent socket.
 
-Roles: R = reader, C = capture, A = admin.
+| Admin operation                         | Request                                                                       | Result                                    |
+| --------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
+| `projects`                              | —                                                                             | enrolled projects and roots               |
+| `discover`                              | —                                                                             | candidate repositories (not read)         |
+| `enroll`                                | `path`, `name`, `worktree_of`                                                 | project                                   |
+| `withdraw`                              | `project`                                                                     | project                                   |
+| `policy`                                | `path`                                                                        | project evidence-path decision and reason |
+| `share` / `revoke`                      | `claim_id`, `to_project` / `share_id`                                         | share                                     |
+| `retention_preview` / `retention_apply` | `selector` (`claim`, `claim-tree`, `session`, `project`), `target`, `confirm` | affected counts, `confirm` token          |
+| `backup`                                | `out`                                                                         | path, manifest and size                   |
+| `environment`                           | —                                                                             | current descriptor and epoch              |
 
-| Op                                      | Role             | Request                                                                                                                                                                                                                                 | Result                                                                                                                                                             |
-| --------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `context`                               | R                | `query`, optional `question`, `task_id`, `files`, `max_bytes`                                                                                                                                                                           | `scope`, optional `context` block with task preview and claims                                                                                                     |
-| `search`                                | R                | `query`, `view` (`working` default, `history`, `all`, `review`), `derived_from`, `task_id`, `session_id`, `kinds`, `files`, `since`, `until`, `limit` (≤50), `cursor`, `max_bytes`                                                      | `scope`, `items[]` (`id`, `group`, `kind`, `title`, `preview`, `status`, `applicability`, `reasons`, `provenance`), `totals`, `omitted`, `complete`, `next_cursor` |
-| `read`                                  | R                | `ids` (≤20), `max_bytes`                                                                                                                                                                                                                | `records[]` with full fields, support refs and links; `missing[]`                                                                                                  |
-| `evidence`                              | R                | `id` (claim), `max_bytes`, `excerpt_lines` (≤40)                                                                                                                                                                                        | `support[]` with stored digest, current validation and optional excerpt; `gaps[]`                                                                                  |
-| `capture`                               | C                | `claims[]` (≤20): `kind`, `title`, `body`, `rationale`, `alternatives`, `task_id`, `status` (`observed`/`inferred`), `support[]`, `depends[]`, `supersedes[]`, `contradicts[]`, `expires_at`, `derived_from[]`, `transform`             | `ids[]`                                                                                                                                                            |
-| `update`                                | C                | `id`, `status` (`disputed`, `invalidated`), `reason`                                                                                                                                                                                    | claim status and recomputed dependants                                                                                                                             |
-| `task`                                  | C (R for `list`) | `action`: `create` (`title`, `progress_ref`, optional `checkpoint` fields such as `objective`), `checkpoint` (`task_id`, `expected_revision`, checkpoint fields), `transition` (`task_id`, `expected_revision`, `to`, `reason`), `list` | task with `revision`                                                                                                                                               |
-| `resume`                                | R                | `task_id`, `max_bytes`                                                                                                                                                                                                                  | working context: objective, constraints, current decisions, remaining work, blockers, applicable checks, next action, child conclusions, conflicts, gaps, refs     |
-| `status`                                | R                | `max_bytes`, `detail`                                                                                                                                                                                                                   | service health, scope, historical adapter observations, counts, gaps, storage, environment                                                                         |
-| `projects`                              | A                | —                                                                                                                                                                                                                                       | enrolled projects and roots                                                                                                                                        |
-| `discover`                              | A                | —                                                                                                                                                                                                                                       | candidate repositories (not read)                                                                                                                                  |
-| `enroll`                                | A                | `path`, `name`, `worktree_of`                                                                                                                                                                                                           | project                                                                                                                                                            |
-| `withdraw`                              | A                | `project`                                                                                                                                                                                                                               | project                                                                                                                                                            |
-| `policy`                                | A                | `path`                                                                                                                                                                                                                                  | project evidence-path decision and reason                                                                                                                          |
-| `share` / `revoke`                      | A                | `claim_id`, `to_project` / `share_id`                                                                                                                                                                                                   | share                                                                                                                                                              |
-| `retention_preview` / `retention_apply` | A                | `selector` (`claim`, `claim-tree`, `session`, `project`), `target`, `confirm`                                                                                                                                                           | affected counts, `confirm` token                                                                                                                                   |
-| `backup`                                | A                | `out`                                                                                                                                                                                                                                   | path and size                                                                                                                                                      |
-| `environment`                           | A                | —                                                                                                                                                                                                                                       | current descriptor and epoch                                                                                                                                       |
+## Retrieval
 
-The MCP tools describe these fields in their input schemas and advertise the
-accepted values of `view`, `kinds`, claim `kind` and `status`, reference
-`kind`, update `status`, task `action` and `to`, verification `outcome` and the
-improvement `action`. Omit optional enum fields when not supplying a value.
-An explicit empty string or another unlisted value produces an MCP tool
-validation error before the bridge contacts the service. This does not change
-socket validation: an empty `view` defaults to `working`, and an empty claim
-`status` defaults to `observed`. Socket clients receive `invalid_request` for
-values the service rejects.
+- `context` previews up to three claims for a focused query (512 bytes) or
+  one explicit `task_id` in the calling worktree. An absent context means
+  no useful preview. Consult the progress file if marked authoritative.
+- `search` accepts an empty query for the claim index. Use `view` set to
+  `working` (default), `history`, `review` or `all`. Review includes conflicts,
+  leads, stale, expired and review-due claims. Filter by `kinds`, `task_id`,
+  `session_id`, direct `derived_from`, or inclusive `since` and `until`
+  (observation or creation time). `files` boosts rank. `file_filter` requires
+  an exact local file, AST or JSON-field path relative to the project.
+  `projection: "compact"` keeps ranked IDs and verdicts.
+- An optional `question` (2,048 bytes) can trigger one bounded local
+  `followup` on the first working page. It shares the response budget.
+  Primary totals and cursors exclude it. Request history explicitly when needed.
+- `read` takes up to 20 IDs. `evidence` takes one claim ID with optional
+  `excerpt_lines` up to 40. Recheck permissions on every read. Revoked or
+  deleted identifiers embedded in projected text appear as `[unavailable]`.
 
-If present, `status.adapters` reports historical observed boundaries for the
-scoped project, not installed or supported adapters. `detail: true` (CLI
-`status --detail`) includes zero counters. `storage.write_limit_bytes` reports
-the configured database size limit plus the capture reserve.
+### Budgets and cursors
 
-### Improvement attempts
+`max_bytes` covers the UTF-8 envelope, from 1,024 to 262,144 bytes. Omit or
+send zero for 8,192 (2,048 for context). Check `complete`, omissions and
+truncation flags. Follow `next_cursor` with unchanged filters. If nothing
+fits, retry the same page at `min_bytes`. On `cursor_expired`, check scope
+and restart. Changes to permissions, data or ranking can expire a cursor.
+Narrow requests exceeding 10,000 candidates.
 
-`POST /v2/sim` takes `action`, `problem` and the action-specific fields below.
-Problem and attempt identifiers start with an ASCII letter or digit and use
-up to 80 ASCII letters, digits, periods, underscores or hyphens. The service
-derives the owning project from the caller. Improvement history is project-local.
-The CLI exposes this operation as `ichnora sim`, MCP as `memory_sim`.
+### Reading large records
 
-- `propose` requires capture authority, an `attempt` key and nonempty `cause`,
-  `change`, `prediction` and `context` fields (each up to 1200 bytes).
-- `observe` requires capture authority and an existing `attempt`, `outcome`
-  (up to 1200 bytes) and `evidence` (a permitted project-relative file).
-  The service binds the observation to the file digest and worktree at capture.
-  Both write operations return the problem and attempt keys. Replays with the
-  same inputs succeed. Conflicting proposals or observations return `conflict`.
-- `history` requires reader authority. Results include `attempts` in proposal
-  order and the original evaluation context. An omitted outcome is pending.
-  Historical results describe the observed run. Check the stored file digest
-  before using the result as evidence for a new change. `limit` defaults to
-  10 and permits up to 50. Pass the returned `next_offset` as `offset` to
-  continue. Histories preserve whole attempts within `max_bytes`; a single
-  attempt larger than the budget returns `insufficient_budget`.
+When a whole record does not fit, retry a single ID using `min_bytes`.
+If that exceeds the maximum, `recovery` points to `read ID --chunked`
+(MCP `memory_read` with `ids: [ID]` and `chunked: true`). Continue with
+the same ID and `cursor` set to `next_cursor`. Each chunk has a byte
+`offset`, `total_bytes`, `sha256` and a UTF-8 `data` string. Concatenate
+the decoded strings at contiguous offsets through `complete: true`.
+Check the length and digest before parsing the joined JSON as a single
+`Record`. The digest covers that authorized projection. It says nothing
+about the accuracy of the record. A missing first ID uses `missing` as
+usual. Discard partial data on `cursor_expired`. Each page rechecks scope,
+generation and record contents.
 
-### Compact context
-
-`ichnora context QUERY` and MCP `memory_context` use the caller's existing
-project and worktree. Give a focused query of at most 512 UTF-8 bytes, or
-an explicit `task_id` (`--task TASK_ID`). Scope checks still apply; task titles
-and session bindings are never used to select a task. `files` (repeatable
-`--file PATH`, at most 20 clean project-relative paths) boost matching claim
-references. Exact symbol names in the query and whole-word matches improve
-ranking. Files are ranking signals, not independent retrieval queries.
-
-The task preview uses the latest accepted checkpoint for a task in the caller's
-worktree. It returns the objective (or task title), next action if open, state,
-and at most two claim references from the checkpoint and task-linked claims.
-If `progress_file_authoritative` is set, consult the task's progress file before
-acting; use `read` on the task ID for the path. A closed task gets no next action
-or claim references. Unknown, foreign and other-worktree task IDs are all
-`not_found`. Context does not bind the task, resume it or update the session.
-
-Without a task, context returns up to three claim items. `working` items have
-`current` or `durable` applicability. `conflict` items flag unresolved alternatives;
-unchecked or stale conflict members have a caveat instead of the statement.
-`history` is only returned by an explicitly historical lookup and is not evidence
-of the present state. Context uses the same optional local lookup as search,
-with `question` (CLI `--question`) or the query itself. `from_followup` marks an item
-from that lookup. A named lookup returns its exact title match with the
-`referring_claim_id`. If a claim with that title is in unresolved conflict,
-context returns the claims with that title and their conflict partners from
-the same lookup, each in its own group and with that ID, after the referring
-claim as far as the limit and budget allow. Trimming cannot leave a target
-without the referring claim. `omitted` is also set when a named lookup found
-claims that context does not show, such as several unconflicted claims with
-the same title. Items carry stable IDs for `read` and `evidence`.
-
-There is no `result.context` when no useful claim or task was found. The scope
-envelope still returns. The compact block omits search metadata and unchecked
-leads and source turns; `omitted` indicates that selection or budgeting excluded
-eligible items. `truncated` flags shortened text. Use `search`, `read` or
-`evidence` when more detail is needed. Skip recall entirely for self-contained
-work.
-
-### Optional question-directed search
-
-Pass `question` (at most 2,048 UTF-8 bytes) with a focused query to opt into
-one additional local lookup. For example:
-
-```json
-{
-  "query": "subscription grace",
-  "question": "What was the previous value before the change?"
-}
-```
-
-The CLI equivalent is `ichnora search --question 'What was the previous value before the change?' 'subscription grace'`.
-Without a question, search and pagination are unchanged. Only a nonempty
-first-page working query with no further primary pages can trigger a lookup.
-English past-state phrases select history; a miss can select new terms from
-the question; an unambiguous named reference in a working item can select its
-target. No model is called. Both lookups use the same read snapshot, project,
-filters and per-page limit. A 250 ms deadline applies to the optional lookup,
-not the whole request. A timeout or overly broad optional query leaves the
-primary result intact.
-
-`result.followup`, when present, has `query`, `view`, `items`, `complete` and
-an optional `referring_claim_id`. The latter identifies the claim that named
-the target; cite it alongside the value's source when both establish the
-answer. Historical items are not current. Primary counts, `complete` and
-cursors still describe the primary search. The complete response shares one
-`max_bytes` budget: supplemental items are dropped before primary items, and
-the block is absent if no new item fits. Omission does not prove that no
-other evidence exists.
-
-### Search traversal
-
-An empty `query` returns the project claim index. A nonempty query must contain
-at least one searchable word after normalization; whitespace-only, symbol-only
-and overlong-word-only queries return `invalid_request` instead of being passed
-to FTS5. A `task_id` filter applies to claims and to source turns whose session
-was assigned to that task. Unassigned sessions do not match a task filter.
-Use `session_id` (CLI `search --session`) with a stored `ses_...` ID to narrow
-history. It cannot change the caller's project or worktree.
-
-The `review` view returns unresolved conflicts, leads and stale or expired claims,
-with reasons, even when multiple items have the same evidence. Superseded and
-invalidated claims are available in history. The optional `derived_from` ID
-selects direct derivatives of a visible claim in any view. Use `view: "all"`
-to include healthy and historical derivatives. Foreign and missing source IDs
-both return `out_of_scope`.
-
-Scope, kind, task, session and time filters are applied in SQL. Matching records
-are fetched in batches of 500 within one read snapshot, then classified and
-ranked before pagination. The batch size is not a total-result cutoff: old
-claims, including decisions and conflicts, remain eligible. Totals describe the
-full ranked result set, and cursors can traverse it beyond the first batch.
-
-A request examining more than 10,000 matching records fails explicitly with
-`invalid_request`; narrow the query or filters. It never returns an apparently
-complete subset from that examination limit. Task resume uses the same explicit
-bound for its linked claims rather than silently retaining the first 200.
-Response item limits and `max_bytes` apply independently after ranking.
+## Claims and evidence
 
 ### Claim fields
+
+`capture` accepts 1–20 claims per batch. `update` takes `id`, a status
+of `disputed` or `invalidated`, and a reason.
+
+Give each entry in `claims` a `kind`
+(`decision`, `observation`, `note` or `summary`) and `title`. Optional
+fields include `body`, `rationale`, `alternatives`, `consequences`,
+`task_id`, `status` (`observed` or `inferred` on input), `support`,
+`depends`, `supersedes`, `contradicts`, `derived_from`, `transform`,
+`event_time`, `valid_from`, `expires_at` and `review_due_at`.
 
 `status` is the evidence status: `observed`, `inferred`, `disputed`,
 `superseded`, `invalidated`, `unsupported` (no remaining support). It is
@@ -266,15 +106,11 @@ dependencies validated now), `durable` (decision without dependencies but
 with an unexpired `expires_at`), `unchecked` (observation without
 dependencies, or decision with neither dependencies nor expiry), `stale` (a
 dependency changed),
-`expired`, `unknown` (a dependency cannot be validated now).
+`expired`, `not_yet_valid` or `unknown` (a dependency cannot be validated now).
 
-Only `observed`/`inferred` claims whose applicability is `current` or `durable`
-can enter the `working` group. The default view also returns eligible source
-turns, leads and conflicts. `unchecked`, `unknown` and
-`unsupported` claims appear only as `lead` items. Disputed claims and
-unresolved `contradicts` links appear as `conflict` items in every view. The
-`history` view includes conflicts and historical claims with any replacement
-links. The `all` view includes every group.
+Working claims require observed or inferred status and current or durable
+applicability. Conflicts, leads and source turns may also appear in the
+default view. Check status and applicability independently.
 
 Support references (`support[]`): `{"kind":"event"|"turn"|"claim"|"checkpoint"|"file"|"tabula"|"ast"|"json_field"|"attempt"|"check"|"external","ref":"…","digest":"sha256:…","locator":"…"}`.
 Dependencies (`depends[]`): `{"kind":"file","path":"rel/path","sha256":"…"}`,
@@ -312,10 +148,53 @@ unexamined premise gives unknown applicability. Descendants retain their own
 dependency and expiry requirements. The count of independent support roots
 describes provenance and may include historical evidence.
 
-Support from injected memory or from claims sharing a derivation lineage counts
-once. A summary (`derived_from`) is never independent corroboration. Search collapses repeated statements with the same evidence and applicability inputs; distinct facts from the same source remain visible.
+Use the [evidence schema](../internal/mcpbridge/schema/ichnora-2-evidence.json).
+MCP returns the same envelope as text and structured content. Use one copy.
+Compare `reason_code` and `outcome` (`match`, `mismatch`, `unknown`,
+`not_checked`) at `checked_at`. Each check gives its role, basis and state.
+A decision record documents a choice. `independent_observations` deduplicates
+visible roots and excludes the decision itself and caller assertions.
+
+### Improvement attempts
+
+[SIM](operations.md#record-an-improvement-attempt) uses project-local
+`problem` and `attempt` keys matching `[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}`.
+Propose with `cause`, `change`, `prediction` and `context`, then observe with
+`outcome` and an `evidence` path. Text fields allow 1,200 bytes each.
+Conflicting retries fail. History takes a problem, `limit` (default 10,
+maximum 50) and `offset` from `next_offset`. Increase the budget if one
+attempt cannot fit.
+
+## Writes and tasks
+
+### Conditional writes and retries
+
+- Checkpoints and transitions require `expected_revision`. Claim updates
+  optionally accept it. Capture returns final revisions in input order.
+  A single transaction may advance a claim several times. To replace
+  claims conditionally, supply top-level `expected_revisions` for every
+  superseded ID. All checks precede insertion. On `conflict` read the
+  current state and reconcile before submitting a new intent.
+- For capture, update and task writes, use a unique `request_id` of 1–128
+  ASCII letters, digits or `._:-`. An identical retry within 24 hours in the
+  same project, worktree and operation returns the original acknowledgement
+  with `replayed: true` after access checks. Changed payloads conflict.
+  The service stores up to 4,096 receipts (2,048 subjects, 128 KiB each).
+- After expiry, deletion or restore a key may start another write. Reconcile
+  lost responses with fresh reads if the receipt may be gone or no key was used.
 
 ### Task checkpoint fields
+
+Use `task create --title TITLE` with an optional `--progress-ref PATH` and
+`--checkpoint-stdin`. A create returns revision 1. Checkpoint and transition
+requests take `task_id` and `expected_revision`. Supply a `checkpoint`
+object or, for a transition, `to` and `reason`.
+
+Omit a list to inherit it, pass an array to replace it or `[]` to clear it.
+Inherited decisions outside current scope drop out. Explicit inaccessible IDs
+fail. Only nonempty strings replace the objective or next action. Use
+`resume` to recheck evidence. Historical test outcomes with missing inputs
+have unknown applicability.
 
 `objective`, `constraints[]`, `completed[]`, `remaining[]`, `blockers[]`,
 `next_action`, `decisions[]` (claim IDs), `verification[]`
@@ -324,28 +203,87 @@ States: `active`, `blocked`, `completed`, `cancelled`, `reopened`. Only an
 explicit `transition` changes state. Checkpoints require no native session
 attribution; previously stored unaccepted child conclusions remain historical.
 
-## Stored source records (`ichnora.event/1`)
+### Task pages and changes
 
-These are historical provenance fields, not an accepted ingestion request.
+`task list` (MCP `memory_task` with `action: "list"`) accepts `limit`
+from 1 to 50, default 50, `max_bytes` and `cursor`. Active and reopened
+tasks precede blocked tasks, followed by closed tasks. Each group sorts by
+descending update time then ascending ID. List, timeline and change pages
+report `total`, `omitted_page`, `omitted_budget` and `complete`. Follow
+`next_cursor` when present. If no item fits, use `min_bytes` to retry the
+same page. A relevant write invalidates a task list or timeline cursor.
 
-| Field                                             | Notes                                                                                                                                                |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `harness`, `adapter_version`                      | `claude`, `codex`, `opencode`; adapter semantic version.                                                                                             |
-| `native_id`, `id_basis`                           | Native event ID, or `fallback`: SHA-256 of session ID, line digest and occurrence.                                                                   |
-| `session`, `parent_session`, `child`              | Native session IDs; child sessions keep their own identity and parent link.                                                                          |
-| `project_id`, `worktree_id`, `task_id`            | Attribution per event from its recorded working directory; unresolved stays empty and is reported as a gap.                                          |
-| `kind`                                            | `user`, `assistant`, `tool_call`, `tool_result`, `compaction`, `session_start`, `resume`, `session_end`, `subagent_start`, `subagent_stop`, `other`. |
-| `seq`, `event_time`, `ingested_at`                | Native order and time when known, else null; never fabricated.                                                                                       |
-| `source`, `source_digest`                         | Transcript locator (path digest and byte offset, or plugin message ID) and SHA-256 of the raw line.                                                  |
-| `coverage`, `redactions`, `truncated`, `injected` | Flags for missing fields, redacted spans, truncated text and Ichnora-injected context.                                                               |
+Use `ichnora changes TASK_ID` or `memory_changes` with `task_id` to follow
+recorded changes to a selected task. Optionally select `kind` (`task` or
+`claim`), `limit` (1–50, default 20), `projection: "compact"` and `max_bytes`.
+The compact form omits status, checkpoint ID and time. Each change includes
+kind, ID, revision, sequence, position and action.
 
-Stored fields: user and assistant text (≤4096 bytes each, credential patterns
-redacted), tool name, call ID, outcome and literal command name. Tool arguments
-and tool outputs are excluded. Hidden reasoning is never available. Events are
-grouped into turns (≤16384 bytes) that start at a user message; turns are the
-FTS5 projection and carry neighbouring turn IDs. Versions of one OpenCode
-message retain one independent support identity per message part; derived or
-invalidated sources do not count as independent evidence.
+1. Check scope, resume the task and start without a token. The first call
+   freezes a project sequence upper bound. The window includes task edits
+   and local changes to claims attached by `task_id` or named by the latest
+   accepted checkpoint at that bound. Read a changed checkpoint to inspect
+   membership changes. Shared records stay under the current grant and
+   their owner's journal stays private.
+2. Repeat the same filters and projection with `cursor` from `next_cursor`.
+   Later local edits wait for the next window. Only a complete response
+   provides a `sync_token`. Save it after consuming the entire window.
+   `history_complete: false` signals a retained baseline or pruning gap.
+3. For the next window use `sync_token` alone. Never substitute a page
+   cursor. A restore, scope or policy change, affected erasure, or write
+   by a project sharing into this scope requires resynchronization.
+   On `cursor_expired` discard the token, check scope, resume and restart.
+4. Empty windows only describe recorded writes. Resume before acting to
+   recheck files, validity and the environment. Keep task revisions for
+   conditional writes separate from synchronization tokens.
+
+## Timeline
+
+`timeline` takes a task or decision ID, `limit` (1–50, default 20) and
+`cursor`. Task entries follow revision order. A checkpoint's `related_id`
+can be read separately. Decision entries follow replacements in transaction
+`sequence` and `position` order. Creation records include rationale, alternatives,
+consequences, visible links (up to 100) and attempts. Check `links_truncated`,
+`history_complete` and page `complete` separately. Baselines and erasures
+can leave gaps even for cutoffs before deletion. Shared decisions expose one
+current projection. Local conflicts with shared premises notify the recipient's
+derivatives and leave the owner's journal private.
+
+### Recording time and effective time
+
+With `effective_dates`, capture accepts optional RFC 3339 `valid_from`
+(inclusive) and `review_due_at` alongside the exclusive `expires_at`.
+A bounded interval must have a positive duration. Future declarations are
+`not_yet_valid` and excluded from working decisions. Future replacements
+are rejected. An advisory review date sets `review_due` and includes an
+otherwise current claim in the review view. It never extends validity,
+ends a grant or makes an unchecked statement current.
+
+For a decision, `timeline --known-at TIME --valid-at TIME ID` (MCP fields
+`known_at`, `valid_at`) restricts entries and relationships to the inclusive
+recording cutoff and evaluates declared intervals at the effective instant.
+Both times are normalized to UTC. With one time specified, the recording
+cutoff defaults to now and the effective instant defaults to the recording
+cutoff. Without either, the query returns the retained history alone.
+Current permissions always apply. Historical cutoffs require ownership.
+For current conflict checks the opposing statement must be within its
+declared interval. Earlier links remain available in the history. A local
+opponent's corrections are evaluated at the same two times. For an
+opponent from another project, a visible overlapping declaration signals
+a possible conflict and incomplete history. Its private status history is
+unavailable.
+
+The `assertions` array gives up to eight candidates. Check
+`assertions_omitted`, `history_complete`, `validity` and `conflict`. If a
+small budget dropped assertions, retry with `min_bytes`. The eight-candidate
+cap can still leave `complete` false after the last page. Missing
+starts give `validity: "unknown"`. A correction only replaces an older
+assertion once it is both recorded and effective. Without an explicit
+start, a replacement retires its predecessor at recording time. A dispute
+remains visible. Transaction sequence and position order tied timestamps.
+No present-day digest proves a historical deployment. The result always
+leaves historical `verification` unknown. Search `since` and `until` keep
+their existing observation or creation time semantics.
 
 ## Limits
 

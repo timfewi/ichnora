@@ -44,6 +44,13 @@ type Provenance struct {
 
 // Item is one search result.
 type Item struct {
+	ConflictCount int        `json:"conflict_count,omitempty"`
+	ValidFrom     string     `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
+	ReviewDueAt   string     `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
+	ReviewDue     bool       `json:"review_due,omitempty"`
+	ExpiresAt     string     `json:"expires_at,omitempty"`
+	Revision      int64      `json:"revision,omitempty"`
+	ReasonCode    string     `json:"reason_code,omitempty"`
 	ID            string     `json:"id"`
 	Group         string     `json:"group"`
 	Kind          string     `json:"kind"`
@@ -52,8 +59,8 @@ type Item struct {
 	Truncated     bool       `json:"truncated,omitempty"`
 	Status        string     `json:"status"`
 	Applicability string     `json:"applicability"`
-	Reasons       []string   `json:"reasons"`
-	Provenance    Provenance `json:"provenance"`
+	Reasons       []string   `json:"reasons,omitzero"`
+	Provenance    Provenance `json:"provenance,omitzero"`
 	TaskID        string     `json:"task_id,omitempty"`
 	ReplacedBy    string     `json:"replaced_by,omitempty"`
 	ConflictsWith []string   `json:"conflicts_with,omitempty"`
@@ -90,6 +97,8 @@ type BudgetInfo struct {
 
 // SearchRequest is the `search` operation.
 type SearchRequest struct {
+	FileFilter  string   `json:"file_filter,omitempty" jsonschema:"require an exact project-local file, AST or JSON-field path"`
+	Projection  string   `json:"projection,omitempty" jsonschema:"compact for IDs and verdicts without excerpts"`
 	Question    string   `json:"question,omitempty" jsonschema:"optional English question for one bounded local lookup on the first working search page (at most 2048 UTF-8 bytes)"`
 	DerivedFrom string   `json:"derived_from,omitempty" jsonschema:"return claims directly derived from this visible claim ID"`
 	Query       string   `json:"query" jsonschema:"words to match; empty lists the project's claims"`
@@ -124,6 +133,8 @@ type SearchResult struct {
 	Omitted    Omitted         `json:"omitted"`
 	Complete   bool            `json:"complete"`
 	NextCursor string          `json:"next_cursor,omitempty"`
+	MinBytes   int             `json:"min_bytes,omitempty"`
+	Recovery   string          `json:"recovery,omitempty"`
 	Notice     string          `json:"notice"`
 	Budget     BudgetInfo      `json:"budget"`
 
@@ -148,7 +159,9 @@ func (r *SearchResult) Trim() bool {
 	r.Items = r.Items[:len(r.Items)-1]
 	r.Omitted.Budget++
 	r.Complete = false
-	if r.Cursor != nil {
+	if len(r.Items) == 0 {
+		r.NextCursor = ""
+	} else if r.Cursor != nil {
 		r.NextCursor = r.Cursor(r.Start + len(r.Items))
 	}
 	return true
@@ -156,12 +169,16 @@ func (r *SearchResult) Trim() bool {
 
 // ReadRequest is the `read` operation.
 type ReadRequest struct {
+	Chunked  bool     `json:"chunked,omitempty" jsonschema:"return one record as successive UTF-8 fragments"`
+	Cursor   string   `json:"cursor,omitempty"`
 	IDs      []string `json:"ids"`
 	MaxBytes int      `json:"max_bytes,omitempty"`
 }
 
 // Record is a detailed record returned by `read`.
 type Record struct {
+	Revision      int64           `json:"revision,omitempty"`
+	ReasonCode    string          `json:"reason_code,omitempty"`
 	ID            string          `json:"id"`
 	Type          string          `json:"type"`
 	Data          json.RawMessage `json:"data"`
@@ -170,14 +187,36 @@ type Record struct {
 	Reasons       []string        `json:"reasons,omitempty"`
 }
 
+// RecordChunk contains a byte range of one fully projected JSON record.
+// Decode the outer string, join fragments, check the digest, then parse.
+type RecordChunk struct {
+	Offset int    `json:"offset"`
+	Total  int    `json:"total_bytes"`
+	SHA256 string `json:"sha256"`
+	Data   string `json:"data"`
+}
+
 // ReadResult is the `read` result.
 type ReadResult struct {
-	Records  []Record   `json:"records"`
-	Missing  []string   `json:"missing"`
-	Omitted  int        `json:"omitted_budget"`
-	Complete bool       `json:"complete"`
-	Notice   string     `json:"notice"`
-	Budget   BudgetInfo `json:"budget"`
+	Chunk      *RecordChunk `json:"chunk,omitempty"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+	MinBytes   int          `json:"min_bytes,omitempty"`
+	Recovery   string       `json:"recovery,omitempty"`
+	Records    []Record     `json:"records"`
+	Missing    []string     `json:"missing"`
+	Omitted    int          `json:"omitted_budget"`
+	Complete   bool         `json:"complete"`
+	Notice     string       `json:"notice"`
+	Budget     BudgetInfo   `json:"budget"`
+}
+
+func (r *ReadResult) retrySize(size int) {
+	if len(r.Records) == 1 {
+		r.MinBytes = retryBytes(size, r.Budget.MaxBytes)
+		if r.MinBytes > MaxBudget {
+			r.Recovery = "read one ID with chunked enabled"
+		}
+	}
 }
 
 func (r *ReadResult) Trim() bool {
@@ -197,8 +236,20 @@ type EvidenceRequest struct {
 	MaxBytes     int    `json:"max_bytes,omitempty"`
 }
 
+// Comparison is the result at the caller when a dependency belongs to
+// another worktree. The primary check still refers to the source.
+type Comparison struct {
+	Outcome    string `json:"outcome"`
+	ReasonCode string `json:"reason_code"`
+}
+
 // SupportCheck is one validated support reference or dependency.
 type SupportCheck struct {
+	Outcome    string          `json:"outcome"`
+	ReasonCode string          `json:"reason_code"`
+	Basis      string          `json:"basis"`
+	CheckedAt  string          `json:"checked_at"`
+	Calling    *Comparison     `json:"calling,omitempty"`
 	Role       string          `json:"role"`
 	Kind       string          `json:"kind"`
 	Ref        string          `json:"ref"`
@@ -212,6 +263,17 @@ type SupportCheck struct {
 
 // EvidenceResult is the `evidence` result.
 type EvidenceResult struct {
+	ValidFrom      string         `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
+	ReviewDueAt    string         `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
+	ReviewDue      bool           `json:"review_due,omitempty"`
+	ExpiresAt      string         `json:"expires_at,omitempty"`
+	Revision       int64          `json:"revision,omitempty"`
+	ReasonCode     string         `json:"reason_code"`
+	CheckedAt      string         `json:"checked_at"`
+	DecisionRecord bool           `json:"decision_record,omitempty"`
+	Observations   int            `json:"independent_observations"`
+	ConflictsWith  []string       `json:"conflicts_with,omitempty"`
+	ConflictCount  int            `json:"conflict_count,omitempty"`
 	SourceWorktree string         `json:"source_worktree,omitempty"`
 	Reasons        []string       `json:"reasons,omitempty"`
 	ID             string         `json:"id"`
@@ -236,6 +298,8 @@ func (r *EvidenceResult) Trim() bool {
 		} else {
 			r.Checks = r.Checks[:len(r.Checks)-1]
 		}
+	case len(r.ConflictsWith) > 0:
+		r.ConflictsWith = nil
 	case len(r.Gaps) > 0:
 		r.Gaps = r.Gaps[:len(r.Gaps)-1]
 	case len(r.Reasons) > 0:
@@ -250,6 +314,9 @@ func (r *EvidenceResult) Trim() bool {
 
 // ClaimInput is one claim to capture.
 type ClaimInput struct {
+	ValidFrom    string   `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
+	ReviewDueAt  string   `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
+	Consequences []string `json:"consequences,omitempty" jsonschema:"known consequences of the decision"`
 	Kind         string   `json:"kind"`
 	Title        string   `json:"title" jsonschema:"the claim in one line, up to 200 bytes"`
 	Body         string   `json:"body,omitempty"`
@@ -269,24 +336,32 @@ type ClaimInput struct {
 
 // CaptureRequest is the `capture` operation.
 type CaptureRequest struct {
-	Claims []ClaimInput `json:"claims"`
+	ExpectedRevisions map[string]int64 `json:"expected_revisions,omitzero" jsonschema:"all superseded claim IDs and their current revisions"`
+	RequestID         string           `json:"request_id,omitempty" jsonschema:"optional key for retries of one write, 1 to 128 ASCII letters, digits, dot, colon, dash or underscore"`
+	Claims            []ClaimInput     `json:"claims"`
 }
 
 // CaptureResult lists the new claim IDs in request order.
 type CaptureResult struct {
-	IDs     []string `json:"ids"`
-	Durable bool     `json:"durable"`
+	Revisions []int64  `json:"revisions"`
+	Replayed  bool     `json:"replayed,omitempty"`
+	IDs       []string `json:"ids"`
+	Durable   bool     `json:"durable"`
 }
 
 // UpdateRequest is the `update` operation (dispute or invalidate a claim).
 type UpdateRequest struct {
-	ID     string `json:"id" jsonschema:"claim ID, or an event or turn ID to invalidate a source"`
-	Status string `json:"status"`
-	Reason string `json:"reason" jsonschema:"required, up to 500 bytes"`
+	ExpectedRevision *int64 `json:"expected_revision,omitempty" jsonschema:"claim revision precondition"`
+	RequestID        string `json:"request_id,omitempty" jsonschema:"optional key for retries of one write, 1 to 128 ASCII letters, digits, dot, colon, dash or underscore"`
+	ID               string `json:"id" jsonschema:"claim ID, or an event or turn ID to invalidate a source"`
+	Status           string `json:"status"`
+	Reason           string `json:"reason" jsonschema:"required, up to 500 bytes"`
 }
 
 // UpdateResult reports the new status and recomputed dependants.
 type UpdateResult struct {
+	Replayed   bool     `json:"replayed,omitempty"`
+	Revision   int64    `json:"revision,omitempty"`
 	ID         string   `json:"id"`
 	Status     string   `json:"status"`
 	Recomputed []string `json:"recomputed"`
@@ -307,20 +382,25 @@ type VerificationInput struct {
 	Epoch    string            `json:"epoch,omitempty" jsonschema:"environment epoch the check ran against"`
 }
 
-// Checkpoint holds the structured state of a task.
+// Checkpoint is a patch on input and a full snapshot after merge. omitzero
+// preserves explicit [] across the client hop while omitting nil (no edit).
 type Checkpoint struct {
 	Objective    string         `json:"objective,omitempty"`
-	Constraints  []string       `json:"constraints,omitempty"`
-	Completed    []string       `json:"completed,omitempty"`
-	Remaining    []string       `json:"remaining,omitempty"`
-	Blockers     []string       `json:"blockers,omitempty"`
+	Constraints  []string       `json:"constraints,omitzero"`
+	Completed    []string       `json:"completed,omitzero"`
+	Remaining    []string       `json:"remaining,omitzero"`
+	Blockers     []string       `json:"blockers,omitzero"`
 	NextAction   string         `json:"next_action,omitempty"`
-	Decisions    []string       `json:"decisions,omitempty" jsonschema:"claim IDs"`
-	Verification []Verification `json:"verification,omitempty" jsonschema:"check results with the inputs they ran against"`
+	Decisions    []string       `json:"decisions,omitzero" jsonschema:"claim IDs"`
+	Verification []Verification `json:"verification,omitzero" jsonschema:"check results with the inputs they ran against"`
 }
 
 // TaskRequest is the `task` operation.
 type TaskRequest struct {
+	Cursor           string      `json:"cursor,omitempty" jsonschema:"list continuation"`
+	Limit            int         `json:"limit,omitempty" jsonschema:"list page size from 1 to 50"`
+	MaxBytes         int         `json:"max_bytes,omitempty" jsonschema:"response byte budget for list or resume"`
+	RequestID        string      `json:"request_id,omitempty" jsonschema:"optional key for retries of one write, 1 to 128 ASCII letters, digits, dot, colon, dash or underscore"`
 	Action           string      `json:"action"`
 	TaskID           string      `json:"task_id,omitempty" jsonschema:"required except for create and list"`
 	Title            string      `json:"title,omitempty" jsonschema:"create"`
@@ -328,7 +408,7 @@ type TaskRequest struct {
 	ExpectedRevision int64       `json:"expected_revision,omitempty" jsonschema:"checkpoint and transition: the task's current revision"`
 	To               string      `json:"to,omitempty" jsonschema:"transition: the new state"`
 	Reason           string      `json:"reason,omitempty" jsonschema:"transition: required"`
-	Checkpoint       *Checkpoint `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: given lists and non-empty strings replace the stored ones"`
+	Checkpoint       *Checkpoint `json:"checkpoint,omitempty" jsonschema:"create and checkpoint: omit to preserve, [] clears a list, non-empty strings replace"`
 }
 
 // Task is a task summary.
@@ -344,11 +424,17 @@ type Task struct {
 
 // TaskResult is the `task` result.
 type TaskResult struct {
+	*Page
+	Replayed     bool   `json:"replayed,omitempty"`
 	Task         *Task  `json:"task,omitempty"`
-	Tasks        []Task `json:"tasks,omitempty"`
+	Tasks        []Task `json:"tasks,omitzero"`
 	Accepted     *bool  `json:"accepted,omitempty"`
 	Durable      bool   `json:"durable"`
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+}
+
+func (r *TaskResult) Trim() bool {
+	return r.Page != nil && dropLast(r.Page, &r.Tasks)
 }
 
 // ResumeRequest is the `resume` operation.
@@ -359,15 +445,19 @@ type ResumeRequest struct {
 
 // Line is one entry in the working context.
 type Line struct {
-	Section string   `json:"section"`
-	Text    string   `json:"text"`
-	Ref     string   `json:"ref,omitempty"`
-	State   string   `json:"state,omitempty"`
-	Reasons []string `json:"reasons,omitempty"`
+	Outcome    string   `json:"outcome,omitempty"`
+	Status     string   `json:"status,omitempty"`
+	ReasonCode string   `json:"reason_code,omitempty"`
+	Section    string   `json:"section"`
+	Text       string   `json:"text"`
+	Ref        string   `json:"ref,omitempty"`
+	State      string   `json:"state,omitempty"`
+	Reasons    []string `json:"reasons,omitempty"`
 }
 
 // ResumeResult is the freshly built working context of one task.
 type ResumeResult struct {
+	Truncated  []string       `json:"truncated_headers,omitempty"`
 	Scope      ScopeInfo      `json:"scope"`
 	Task       Task           `json:"task"`
 	NextAction string         `json:"next_action"`
@@ -384,18 +474,19 @@ type ResumeResult struct {
 // fields; totals keep every section's existence visible.
 func (r *ResumeResult) Trim() bool {
 	const keep, ellipsis = 96, "…"
-	shorten := func(s *string) bool {
+	shorten := func(s *string, field string) bool {
 		if len(*s) <= keep+len(ellipsis) {
 			return false
 		}
 		*s, _ = Truncate(*s, keep)
 		*s += ellipsis
+		r.Truncated = append(r.Truncated, field)
 		return true
 	}
 	switch {
 	case len(r.Lines) > 0:
 		r.Lines = r.Lines[:len(r.Lines)-1]
-	case shorten(&r.NextAction), shorten(&r.Authority), shorten(&r.Task.Title):
+	case shorten(&r.NextAction, "next_action"), shorten(&r.Authority, "authority"), shorten(&r.Task.Title, "task.title"):
 	default:
 		return false
 	}

@@ -15,6 +15,7 @@ type historicalAdapter struct {
 
 // StatusResult is the bounded health and coverage report.
 type StatusResult struct {
+	Features    []string                     `json:"features,omitempty"`
 	Service     map[string]any               `json:"service"`
 	Scope       *contract.ScopeInfo          `json:"scope"`
 	ScopeGap    string                       `json:"scope_gap,omitempty"`
@@ -38,6 +39,8 @@ func (r *StatusResult) Trim() bool {
 		r.Gaps = r.Gaps[:len(r.Gaps)-1]
 	case r.Counts != nil:
 		r.Counts = nil
+	case len(r.Features) > 0:
+		r.Features = nil
 	default:
 		return false
 	}
@@ -55,19 +58,33 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	if err != nil {
 		return nil, 0, err
 	}
-	s, err := c.scope(ctx, caller)
-	if err != nil && (caller.BoundRoot != "" || err != errNoScope) {
-		return nil, 0, err
+	s, scopeErr := c.scope(ctx, caller)
+	if scopeErr != nil && (caller.BoundRoot != "" || scopeErr != errNoScope) {
+		return nil, 0, scopeErr
 	}
 	db := c.store.Read()
-	schema, _ := c.store.SchemaVersion(ctx)
-	gen, _ := store.Generation(ctx, db)
+	schema, err := c.store.SchemaVersion(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	gen, err := store.Generation(ctx, db)
+	if err != nil {
+		return nil, 0, err
+	}
+	epoch, err := store.RestoreEpoch(ctx, db)
+	if err != nil {
+		return nil, 0, err
+	}
 	res := &StatusResult{
+		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes"},
 		Service: map[string]any{"version": Version, "contract": contract.Version, "sqlite": c.store.SQLiteVersion(ctx),
-			"schema": schema, "generation": gen, "model_calls": "none"},
+			"schema": schema, "generation": gen, "restore_epoch": epoch, "model_calls": "none"},
 		Storage:  map[string]any{"bytes": c.store.Size(), "write_limit_bytes": c.cfg.Limits.MaxDBBytes + c.cfg.Limits.CaptureReserve},
 		Adapters: map[string]historicalAdapter{}, Tools: map[string]bool{}, Gaps: []string{}, Complete: true,
 		Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit},
+	}
+	if caller.BoundRoot != "" {
+		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search"}
 	}
 	if env, gap := c.environment(); env != nil {
 		res.Environment = map[string]any{"epoch": env.ActivationEpoch, "format": env.Format}
@@ -80,7 +97,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 			res.Gaps = append(res.Gaps, t+": missing_adapter; core retrieval continues without it")
 		}
 	}
-	if err == errNoScope {
+	if scopeErr == errNoScope {
 		res.ScopeGap = "working directory is not inside an enrolled project"
 	} else {
 		info := s.info()

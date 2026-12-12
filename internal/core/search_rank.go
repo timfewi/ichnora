@@ -12,11 +12,13 @@ import (
 // classify places a claim into a retrieval group.
 func classify(status, applicability string, conflicts int) string {
 	switch {
+	case applicability == ApFuture || applicability == ApExpired:
+		return "history"
 	case status == "disputed" || (conflicts > 0 && active(status)):
 		return "conflict"
 	case status == "superseded" || status == "invalidated":
 		return "history"
-	case applicability == ApStale || applicability == ApExpired:
+	case applicability == ApStale:
 		return "history"
 	case active(status) && (applicability == ApCurrent || applicability == ApDurable):
 		return "working"
@@ -24,25 +26,21 @@ func classify(status, applicability string, conflicts int) string {
 	return "lead"
 }
 
-func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, req contract.SearchRequest, terms []string, supportMemo map[string][]string, now time.Time, compact bool) (ranked, error) {
-	refs, err := loadRefs(ctx, q, cl.ID)
-	if err != nil {
-		return ranked{}, err
-	}
+func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms []string, supportMemo map[string][]string, now time.Time, compact bool) (ranked, error) {
+	refs, conflicts := evidence.refs, evidence.conflicts
 	v, err := ev.effective(q, s, cl, refs, 0)
 	if err != nil {
 		return ranked{}, err
 	}
-	conflicts, err := conflictsOf(ctx, q, s, cl.ID)
+	visible, err := projectRefs(ctx, q, s, refs, cl.Project != s.ProjectID)
 	if err != nil {
 		return ranked{}, err
 	}
-	roots, err := claimSupportRoots(ctx, q, s.ProjectID, cl.ID, 0, supportMemo)
+	roots, err := rootsFromRefs(ctx, q, s.ProjectID, cl.ID, cl.Kind, cl.Created, visible, 0, supportMemo)
 	if err != nil {
 		return ranked{}, err
 	}
-	visible, err := projectRefs(ctx, q, s, refs)
-	if err != nil {
+	if err := projectClaim(ctx, q, s, &cl); err != nil {
 		return ranked{}, err
 	}
 	cl.Lineage = lineageOf(cl.ID, roots)
@@ -70,7 +68,10 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 	// A claim without a body is fully described by its title.
 	pv, trunc := preview(cl.Body)
 	item := contract.Item{ID: cl.ID, Group: group, Kind: cl.Kind, Title: cl.Title, Preview: pv, Truncated: trunc,
-		Status: cl.Status, Applicability: v.state, Reasons: []string{}, TaskID: cl.Task, ReplacedBy: cl.SupersededBy,
+		ValidFrom: cl.ValidFrom, ExpiresAt: cl.Expires, ReviewDueAt: cl.ReviewDueAt,
+		ReviewDue: cl.ReviewDueAt != "" && cl.ReviewDueAt <= now.UTC().Format(contract.TimeFormat),
+		Revision:  cl.Revision, Status: cl.Status, Applicability: v.state, ReasonCode: v.code,
+		Reasons: []string{}, TaskID: cl.Task, ReplacedBy: cl.SupersededBy,
 		ConflictsWith: conflicts,
 		Provenance: contract.Provenance{Origin: originLabel(cl.Origin), CreatedAt: contract.Seconds(cl.Created),
 			EventTime: contract.Seconds(cl.EventTime), ValidatedAt: contract.Seconds(cl.Validated), Support: support,
@@ -125,7 +126,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 		for _, r := range refs {
 			evidence = append(evidence, identity{r.Role, r.Kind, r.Ref, r.Detail})
 		}
-		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
+		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.ValidFrom, cl.ReviewDueAt, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
 		duplicateKey = digestBytes([]byte(mustJSON(statement)))
 	}
 	return ranked{item: item, group: group, score: score, created: cl.Created, duplicateKey: duplicateKey,

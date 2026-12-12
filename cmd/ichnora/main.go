@@ -27,8 +27,10 @@ const usage = `usage: ichnora <command> [flags] [args]
 
 Agent commands (agent socket):
   context QUERY           compact read-only context (--task, --file, --question, --max-bytes)
-  search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --since, --until, --limit, --cursor)
-  read ID...              batch details
+  search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --file-filter, --projection, --since, --until, --limit, --cursor)
+  read ID...              batch details or one record (--chunked, --cursor)
+  changes TASK_ID         task changes (--sync-token, --cursor, --kind, --projection, --limit)
+  timeline ID             decision or task history (--cursor, --limit, --known-at, --valid-at)
   evidence CLAIM_ID       validate support and dependencies (--lines)
   sim propose|observe|history   record and retrieve problem-specific attempts (see docs/operations.md)
   capture                 record claims; JSON CaptureRequest on stdin
@@ -193,6 +195,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "search":
 		var req contract.SearchRequest
 		var kinds, files list
+		fs.StringVar(&req.FileFilter, "file-filter", "", "exact local reference path")
+		fs.StringVar(&req.Projection, "projection", "", "compact for IDs and verdicts")
 		fs.StringVar(&req.View, "view", "", "working|history|all|review")
 		fs.StringVar(&req.Question, "question", "", "optional question for one targeted local lookup")
 		fs.StringVar(&req.DerivedFrom, "derived-from", "", "direct derivatives of a visible claim")
@@ -211,11 +215,40 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		req.Query, req.Kinds, req.Files, req.MaxBytes = strings.Join(pos, " "), kinds, files, c.maxBytes
 		return call(false, "search", req)
 	case "read":
+		var req contract.ReadRequest
+		fs.BoolVar(&req.Chunked, "chunked", false, "read one record as successive UTF-8 fragments")
+		fs.StringVar(&req.Cursor, "cursor", "", "next_cursor from a chunked read")
 		pos, ok := parse()
 		if !ok {
 			return 2
 		}
-		return call(false, "read", contract.ReadRequest{IDs: pos, MaxBytes: c.maxBytes})
+		req.IDs, req.MaxBytes = pos, c.maxBytes
+		return call(false, "read", req)
+	case "changes":
+		var req contract.ChangesRequest
+		fs.IntVar(&req.Limit, "limit", 0, "changes per page")
+		fs.StringVar(&req.Cursor, "cursor", "", "next_cursor from the previous page")
+		fs.StringVar(&req.SyncToken, "sync-token", "", "token from the last completed window")
+		fs.StringVar(&req.Kind, "kind", "", "claim or task")
+		fs.StringVar(&req.Projection, "projection", "", "compact for IDs and actions")
+		pos, ok := parse()
+		if !ok || len(pos) != 1 {
+			return 2
+		}
+		req.TaskID, req.MaxBytes = pos[0], c.maxBytes
+		return call(false, "changes", req)
+	case "timeline":
+		var req contract.TimelineRequest
+		fs.StringVar(&req.KnownAt, "known-at", "", "recording cutoff (RFC 3339)")
+		fs.StringVar(&req.ValidAt, "valid-at", "", "effective time (RFC 3339)")
+		fs.IntVar(&req.Limit, "limit", 0, "history entries per page")
+		fs.StringVar(&req.Cursor, "cursor", "", "next_cursor from the previous page")
+		pos, ok := parse()
+		if !ok || len(pos) != 1 {
+			return 2
+		}
+		req.ID, req.MaxBytes = pos[0], c.maxBytes
+		return call(false, "timeline", req)
 	case "evidence":
 		var lines int
 		fs.IntVar(&lines, "lines", 0, "excerpt lines")
@@ -256,6 +289,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return call(false, "capture", req)
 	case "update":
 		var req contract.UpdateRequest
+		var revision int64
+		fs.Int64Var(&revision, "expected-revision", 0, "claim revision precondition")
+		fs.StringVar(&req.RequestID, "request-id", "", "unique retry key")
 		fs.StringVar(&req.Status, "status", "", "disputed|invalidated")
 		fs.StringVar(&req.Reason, "reason", "", "reason")
 		pos, ok := parse()
@@ -263,9 +299,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		req.ID = pos[0]
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "expected-revision" {
+				req.ExpectedRevision = &revision
+			}
+		})
 		return call(false, "update", req)
 	case "task":
 		var req contract.TaskRequest
+		fs.IntVar(&req.Limit, "limit", 0, "task list page size")
+		fs.StringVar(&req.Cursor, "cursor", "", "task list continuation")
+		fs.StringVar(&req.RequestID, "request-id", "", "unique retry key")
 		var stdinJSON bool
 		fs.StringVar(&req.Title, "title", "", "task title (create)")
 		fs.StringVar(&req.ProgressRef, "progress-ref", "", "project-relative progress file (create)")
@@ -279,6 +323,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		req.Action = pos[0]
+		if req.Action == "list" {
+			req.MaxBytes = c.maxBytes
+		}
 		if len(pos) > 1 {
 			req.TaskID = pos[1]
 		}

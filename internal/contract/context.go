@@ -34,6 +34,7 @@ type ContextTask struct {
 }
 
 type ContextItem struct {
+	ReasonCode       string `json:"reason_code,omitempty"`
 	ID               string `json:"id"`
 	Group            string `json:"group"`
 	Text             string `json:"text"`

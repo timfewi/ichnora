@@ -27,6 +27,15 @@ unknown. For prior decisions or findings, search with a focused query and a
 small limit. Only items in the `working` group are currently applicable by
 their declared checks. Inspect `memory_evidence` before relying on a claim.
 
+Check `result.features` and the bridge schema before using optional fields.
+Use `file_filter` for one exact local path and `projection: "compact"` to
+select IDs cheaply. For earlier decisions use `memory_timeline` with `id`,
+optional `known_at` (recorded by then) and `valid_at` (declared to apply).
+Historical validity cannot establish historical file contents. Check status,
+applicability, `reason_code` and individual check outcomes separately.
+Follow `next_cursor`. If no item fits, retry the same input cursor at
+`min_bytes`. Read omitted constraints before acting.
+
 ## Record
 
 Capture a decision or verified finding once it is settled, not a session log.
@@ -50,7 +59,11 @@ and `view: "all"`.
 
 Replace a claim by capturing its successor with the old ID in `supersedes`.
 Use `memory_update` with `disputed` or `invalidated` when a claim is wrong and
-has no successor. Repeating a claim does not renew it.
+has no successor. With `claim_preconditions` send `expected_revision` for
+updates and a top-level `expected_revisions` map for all replacements.
+With `request_id`, use a unique key per task or claim write. Retry the
+same intent within 24 hours. After a restore or expiry read current
+records and reconcile first. Repeating a claim does not renew it.
 
 ## Continue across sessions
 
@@ -59,8 +72,12 @@ Create a task when work will outlast the session, with the objective in its
 current `expected_revision`: `completed`, `remaining`, `blockers`,
 `next_action`, the claim IDs in `decisions`, and `verification` with the commit
 or file digests each check ran against. A given list replaces the stored one,
-so send it whole. On `conflict`, resume and merge before writing again. Close
-the task with `transition`.
+so send it whole. Omit a list to preserve it or send `[]` to clear it.
+On `conflict`, resume and merge before writing again. Close the task with
+`transition`. When `task_changes` is available, follow `memory_changes`
+for the selected task. Save the final `sync_token` only after consuming
+all pages. On `cursor_expired` check scope and resume before starting over.
+Even an empty window requires a fresh resume to check external inputs.
 
 ## Repeated attempts
 

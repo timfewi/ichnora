@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
+	"github.com/timfewi/ichnora/internal/server"
 )
 
 // A subprocess is required here: cancellation exercises graceful shutdown,
@@ -26,6 +29,11 @@ func startServiceProcess(t *testing.T, e *testEnv) *serviceProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startServiceBinary(t, e, self)
+}
+
+func startServiceBinary(t *testing.T, e *testEnv, self string) *serviceProcess {
+	t.Helper()
 	cmd := exec.Command(self, "serve", "--config", e.cfgPath)
 	cmd.Env = append(os.Environ(), "ICHNORA_TEST_MAIN=1")
 	cmd.Stderr = e.logs
@@ -91,5 +99,54 @@ func TestSIGKILLPreservesAcknowledgedMemory(t *testing.T) {
 	}
 	if got := e.must(e.alpha, "", "resume", task.Task.ID); !strings.Contains(got.Raw, "continue after SIGKILL") {
 		t.Fatal("acknowledged checkpoint lost after SIGKILL")
+	}
+}
+
+// The relay drops the response only after the actual service has committed.
+// The client never sees the acknowledgement, even through a graceful close.
+func TestLostResponseAcrossCrash(t *testing.T) {
+	for _, mode := range []string{"before-headers", "partial-body"} {
+		t.Run(mode, func(t *testing.T) {
+			e := configureEnv(t, "", nil)
+			p := startServiceProcess(t, e)
+			t.Chdir(e.alpha)
+			path := filepath.Join(e.root, "relay.sock")
+			socket, err := net.Listen("unix", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			upstream := server.Client{Socket: e.cfg.AgentSocket}
+			relay := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req contract.TaskRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("relay decode: %v", err)
+				} else if _, failure := upstream.Call(r.Context(), "task", req); failure != nil {
+					t.Errorf("service did not commit: %v", failure)
+				}
+				if mode == "partial-body" {
+					w.Header().Set("Content-Length", "100")
+					w.Write([]byte("{"))
+					w.(http.Flusher).Flush()
+				}
+				panic(http.ErrAbortHandler)
+			})}
+			go relay.Serve(socket)
+			defer relay.Close()
+			t.Setenv("ICHNORA_SOCKET", path)
+			args := []string{"task", "create", "--title", "single commit", "--request-id", "crash-retry"}
+			lost := e.cli(e.alpha, "", args...)
+			if lost.errCode() != contract.CodeUnavailable || !strings.Contains(lost.Error.Message, "outcome is unknown") {
+				t.Fatalf("ambiguous response reported as definite: %s", lost.Raw)
+			}
+			p.kill(t)
+			e.start()
+			t.Setenv("ICHNORA_SOCKET", e.cfg.AgentSocket)
+			var retried, listed contract.TaskResult
+			e.must(e.alpha, "", args...).into(t, &retried)
+			e.must(e.alpha, "", "task", "list").into(t, &listed)
+			if !retried.Replayed || retried.Task.Revision != 1 || len(listed.Tasks) != 1 || listed.Tasks[0].ID != retried.Task.ID {
+				t.Fatalf("lost or repeated mutation: %+v %+v", retried, listed)
+			}
+		})
 	}
 }

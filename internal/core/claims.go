@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
-	"github.com/timfewi/ichnora/internal/store"
 )
 
 var claimKinds = map[string]bool{"observation": true, "decision": true, "summary": true, "note": true}
@@ -30,10 +29,11 @@ type preparedRef struct {
 }
 
 type preparedClaim struct {
-	in      contract.ClaimInput
-	refs    []preparedRef
-	expires string
-	evtTime string
+	in                   contract.ClaimInput
+	refs                 []preparedRef
+	expires              string
+	validFrom, reviewDue string
+	evtTime              string
 }
 
 func boundedText(field, s string, limit int, required bool) error {
@@ -54,7 +54,11 @@ func parseTime(field, s string) (string, error) {
 	if err != nil {
 		return "", contract.Errf(contract.CodeInvalid, "%s must be RFC 3339", field)
 	}
-	return t.UTC().Format(contract.TimeFormat), nil
+	t = t.UTC()
+	if t.Year() < 0 || t.Year() > 9999 {
+		return "", contract.Errf(contract.CodeInvalid, "%s is outside the RFC 3339 UTC range", field)
+	}
+	return t.Format(contract.TimeFormat), nil
 }
 
 // prepare validates a claim and resolves file digests outside any transaction.
@@ -72,12 +76,17 @@ func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (
 	if err := boundedText("rationale", in.Rationale, 4096, false); err != nil {
 		return p, err
 	}
-	if len(in.Alternatives) > 10 || len(in.Support) > 20 || len(in.Depends) > 20 ||
+	if len(in.Consequences) > 10 || len(in.Alternatives) > 10 || len(in.Support) > 20 || len(in.Depends) > 20 ||
 		len(in.Supersedes) > 10 || len(in.Contradicts) > 10 || len(in.DerivedFrom) > 20 {
 		return p, contract.Errf(contract.CodeInvalid, "too many alternatives or references")
 	}
 	for _, a := range in.Alternatives {
 		if err := boundedText("alternative", a, 500, false); err != nil {
+			return p, err
+		}
+	}
+	for _, item := range in.Consequences {
+		if err := boundedText("consequence", item, 500, true); err != nil {
 			return p, err
 		}
 	}
@@ -100,6 +109,15 @@ func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (
 	var err error
 	if p.expires, err = parseTime("expires_at", in.ExpiresAt); err != nil {
 		return p, err
+	}
+	if p.validFrom, err = parseTime("valid_from", in.ValidFrom); err != nil {
+		return p, err
+	}
+	if p.reviewDue, err = parseTime("review_due_at", in.ReviewDueAt); err != nil {
+		return p, err
+	}
+	if p.expires != "" && p.validFrom >= p.expires {
+		return p, contract.Errf(contract.CodeInvalid, "valid_from must precede expires_at")
 	}
 	if p.evtTime, err = parseTime("event_time", in.EventTime); err != nil {
 		return p, err
@@ -212,6 +230,12 @@ const activeSharesFromSQL = ` FROM shares sh JOIN claims shared ON shared.id = s
 // This predicate expects the claim alias c and the enrolled caller project twice.
 const visibleClaimSQL = `(c.project_id = ? OR c.id IN (SELECT sh.claim_id` + activeSharesFromSQL + `))`
 
+// For propagation and erasure, test visibility in the surviving claim's
+// project. An already revoked edge must not create another change event.
+const visiblePremiseSQL = `(child.project_id=source.project_id OR
+             EXISTS (SELECT 1 FROM shares sh JOIN projects p ON p.id=source.project_id WHERE sh.claim_id=source.id
+              AND sh.to_project=child.project_id AND sh.revoked_at IS NULL AND p.enrolled=1))`
+
 func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner string, ok bool, err error) {
 	err = q.QueryRowContext(ctx, `SELECT c.project_id FROM claims c WHERE c.id = ? AND `+visibleClaimSQL,
 		id, s.ProjectID, s.ProjectID).Scan(&owner)
@@ -231,7 +255,7 @@ var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does no
 // A captured OpenCode turn snapshots its constituent source identities. Keep
 // that internal projection bounded independently of the turn's text budget.
 const (
-	maxTurnSupportRoots  = 200
+	maxTurnSupportRoots  = contract.MaxTurnRoots
 	maxTurnSupportEvents = 1000
 )
 
@@ -358,10 +382,15 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		return nil
 	case "event":
 		if err := tx.QueryRowContext(ctx, `SELECT project_id, session_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &session, &flags, &invalid); err != nil {
-			return errRef
+			if errors.Is(err, sql.ErrNoRows) {
+				return errRef
+			}
+			return err
 		}
 		var f storedEventFlags
-		_ = json.Unmarshal([]byte(flags), &f)
+		if err := json.Unmarshal([]byte(flags), &f); err != nil {
+			return contract.InvalidStoredData()
+		}
 		if f.Derived {
 			pr.state, pr.lost = "lost", "derived or injected context cannot corroborate"
 		}
@@ -372,12 +401,18 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 	case "turn":
 		if err := tx.QueryRowContext(ctx, `SELECT t.project_id, t.invalid, t.session_id, s.harness FROM turns t
 			JOIN sessions s ON s.id = t.session_id WHERE t.id = ?`, pr.ref).Scan(&project, &invalid, &session, &harness); err != nil {
-			return errRef
+			if errors.Is(err, sql.ErrNoRows) {
+				return errRef
+			}
+			return err
 		}
 		pr.root = "turn:" + pr.ref
 	case "checkpoint":
 		if err := tx.QueryRowContext(ctx, `SELECT t.project_id FROM checkpoints k JOIN tasks t ON t.id = k.task_id WHERE k.id = ?`, pr.ref).Scan(&project); err != nil {
-			return errRef
+			if errors.Is(err, sql.ErrNoRows) {
+				return errRef
+			}
+			return err
 		}
 		pr.root = "checkpoint:" + pr.ref
 	case "claim":
@@ -435,40 +470,61 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 	if len(req.Claims) == 0 || len(req.Claims) > 20 {
 		return out, contract.Errf(contract.CodeInvalid, "capture between 1 and 20 claims")
 	}
-	if err := c.checkCapacity(); err != nil {
-		return out, err
-	}
-	var fields documentCache
+	plan := writePlan{op: "capture", key: req.RequestID, request: req}
 	prepared := make([]preparedClaim, len(req.Claims))
-	for i, in := range req.Claims {
-		if prepared[i], err = c.prepare(s, in, &fields); err != nil {
-			return out, err
+	plan.prepare = func() error {
+		var fields documentCache
+		for i, in := range req.Claims {
+			var err error
+			if prepared[i], err = c.prepare(s, in, &fields); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	err = c.write(ctx, func(tx *sql.Tx) error {
-		if err := c.checkCapacity(); err != nil {
+	plan.replay = func(_ querier, a acknowledgement) error {
+		if len(a.IDs) != len(req.Claims) {
+			return contract.InvalidStoredData()
+		}
+		out.IDs, out.Revisions, out.Replayed = a.IDs, a.Revisions, true
+		return nil
+	}
+	plan.apply = func(tx *sql.Tx, a *acknowledgement) error {
+		if err := checkReplacements(ctx, tx, s, req); err != nil {
 			return err
 		}
 		origin := mustJSON(map[string]string{"role": "capture", "via": "service"})
 		var touched []string
 		for _, p := range prepared {
+			if len(p.in.Supersedes) > 0 && p.validFrom > a.at {
+				return contract.Errf(contract.CodeInvalid, "a replacement cannot start in the future")
+			}
 			id := newID("clm_")
 			if p.in.TaskID != "" {
-				var project string
-				if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id = ?`, p.in.TaskID).Scan(&project); err != nil || project != s.ProjectID {
+				if _, ok, err := c.loadTask(ctx, tx, s, p.in.TaskID); err != nil {
+					return err
+				} else if !ok {
 					return errRef
 				}
+				a.include("task", p.in.TaskID)
 			}
 			alts := mustJSON(nonNil(p.in.Alternatives))
 			if _, err := tx.ExecContext(ctx, `INSERT INTO claims (id, project_id, worktree_id, task_id, kind, title, body, rationale,
-				alternatives, asserted, status, origin, lineage, transform, created_at, event_time, expires_at)
-				VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''))`,
-				id, s.ProjectID, s.Worktree, p.in.TaskID, p.in.Kind, p.in.Title, p.in.Body, p.in.Rationale, alts,
-				p.in.Status, p.in.Status, origin, "self:"+id, p.in.Transform, c.now(), p.evtTime, p.expires); err != nil {
+				consequences, alternatives, asserted, status, origin, lineage, transform, created_at, event_time, expires_at,valid_from,review_due_at)
+				VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),NULLIF(?, ''),NULLIF(?, ''))`,
+				id, s.ProjectID, s.Worktree, p.in.TaskID, p.in.Kind, p.in.Title, p.in.Body, p.in.Rationale, mustJSON(nonNil(p.in.Consequences)), alts,
+				p.in.Status, p.in.Status, origin, "self:"+id, p.in.Transform, a.at, p.evtTime, p.expires, p.validFrom, p.reviewDue); err != nil {
+				return err
+			}
+			if err := a.journal.record(id, "created", "", "", ""); err != nil {
 				return err
 			}
 			for i := range p.refs {
 				pr := &p.refs[i]
+				switch pr.kind {
+				case "claim", "checkpoint", "turn", "event":
+					a.include(pr.kind, pr.ref)
+				}
 				if err := bindRef(ctx, tx, s, pr); err != nil {
 					return err
 				}
@@ -483,12 +539,8 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 				}
 			}
 			for _, old := range p.in.Supersedes {
-				var project, status string
-				if err := tx.QueryRowContext(ctx, `SELECT project_id, status FROM claims WHERE id = ?`, old).Scan(&project, &status); err != nil || project != s.ProjectID {
-					return errRef
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE claims SET status = 'superseded', superseded_by = ?, status_reason = ? WHERE id = ?`,
-					id, "superseded by "+id, old); err != nil {
+				a.include("claim", old)
+				if err := a.journal.setStatus(old, "superseded", "replaced by another claim", id); err != nil {
 					return err
 				}
 				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'supersedes')`, id, old); err != nil {
@@ -497,29 +549,75 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 				touched = append(touched, old)
 			}
 			for _, other := range p.in.Contradicts {
-				if _, ok, err := inScopeClaim(ctx, tx, s, other); err != nil {
+				a.include("claim", other)
+				owner, ok, err := inScopeClaim(ctx, tx, s, other)
+				if err != nil {
 					return err
 				} else if !ok {
 					return errRef
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'contradicts')`, id, other); err != nil {
+				added, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id,to_id,relation) VALUES(?,?,'contradicts')`, id, other)
+				if err != nil {
 					return err
+				}
+				if n, err := added.RowsAffected(); err != nil {
+					return err
+				} else if n > 0 && owner != s.ProjectID {
+					a.journal.localConflicts = append(a.journal.localConflicts, id)
+				} else if n > 0 {
+					if err := a.journal.record(other, "contradicted", "", "", id); err != nil {
+						return err
+					}
+					touched = append(touched, other)
 				}
 			}
 			out.IDs = append(out.IDs, id)
 			touched = append(touched, id)
 		}
-		if _, err := c.recompute(ctx, tx, touched); err != nil {
+		if _, err := a.journal.recompute(touched, ""); err != nil {
 			return err
 		}
-		return store.BumpProject(ctx, tx, s.ProjectID)
-	})
-	if err != nil {
-		out.IDs = []string{}
-		return out, err
+		for _, id := range out.IDs {
+			revision, err := claimRevision(ctx, tx, s, id, nil)
+			if err != nil {
+				return err
+			}
+			out.Revisions = append(out.Revisions, revision)
+		}
+		a.include("claim", out.IDs...)
+		a.IDs, a.Revisions = out.IDs, out.Revisions
+		return nil
+	}
+	if err := c.coordinatedWrite(ctx, caller, s, plan); err != nil {
+		return contract.CaptureResult{}, err
 	}
 	out.Durable = true
 	return out, nil
+}
+
+// Check all targets against the same snapshot before writing any member.
+func checkReplacements(ctx context.Context, q querier, s Scope, req contract.CaptureRequest) error {
+	targets := map[string]bool{}
+	for _, in := range req.Claims {
+		for _, id := range in.Supersedes {
+			var want *int64
+			if req.ExpectedRevisions != nil {
+				value, ok := req.ExpectedRevisions[id]
+				if !ok || value < 1 || targets[id] {
+					return contract.Errf(contract.CodeInvalid, "supply one positive expected revision per replacement target")
+				}
+				want = &value
+			}
+			if _, err := claimRevision(ctx, q, s, id, want); err != nil {
+				return err
+			}
+			targets[id] = true
+		}
+	}
+	if req.ExpectedRevisions != nil && len(targets) != len(req.ExpectedRevisions) {
+		return contract.Errf(contract.CodeInvalid, "unexpected replacement precondition")
+	}
+	return nil
 }
 
 func nonNil(s []string) []string {
@@ -537,8 +635,8 @@ func supportRoots(ctx context.Context, q querier, id string, depth int, memo map
 	return claimSupportRoots(ctx, q, "", id, depth, memo)
 }
 
-// Recall counts only visible premises. Recomputation uses the underlying
-// provenance graph so access changes do not rewrite stored claim status.
+// Scoped reads and recomputation count only visible premises. An empty
+// project is reserved for inspecting the underlying provenance graph.
 func claimSupportRoots(ctx context.Context, q querier, project, id string, depth int, memo map[string][]string) ([]string, error) {
 	if depth > 8 {
 		return nil, nil
@@ -548,14 +646,14 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 	if r, ok := memo[key]; ok {
 		return r, nil
 	}
-	query := `SELECT c.kind, c.status, c.created_at FROM claims c WHERE c.id = ?`
+	query := `SELECT c.project_id,c.kind, c.status, c.created_at FROM claims c WHERE c.id = ?`
 	args := []any{id}
 	if project != "" && depth > 0 {
 		query += ` AND ` + visibleClaimSQL
 		args = append(args, project, project)
 	}
-	var kind, status, created string
-	if err := q.QueryRowContext(ctx, query, args...).Scan(&kind, &status, &created); err != nil {
+	var owner, kind, status, created string
+	if err := q.QueryRowContext(ctx, query, args...).Scan(&owner, &kind, &status, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			memo[key] = nil
 			return nil, nil
@@ -570,13 +668,16 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 	if err != nil {
 		return nil, err
 	}
-	type ref struct{ kind, ref, root, state string }
-	var refs []ref
+	var refs []refRow
 	for rows.Next() {
-		var r ref
-		if err := rows.Scan(&r.kind, &r.ref, &r.root, &r.state); err != nil {
+		var r refRow
+		r.Role = "support"
+		if err := rows.Scan(&r.Kind, &r.Ref, &r.Root, &r.State); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if project != "" && project != owner && privateSupport(r.Kind) {
+			continue
 		}
 		refs = append(refs, r)
 	}
@@ -585,17 +686,21 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 		return nil, err
 	}
 	rows.Close()
+	return rootsFromRefs(ctx, q, project, id, kind, created, refs, depth, memo)
+}
+
+func rootsFromRefs(ctx context.Context, q querier, project, id, kind, created string, refs []refRow, depth int, memo map[string][]string) ([]string, error) {
 	set := map[string]bool{}
 	if kind == "decision" {
 		// A recorded decision is its own observation of having been decided.
 		set["self:"+id] = true
 	}
 	for _, r := range refs {
-		if r.state != "ok" {
+		if r.Role != "support" || r.State != "ok" {
 			continue
 		}
-		if r.kind == "claim" {
-			sub, err := claimSupportRoots(ctx, q, project, r.ref, depth+1, memo)
+		if r.Kind == "claim" {
+			sub, err := claimSupportRoots(ctx, q, project, r.Ref, depth+1, memo)
 			if err != nil {
 				return nil, err
 			}
@@ -604,28 +709,19 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 			}
 			continue
 		}
-		if r.root != "" {
-			if r.kind == "turn" && strings.HasPrefix(r.root, "[") {
-				if len(r.root) > maxTurnSupportRoots*128 {
-					return nil, errors.New("stored turn support roots exceed the limit")
-				}
-				var roots []string
-				if err := json.Unmarshal([]byte(r.root), &roots); err != nil {
+		if r.Root != "" {
+			if r.Kind == "turn" && strings.HasPrefix(r.Root, "[") {
+				roots, err := contract.TurnRoots(r.Root)
+				if err != nil {
 					return nil, err
 				}
-				if len(roots) > maxTurnSupportRoots {
-					return nil, errors.New("stored turn support roots exceed the limit")
-				}
 				for _, root := range roots {
-					if len(root) > 128 || !(strings.HasPrefix(root, "message:") || strings.HasPrefix(root, "event:")) {
-						return nil, errors.New("invalid stored turn support root")
-					}
 					set[root] = true
 				}
-			} else if r.kind == "turn" && strings.HasPrefix(r.root, "turn:") {
+			} else if r.Kind == "turn" && strings.HasPrefix(r.Root, "turn:") {
 				var session, harness string
 				err := q.QueryRowContext(ctx, `SELECT t.session_id, s.harness FROM turns t JOIN sessions s ON s.id = t.session_id
-					WHERE t.id = ?`, r.ref).Scan(&session, &harness)
+					WHERE t.id = ?`, r.Ref).Scan(&session, &harness)
 				if errors.Is(err, sql.ErrNoRows) {
 					continue
 				}
@@ -633,7 +729,7 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 					return nil, err
 				}
 				if harness == "opencode" {
-					roots, stable, err := turnSupportRoots(ctx, q, session, r.ref, created)
+					roots, stable, err := turnSupportRoots(ctx, q, session, r.Ref, created)
 					if err != nil {
 						return nil, err
 					}
@@ -644,9 +740,9 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 						continue
 					}
 				}
-				set[r.root] = true
+				set[r.Root] = true
 			} else {
-				set[r.root] = true
+				set[r.Root] = true
 			}
 		}
 	}
@@ -655,7 +751,7 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 		out = append(out, s)
 	}
 	sort.Strings(out)
-	memo[key] = out
+	memo[id+":"+strconv.Itoa(depth)] = out
 	return out, nil
 }
 
@@ -665,77 +761,6 @@ func lineageOf(id string, roots []string) string {
 	}
 	h := sha256.Sum256([]byte(strings.Join(roots, "\n")))
 	return hex.EncodeToString(h[:16])
-}
-
-// recompute refreshes status and lineage of the given claims and propagates
-// support changes to claims derived from them.
-func (c *Core) recompute(ctx context.Context, tx *sql.Tx, start []string) ([]string, error) {
-	queue := append([]string(nil), start...)
-	seen := map[string]int{}
-	var changed []string
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		if seen[id]++; seen[id] > 4 {
-			continue
-		}
-		var asserted, status, lineage string
-		if err := tx.QueryRowContext(ctx, `SELECT asserted, status, lineage FROM claims WHERE id = ?`, id).Scan(&asserted, &status, &lineage); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			return nil, err
-		}
-		roots, err := supportRoots(ctx, tx, id, 0, map[string][]string{})
-		if err != nil {
-			return nil, err
-		}
-		next := status
-		if !sticky[status] {
-			next = asserted
-			if len(roots) == 0 {
-				next = "unsupported"
-			}
-		}
-		nextLineage := lineageOf(id, roots)
-		if next != status || nextLineage != lineage {
-			reason := ""
-			if next == "unsupported" {
-				reason = "no remaining independent support"
-			}
-			if sticky[next] {
-				if _, err := tx.ExecContext(ctx, `UPDATE claims SET lineage = ? WHERE id = ?`, nextLineage, id); err != nil {
-					return nil, err
-				}
-			} else if _, err := tx.ExecContext(ctx, `UPDATE claims SET status = ?, status_reason = ?, lineage = ? WHERE id = ?`, next, reason, nextLineage, id); err != nil {
-				return nil, err
-			}
-			changed = append(changed, id)
-		}
-		ok := active(next)
-		lost := ""
-		if !ok {
-			lost = "source claim is " + next
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE refs SET state = ?, lost_reason = ? WHERE role = 'support' AND kind = 'claim' AND ref = ?`,
-			map[bool]string{true: "ok", false: "lost"}[ok], lost, id); err != nil {
-			return nil, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT claim_id FROM refs WHERE role = 'support' AND kind = 'claim' AND ref = ?`, id)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var d string
-			if err := rows.Scan(&d); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			queue = append(queue, d)
-		}
-		rows.Close()
-	}
-	return changed, nil
 }
 
 // Update disputes or invalidates a claim, or invalidates a source record,
@@ -755,20 +780,35 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 	if err := boundedText("reason", req.Reason, 500, true); err != nil {
 		return out, err
 	}
-	err = c.write(ctx, func(tx *sql.Tx) error {
+	plan := writePlan{op: "update", key: req.RequestID, request: req}
+	plan.replay = func(_ querier, a acknowledgement) error {
+		if a.ID != req.ID || a.State != req.Status {
+			return contract.InvalidStoredData()
+		}
+		out.Recomputed, out.Status, out.Revision, out.Replayed = nonNil(a.IDs), a.State, a.Revision, true
+		return nil
+	}
+	plan.apply = func(tx *sql.Tx, a *acknowledgement) error {
 		var affected []string
+		isClaim := strings.HasPrefix(req.ID, "clm_")
 		switch {
-		case strings.HasPrefix(req.ID, "clm_"):
-			var project string
-			if err := tx.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ?`, req.ID).Scan(&project); err != nil || project != s.ProjectID {
-				return errRef
+		case isClaim:
+			if req.ExpectedRevision != nil && *req.ExpectedRevision < 1 {
+				return contract.Errf(contract.CodeInvalid, "expected_revision must be positive")
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE claims SET status = ?, status_reason = ? WHERE id = ?`, req.Status, req.Reason, req.ID); err != nil {
+			if _, err := claimRevision(ctx, tx, s, req.ID, req.ExpectedRevision); err != nil {
 				return err
 			}
+			if err := a.journal.setStatus(req.ID, req.Status, req.Reason, ""); err != nil {
+				return err
+			}
+			a.include("claim", req.ID)
 			affected = []string{req.ID}
 			out.Status = req.Status
 		case strings.HasPrefix(req.ID, "evt_") || strings.HasPrefix(req.ID, "trn_"):
+			if req.ExpectedRevision != nil {
+				return contract.Errf(contract.CodeInvalid, "only claims have revision preconditions")
+			}
 			if req.Status != "invalidated" {
 				return contract.Errf(contract.CodeInvalid, "source records can only be invalidated")
 			}
@@ -785,6 +825,7 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 					return err
 				}
 			}
+			a.include(kind, req.ID)
 			res, err := tx.ExecContext(ctx, `UPDATE `+table+` SET invalid = ? WHERE id = ? AND project_id = ?`, req.Reason, req.ID, s.ProjectID)
 			if err != nil {
 				return err
@@ -810,14 +851,37 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 		default:
 			return contract.Errf(contract.CodeInvalid, "id must name a claim, event or turn")
 		}
-		changed, err := c.recompute(ctx, tx, affected)
+		cause := "support_lost"
+		if isClaim {
+			cause = ""
+		}
+		changed, err := a.journal.recompute(affected, cause)
 		if err != nil {
 			return err
 		}
-		out.Recomputed = append(out.Recomputed, changed...)
-		return store.BumpProject(ctx, tx, s.ProjectID)
-	})
-	return out, err
+		if isClaim {
+			// Resolving an indirect conflict can advance this same
+			// subject again within the transaction.
+			out.Revision, err = claimRevision(ctx, tx, s, req.ID, nil)
+			if err != nil {
+				return err
+			}
+		}
+		for _, id := range changed {
+			if _, ok, err := inScopeClaim(ctx, tx, s, id); err != nil {
+				return err
+			} else if ok {
+				out.Recomputed = append(out.Recomputed, id)
+			}
+		}
+		a.include("claim", out.Recomputed...)
+		a.ID, a.IDs, a.Revision, a.State = req.ID, out.Recomputed, out.Revision, out.Status
+		return nil
+	}
+	if err := c.coordinatedWrite(ctx, caller, s, plan); err != nil {
+		return contract.UpdateResult{}, err
+	}
+	return out, nil
 }
 
 // loseSupport marks every reference to a source as lost and returns the claims affected.

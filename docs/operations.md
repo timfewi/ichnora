@@ -1,16 +1,8 @@
 # Operations
 
-Ichnora runs as the same Linux user as its clients. Choose either the standalone
-service or the NixOS module below, not both against the same state directory.
-All `/home/alice` paths are synthetic examples: replace them with your own
-absolute paths. No private integration repository or optional evidence tool is
-required.
-
-## Build or install
-
-Use the [README build instructions](../README.md#build-and-install). The examples
-below assume `ichnora` is on `PATH`; alternatively use the absolute path to
-`result/bin/ichnora`. Building or installing alone activates nothing.
+[Build the binary](../README.md#build-and-install) and choose one service per
+state directory. Run clients and service as the same non-root user. Substitute
+your own absolute paths for the examples below.
 
 ## Standalone service
 
@@ -39,95 +31,8 @@ Start it in a terminal as Alice, not root:
 ichnora serve --config /home/alice/.config/ichnora/config.json
 ```
 
-Keep this process running while using clients in another terminal. Stop with
-Ctrl-C. For persistent operation, use a service manager running the same command
-as the same user, or the module below.
-
-Optional `tools`, `environment_descriptor` and `limits` fields are defined in
-[`internal/config/config.go`](../internal/config/config.go); the default resource
-limits and protocol are in [Contract](contract.md). If upgrading from native
-adapters, see [the migration steps](adapters.md).
-
-## macOS read-only prototype
-
-The standalone prototype uses one local SQLite/FTS5 service and separate agent
-and operator Unix sockets, with no listener on the network. The Linux flake and
-NixOS module remain Linux-only. Native build and runtime verification are
-required before treating this as supported on macOS.
-
-Use a current macOS SDK and Clang (Xcode Command Line Tools), a native Go
-matching `go.mod`, and a native SQLite library built with FTS5. For example,
-with an already-installed Homebrew SQLite, `brew --prefix sqlite` identifies the
-installation to substitute for `SQLITE_PREFIX` below. Apple's default SQLite
-is not assumed to have FTS5. Run the following in a native macOS terminal or on
-a native `macos-*` Actions runner, with an absolute `SQLITE_PREFIX`:
-
-```sh
-export GOTOOLCHAIN=local CGO_ENABLED=1 CC=clang
-export CGO_CFLAGS="-I$SQLITE_PREFIX/include"
-export CGO_LDFLAGS="-L$SQLITE_PREFIX/lib -Wl,-rpath,$SQLITE_PREFIX/lib"
-
-# Build evidence: record the OS/architecture, SDK, Go and linked SQLite.
-sw_vers
-uname -m
-xcrun --show-sdk-version
-go version
-go build -tags libsqlite3 -o "$TMPDIR/ichnora" ./cmd/ichnora
-otool -L "$TMPDIR/ichnora"
-
-# Runtime evidence: run the synthetic service, CLI and stdio bridge scenario.
-go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1 -v
-```
-
-To set up a standalone synthetic instance manually, use the configuration
-above with `read_only_worktree` set to the absolute path of one existing Git
-worktree (e.g. `/Users/alice/code/alpha` under the configured workspace root).
-Keep both socket parent directories private, mode 0700, and their paths short
-(macOS Unix socket paths have a 103-byte limit). Do not configure
-missing-project pruning or external evidence tools. Start `serve` as the
-same non-root user as the CLI and bridge. This prototype does not enroll
-automatically. Use `ichnora enroll --config CONFIG
-WORKTREE` from the operator terminal and record its `id` and `roots[].worktree`
-for the selected path. Before enrollment there is no agent scope. The operator
-can seed a synthetic file-backed claim by running `ichnora capture --socket
-ADMIN_SOCKET` from its enrolled worktree. The agent socket permits status, search, read,
-evidence and resume, not writes or administration. Keep the admin socket out
-of agent configuration; the roles do not isolate processes running as the same
-user.
-
-Launch `ichnora mcp --socket AGENT_SOCKET` from the bound worktree. Before any
-lookup, call `memory_status({})`; compare `result.scope.project_id` and
-`result.scope.worktree` with the enrollment, or use `ichnora status --socket
-AGENT_SOCKET` from the same directory. The server requires both the bound root
-and a matching enrolled worktree for the kernel-observed client directory. An
-argument or environment variable with a path cannot authorize another scope.
-
-When changing worktrees, disconnect the old MCP bridge. Stop the service and
-change `read_only_worktree` in operator configuration, then restart it (one
-state directory is locked by one service at a time). Start a new MCP bridge
-with its process working directory inside the newly selected worktree and
-repeat the status check. A missing scope, mismatched ID or refusal means use the
-checkout instead. Even another worktree mapped to the same project cannot use
-the old binding. A replaced worktree directory requires a service restart and
-operator recheck. Existing project-level claim and sharing rules are unchanged.
-
-## Cleanup of removed projects
-
-Optional `prune_missing_projects: true` enables service-owned cleanup at startup
-and once per minute. The NixOS equivalent is
-`services.ichnora.pruneMissingProjects = true`; the default is false.
-
-Cleanup removes enrollment, claims, tasks and captured session projections only
-when every registered root of an active project is absent beneath an available,
-canonical workspace. Withdrawn projects, existing roots, filesystem errors and
-symlink aliases are preserved. Roots are checked again inside the deletion transaction. A registered
-worktree that still exists keeps the project's memory. Moving a project without
-updating its root mapping also makes its former path absent.
-
-Deletion uses the same retention transaction as explicit removal. Native
-transcript files and backups are not deleted; the physical-erasure limits of
-retention still apply. This option does not enroll projects or grant clients
-any new deletion operation.
+Keep the service running. See [configuration fields](../internal/config/config.go)
+for optional tools, environment descriptors and [limits](contract.md#limits).
 
 ## Optional NixOS module
 
@@ -154,23 +59,10 @@ where `inputs` is your flake's inputs argument:
 }
 ```
 
-The module installs the package and defines `ichnora.service` with private
-networking, Unix-only sockets, a private runtime directory and read-only home
-access except for the state directory. It does not create the operator account
-or register MCP clients. Review and activate your own NixOS
-configuration using your normal deployment process; activation is a separate
-operator action, not a result of `nix build`.
-
-The default sockets are `/run/ichnora/agent.sock` and
-`/run/ichnora/admin.sock`; override `agentSocket` and `adminSocket` together with
-client configuration if needed. `systemctl status ichnora` and
-`journalctl -u ichnora` show service health. `systemctl cat ichnora` shows the
-`ExecStart` configuration path needed for offline restore. The generated config
-is in the Nix store, so never put secret data in module settings.
-
-For the NixOS module, use dedicated private socket directories below `/run` or
-within `stateDir`. Runtime directories are created with mode 0700 for the service
-user; shared directories and paths containing `.` or `..` are rejected.
+The module installs a system service with Unix sockets and private networking.
+Keep secrets out of module settings because the generated config enters the
+Nix store. After activation, start a new login session for the socket variables.
+Check `systemctl status ichnora` and `journalctl -u ichnora` for problems.
 
 ## Socket discovery and project scope
 
@@ -182,78 +74,120 @@ no configured sockets, defaults are `$XDG_RUNTIME_DIR/ichnora/{agent,admin}.sock
 if that variable is unset, both socket paths must be configured explicitly.
 A missing config file yields defaults and no permitted roots.
 
-For the standalone example, in the client terminal:
+The NixOS module defaults to `/run/ichnora/{agent,admin}.sock`.
+Clear stale socket variables when switching services.
 
-```sh
-export ICHNORA_CONFIG=/home/alice/.config/ichnora/config.json
+Run `ichnora status` in the intended checkout. Linux uses the connecting
+process's working directory. The nearest Git checkout below a configured
+root enrolls on first use. Linked worktrees share the allowed main checkout's
+project but have distinct worktree IDs. Nested repositories enroll separately.
+Use `ichnora discover` for inventory and `ichnora enroll PATH` for manual mapping.
+
+- `excluded_projects` blocks a path and descendants, including linked worktrees
+  of an excluded main checkout. Restart after config changes.
+- `ichnora withdraw PROJECT_ID` suspends access until explicit re-enrollment.
+  Both exclusions and withdrawal preserve data.
+- Share only a reviewed statement and metadata with a consenting project.
+  Use `ichnora share CLAIM_ID --to PROJECT_ID` and `ichnora revoke SHARE_ID`.
+  [Sharing policy](../AGENTS.md#curated-cross-project-sharing-pilot) applies.
+
+## Register clients
+
+Launch `ichnora mcp --role reader` or `ichnora mcp --role reader,capture` over
+stdio with `ICHNORA_SOCKET` inside the intended worktree. Confirm project and
+worktree in `memory_status({})` under `result.scope`. On mismatch restart
+the bridge in the correct checkout. Changing shell directories leaves an
+existing bridge in its original scope. See `ichnora --instructions` for usage.
+
+Expose only the agent socket to restricted clients. Keep the admin socket and
+state directory outside their view. Roles provide no isolation from arbitrary
+processes with the service UID.
+
+## macOS read-only prototype
+
+Build with native Go, Clang, CGo and SQLite with FTS5 using `-tags libsqlite3`.
+Run `TestReadOnlyPrototype` on macOS before use. Set `read_only_worktree` to
+one existing checkout under a workspace root. Use short private socket paths
+and disable external tools and automatic pruning. Enroll the bound worktree
+manually. Agent reads require a matching peer directory. Restart the service
+and bridge and check scope again when replacing or changing the binding.
+
+## Switch from native adapters
+
+Back up before upgrading. Keep state and socket paths. Remove old
+`ichnora hook` commands and transcript plugins, `session_sources` (NixOS
+`sessionSources`), ingestion limits, scheduled imports and reconciliation,
+and enrollment flags `--collect` and `--recall`. Upgrade service, CLI and
+bridge together for `ichnora/2`. Stored sessions remain readable and subject
+to retention. Reconnect and verify scope.
+
+## Optional prompt recall
+
+Register only if the harness and its provider may receive and retain local
+claim excerpts. Recall uses the submitting checkout, skips ineligible projects
+and adds nothing on service failure. Remove the hook to disable it.
+For a custom hook, pipe `{"query":"..."}` into `ichnora recall` and treat
+the returned `context` as untrusted data.
+
+### Claude Code and Codex
+
+Merge this into Claude Code's user `~/.claude/settings.json` or Codex's user
+`$CODEX_HOME/hooks.json` (`~/.codex/hooks.json` by default). Keep any existing
+hooks. For Codex, review the new command with `/hooks` before trusting it.
+Do not register it in both `hooks.json` and `config.toml`.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/absolute/bin/ichnora recall --format prompt-hook --socket /run/ichnora/agent.sock",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-The NixOS module exports both socket variables in login sessions. Start a new
-login session after activation, or set the configured paths explicitly:
+The command must run in the directory reported by the hook. If a client
+cannot run hooks there, use explicit MCP recall instead.
 
-```sh
-export ICHNORA_SOCKET=/run/ichnora/agent.sock
-export ICHNORA_ADMIN_SOCKET=/run/ichnora/admin.sock
+### OpenCode
+
+Use the OpenCode 2.4 server plugin API. Merge the plugin into the `plugins`
+list of your user `opencode.json`. Use the absolute package directory
+containing `index.js` (under `share/ichnora/opencode`), or the matching
+[`integrations/opencode`](../integrations/opencode) directory from this release.
+The plugin has no extra package dependencies. Reload the server after changing
+its plugin configuration.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/absolute/share/ichnora/opencode",
+      "options": {
+        "command": [
+          "/absolute/bin/ichnora",
+          "recall",
+          "--socket",
+          "/run/ichnora/agent.sock"
+        ]
+      }
+    }
+  ]
+}
 ```
-
-Do not mix stale socket variables with a different config: the variables win.
-For either setup:
-
-```sh
-cd /home/alice/code/example
-ichnora status
-ichnora task create --title "Review parser behavior"
-ichnora search
-```
-
-Run scoped CLI commands and MCP bridges inside a Git checkout.
-The service uses the connecting process's Linux peer credentials and working
-directory, not a request's project name. On first use it enrolls the nearest
-checkout _below_ a workspace root, never the workspace root itself. Nested
-repositories enroll separately. Linked Git worktrees get their own worktree IDs
-in the main checkout's project. The main checkout must also be allowed. Linked
-worktrees whose common Git directory isn't the main checkout's `.git` directory
-need an explicit owner mapping. `ichnora discover` is an optional inventory;
-it does not enroll anything.
-
-`excluded_projects` is an optional list of absolute paths (NixOS:
-`services.ichnora.excludedProjects`). It covers each path and its descendants,
-blocks scope and recall even for existing mappings, and does not delete memory.
-Excluding the primary path also blocks its linked worktrees. Restart the
-service after changing this setting. Workspace roots and
-[hook registration](adapters.md#optional-prompt-recall) together opt eligible
-checkouts into sending excerpts to the harness's model provider.
-
-If the MCP bridge's scope is uncertain, call `memory_status` with `{}` and
-check the project and worktree in `result.scope`. If it is null, read
-`result.scope_gap`.
-For a missing or mismatched scope, launch the bridge from the intended checkout
-or linked worktree before searching. A separate shell's working
-directory has no effect on a running bridge. A resumed harness session (for
-example `codex exec resume`) or a directory change inside a running session
-also keeps the bridge of the original directory. Start a new session, or
-restart the bridge, in the other worktree and confirm it with `memory_status`. For a small search, set `limit`
-and omit `max_bytes` to use the 8192-byte default. Explicit budgets range
-from 1024 through 262144 bytes.
-
-Use `capture` (JSON on stdin), `task` and `resume TASK_ID` to save findings and
-checkpoints and to continue a chosen task. No native session ID is required.
-Their request fields are in [Contract](contract.md). `withdraw PROJECT_ID`
-disables project access without deleting history. Automatic enrollment does not
-undo a withdrawal. The owner can explicitly restore the same project with
-`ichnora enroll PATH` using a previously mapped path. The admin `enroll`
-command also remains available for explicitly named projects or custom mappings.
-See [migration](adapters.md#switch-to-automatic-project-scope) for existing scripts
-and hook registrations.
 
 ## Record an improvement attempt
 
-Choose a stable problem key for a recurring diagnosis and a fresh attempt key
-for each trial. In an enrolled project, record the intervention and its expected
-effect before evaluating it. After the evaluation, point the outcome at the
-project-relative result file. The service records its worktree, path and SHA-256
-digest. Each history page preserves the original prediction and any observed
-outcome, including an unsuccessful one.
+Use a fresh attempt key for each trial. The service records the result
+file's digest and worktree. Repeat identical inputs to retry.
 
 ```sh
 ichnora sim propose parser-cache ttl-v1 --cause "The parser reused an old result" \
@@ -265,148 +199,56 @@ ichnora sim observe parser-cache ttl-v1 --outcome "1/2 passed, the immediate ret
 ichnora sim history parser-cache
 ```
 
-Retry with the same keys and inputs to acknowledge the same proposal or
-observation. Changed inputs require a new attempt key. Continue a history
-page with `--offset` set to its `next_offset`. Set `--max-bytes` to retrieve
-a record larger than the current response budget. These explicit operations
-use the agent socket.
-
-## Review and reuse a claim
-
-Run `ichnora search "" --view review` in the target worktree. Inspect a
-result with `ichnora evidence CLAIM_ID`, then find its direct derivatives
-with `ichnora search "" --view all --derived-from CLAIM_ID`. A file digest
-answers whether the bytes match. For a specific setting, record the value
-you actually observed. For example, run this in a project whose
-`settings.json` contains the numeric field `port` set to 9200.
-
-```sh
-ichnora capture <<'JSON'
-{"claims":[{"kind":"observation","title":"The configured port is 9200","support":[{"kind":"json_field","path":"settings.json","field":"port","value":"9200"}],"depends":[{"kind":"json_field","path":"settings.json","field":"port","value":"9200"}]}]}
-JSON
-```
-
-After rechecking a changed fact, capture its replacement with the old ID in
-`supersedes`. Revisit the derivatives against the new evidence individually.
-To record a lesson from several trials, use a summary with one
-`{"kind":"attempt","ref":"problem/attempt"}` support per observed trial.
-State where the lesson applies, include counterexamples and give it a testable
-dependency. Searching and reviewing do not renew a claim.
-
-## Register clients
-
-Configure your harness's stdio MCP server entry to launch the installed binary
-with arguments `mcp --role reader` for read-only access, or
-`mcp --role reader,capture` for explicit writes. Give it `ICHNORA_SOCKET` and a
-working directory inside the enrolled project. These are command/argument values,
-not a universal harness configuration schema. No MCP server registration is
-performed by the package or service module.
-
-Run `ichnora --instructions` for the agent guide built into your CLI version.
-It needs no service or installed skill and does not write to disk. The MCP
-bridge sends the same guide at startup. Use `ichnora --help` for the command
-list.
-
-For more detailed examples, the optional
-[`ichnora-memory` skill](../skills/ichnora-memory/SKILL.md) covers claim
-validation, task handoffs and repeated trials. Link the directory into the
-harness's skill directory,
-for example `~/.claude/skills/ichnora-memory`. Flake consumers get its path as
-`lib.skills.ichnora-memory`. The package and the service module install no
-skill.
-
-If upgrading from native adapters, [remove the old registrations](adapters.md).
-
-Only expose the agent socket to restricted agent runtimes. The admin socket and
-state directory must remain outside their filesystem view. This is not protection
-from an unrestricted process with the same UID: it can reach either socket or
-change directories. There is no TCP listener or network fallback.
-
 ## Retention
 
-Use the admin socket to preview and delete stored records. For example, to
-remove a stored session and its child sessions:
+Preview on the admin socket. Review the counts and selected IDs before
+applying the same selector and target with the returned confirmation token.
 
 ```sh
 ichnora retention preview --selector session --target SESSION_ID
 ichnora retention apply --selector session --target SESSION_ID --confirm TOKEN
 ```
 
-Replace `SESSION_ID` with the stored `ses_...` identifier. Review affected
-records and use the preview's confirmation token. Changes can invalidate a
-token; preview again if needed. This deletes stored data, not files from the
-original harness. Ichnora no longer imports transcripts or advances native
-transcript cursors. Automatic pruning is off by default.
+Selectors include `session` with its children, `project`, `claim` and
+`claim-tree` (up to 1,000 linked claims within one project, including whole
+multi-source summaries). Surviving derivatives may lose support. Check free
+text, checkpoints, copies and backups separately. A failed WAL checkpoint
+can leave deleted bytes after logical deletion commits.
 
-To forget a claim together with its linked restatements, use
-`ichnora retention preview --selector claim-tree --target CLAIM_ID`. Inspect
-`selected_claims` before applying the same selector and token. This selection
-follows claim-support links within the target's project and accepts up to
-1,000 claims. A summary drawing on several sources is selected in full.
-Unrelated claims survive. Direct derivatives in other projects are reported
-as losing support and keep their text. Free-text copies without links,
-checkpoints, source files and backups require separate review. A failed WAL
-checkpoint is reported in the apply result; logical deletion stays committed,
-but deleted content may remain in the WAL until checkpoint succeeds. Use the
-single-claim selector when historical derivatives should remain readable.
+Leave `prune_missing_projects` off unless missing checkouts should delete their
+memory. When enabled the service checks at startup and every minute. It removes
+an active project when all registered roots are absent under available canonical
+workspaces. Moving a project can trigger deletion.
 
 ## Backup and restore
 
-Backups require an existing writable directory outside workspace roots and the
-Nix store, and a destination that does not exist. A path inside `stateDir` also
-works with the NixOS module's write restrictions:
+Use a new destination in an existing writable directory outside workspaces
+and the Nix store. Protect the snapshot and adjacent `.manifest.json` together.
+SHA-256 detects damage. Authenticity requires a trusted reference.
 
 ```sh
 ichnora backup /home/alice/.local/state/ichnora/backup.db
 ```
 
-Copy the resulting private snapshot to a suitably protected backup location.
-To restore, stop the service first (Ctrl-C for the foreground service, or
-`sudo systemctl stop ichnora` for NixOS). Run as the service user with its exact
-configuration:
+Before an upgrade, retain the old binary and matching backup. Rehearse restore
+in a separate state directory with private sockets. Older binaries reject
+new schemas. Only legacy snapshots through schema 3 can omit the manifest.
+Never copy the live database as a backup.
+
+Stop the service first. On NixOS run `sudo systemctl stop ichnora` and find
+the config path in `systemctl cat ichnora`. Restore as the service user.
 
 ```sh
 ichnora restore --config /home/alice/.config/ichnora/config.json /home/alice/.local/state/ichnora/backup.db
 ```
 
-For NixOS, substitute the config path from `systemctl cat ichnora`, then restart
-with `sudo systemctl start ichnora`. Restore takes the service's state lock,
-creates a private SQLite snapshot of the selected backup, and validates and
-migrates that snapshot before replacing the current database. It preserves a
-self-contained `ichnora.db.previous-*` snapshot of the current state, including
-committed WAL records left by a crashed service. If SQLite reports that the
-current database is corrupt, a private `ichnora.db.previous-*` directory retains
-its original database and sidecar bytes instead; this copy is recovery material,
-not a verified SQLite backup.
+Restore verifies the private staged copy, migrates it, checks records,
+indexes and journals, then atomically replaces the database. Keep
+`ichnora.db.previous-*` private. For a corrupt database it holds recovery
+files with no integrity guarantee. If startup finds restore artifacts and no
+canonical database, rerun restore with a verified backup.
 
-Replacement is one atomic rename: interruption leaves either the current or the
-restored database at the canonical path. Files and containing directories are
-synchronized before success is reported. Interrupted attempts may leave private
-`.ichnora-restore-*` staging directories; these do not block a retry while the
-canonical database exists. If the canonical database is missing and restore
-artifacts remain, service startup refuses to create an empty database. Run
-`restore` with the selected verified backup before starting the service.
-
-Backups, previous databases and interrupted staging directories retain
-subsequently deleted data; handle those copies separately. Secure deletion does
-not guarantee erasure from snapshots, copy-on-write filesystems or physical media.
-
-Schema 3 adds project-scoped improvement attempts to schema 2’s versioned
-message support identities. After migration, older binaries refuse this database; rolling back the binary
-requires a compatible backup from before migration. Legacy source references
-remain readable by this version. Version 0.10.0 retires the native adapters
-without a schema change; it changes the socket contract to `ichnora/2`.
-
-## Development and optional integration checks
-
-Run the [development gates](../README.md#development) in the development shell.
-The ordinary suite uses synthetic data. An optional composition check uses
-installed `tabula`, `agent-evidence` and `ast-index` on `PATH`:
-
-```sh
-ICHNORA_LIVE_TOOLS=1 go test -tags libsqlite3 ./cmd/ichnora -run '^TestLiveComposition$' -count=1
-```
-
-These tools are not core setup prerequisites. See [Acceptance](acceptance.md)
-for test coverage and remaining limits. Keep runtime data and measurement
-output out of Git.
+Restart the service and check scope and `service.restore_epoch` with
+`ichnora status`. Discard cursors, sync tokens, retry keys and retention
+previews. Reconcile uncertain writes from fresh reads. For rollback restore
+the matching pre-upgrade backup using the old binary and reconcile later edits.

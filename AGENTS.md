@@ -4,10 +4,9 @@ Ichnora is a local memory service for coding agents: one Go executable
 (service, CLI, MCP bridge) over SQLite/FTS5.
 
 - Read only the sections the task needs. Use the [README](README.md) for an
-  overview, [operations](docs/operations.md) for setup and maintenance,
-  [architecture](docs/architecture.md) for design, the [contract](docs/contract.md)
-  for interfaces, [migration](docs/adapters.md) for retired adapters, and
-  [acceptance](docs/acceptance.md) for test coverage. Keep local deployment and
+  overview, [operations](docs/operations.md) for setup, migration and maintenance,
+  the [contract](docs/contract.md) for interfaces and the
+  [source map](.tabula/ENTRY.md) for implementation and tests. Keep local deployment and
   verification reports out of these documents.
 - Read the [Tabula source map](.tabula/ENTRY.md) before editing. When changing a
   card or cited source, run `tabula check .` if Tabula is installed. Review and

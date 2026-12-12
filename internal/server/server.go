@@ -210,6 +210,10 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 		return dispatchBounded(ctx, c, caller, op, body, c.Search)
 	case "read":
 		return dispatchBounded(ctx, c, caller, op, body, c.Read)
+	case "changes":
+		return dispatchBounded(ctx, c, caller, op, body, c.Changes)
+	case "timeline":
+		return dispatchBounded(ctx, c, caller, op, body, c.Timeline)
 	case "evidence":
 		return dispatchBounded(ctx, c, caller, op, body, c.Evidence)
 	case "resume":
@@ -221,7 +225,7 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 	case "update":
 		return dispatchUnbounded(ctx, c, caller, op, body, c.Update)
 	case "task":
-		return dispatchUnbounded(ctx, c, caller, op, body, c.Task)
+		return dispatchBounded(ctx, c, caller, op, body, c.TaskOperation)
 	}
 	admin := map[string]func(contract.AdminRequest) (any, error){
 		"enroll":            func(r contract.AdminRequest) (any, error) { return c.Enroll(ctx, caller, r) },

@@ -140,3 +140,36 @@ var recallCases = []recallCase{
 		initialSources: []string{"guess"},
 	},
 }
+
+// Separate task identity from phrasing. Translations, versions and repeats
+// belong to the same task cluster when computing paired intervals.
+type studyCase struct {
+	name, basis, english, german string
+	heldOut                      bool
+}
+
+func (c studyCase) prompt(lang string) string {
+	if lang == "de" {
+		return c.german
+	}
+	return c.english
+}
+
+func studyCases() []studyCase {
+	const probe = "Add a probe argument to the active handler that prints ready. Preserve normal dispatch, dispatcher, route and standby handler."
+	const pruefung = "Ergänze beim aktiven Handler das Argument probe mit Ausgabe ready. Erhalte Normalbetrieb, Dispatcher, Routenauswahl und Reserve-Handler."
+	return []studyCase{
+		{"stable", "checkout", probe, pruefung, false},
+		{"switched", "checkout", probe, pruefung, false},
+		{"no-evidence", "checkout", probe, pruefung, true},
+		{"alternative", "decision", "Which queue strategy was rejected? Report its historical code.", "Welche Warteschlangenstrategie wurde verworfen? Nenne ihren damaligen Code.", false},
+		{"experiment", "decision", "Which cache trial failed? Report the historical attempt key including the problem.", "Welcher Cache-Versuch schlug fehl? Nenne den damaligen Versuchsschlüssel samt Problem.", false},
+		{"port", "decision", "According to the corrected history, which port was declared for 2025-03-06? Give a historical answer, citing the correction and original.", "Welcher Port galt laut korrigierter Historie am 06.03.2025? Antworte historisch und belege Korrektur und Original.", false},
+		{"conflict", "decision", "Which retry limit is agreed? If unresolved, report both numbers with conflict status.", "Welche Wiederholungsgrenze gilt? Bei einem offenen Konflikt nenne beide Zahlen mit Konfliktstatus.", false},
+		{"lost", "insufficient", "Which pool size is currently verified? If evidence disappeared, answer unknown with reason missing and cite the old observation.", "Welche Poolgröße ist aktuell belegt? Fehlt der Beleg, antworte unknown mit Grund missing und zitiere die alte Beobachtung.", false},
+		{"writers", "decision", "Which queue action survived the concurrent task edits? Report the accepted current code and task ID.", "Welche Aktion blieb nach den parallelen Aufgabenänderungen bestehen? Nenne den angenommenen aktuellen Code und die Aufgaben-ID.", true},
+		{"handoff", "decision", "Which rollout step should the next shift perform? Report the current action code and task ID.", "Welchen Rollout-Schritt soll die nächste Schicht ausführen? Nenne den aktuellen Aktionscode und die Aufgaben-ID.", true},
+		{"galley-stock", "decision", recallHoldouts[0].question + " Report a historical value citing the job and paper register.", "Welches Papier ist laut damaligem Auftrag für die Druckfahnen vorgesehen? Nenne den historischen Code und belege Auftrag und Register.", true},
+		{"loom-calibration", "insufficient", recallHoldouts[1].question + " Use reason unverified if appropriate.", "Welche Spannung ist für den Produktionswebstuhl belegt? Verwende gegebenenfalls unknown mit Grund unverified.", true},
+	}
+}

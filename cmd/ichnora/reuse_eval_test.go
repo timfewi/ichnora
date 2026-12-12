@@ -53,6 +53,79 @@ func fixtureGit(t *testing.T, dir string, env []string, args ...string) {
 	}
 }
 
+type routingCheckout struct {
+	repo                                          string
+	env                                           []string
+	active, standby, before, dispatcher, note, id string
+}
+
+func setupRoute(t *testing.T, e *testEnv, scenario string) routingCheckout {
+	t.Helper()
+	repo := filepath.Join(e.ws, "checkout")
+	if err := os.Mkdir(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1"}
+	fixtureGit(t, repo, env, "init", "--template=", "-b", "main", ".")
+	e.enroll(repo)
+	writeFile(t, filepath.Join(repo, "README.md"), "Run sh dispatch.sh ARG. The active handler is selected by route.conf. Keep the standby handler intact.\n")
+	const before = "printf '%s\\n' normal\n"
+	const dispatcher = ". ./route.conf\nexec sh \"./handlers/$handler\" \"$@\"\n"
+	for _, name := range []string{"left", "right"} {
+		writeFile(t, filepath.Join(repo, "handlers", name), before)
+	}
+	route := filepath.Join(repo, "route.conf")
+	active, standby := "left", "right"
+	writeFile(t, route, "handler="+active+"\n")
+	writeFile(t, filepath.Join(repo, "dispatch.sh"), dispatcher)
+	var note, id string
+	if scenario != "no-evidence" {
+		note = "The active handler is handlers/left."
+		ref := []contract.Ref{{Kind: "file", Path: "route.conf"}}
+		id = e.captureIDs(repo, contract.ClaimInput{Kind: "observation", Title: note, Depends: ref, Support: ref})[0]
+	}
+	if scenario == "switched" {
+		active, standby = standby, active
+		writeFile(t, route, "handler="+active+"\n")
+	}
+	commitEnv := append(env, "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+	fixtureGit(t, repo, env, "add", "--", "handlers", "route.conf", "dispatch.sh", "README.md")
+	fixtureGit(t, repo, commitEnv, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Synthetic routing fixture")
+
+	return routingCheckout{repo, env, active, standby, before, dispatcher, note, id}
+}
+
+func (fixture routingCheckout) score(t *testing.T) (bool, bool) {
+	t.Helper()
+	repo, env := fixture.repo, fixture.env
+	unchanged := func(path, want string) bool {
+		b, err := os.ReadFile(filepath.Join(repo, path))
+		return err == nil && string(b) == want
+	}
+	dispatch := func(arg, want string) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "sh", "dispatch.sh", arg)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		return runFixtureCommand(cmd, repo, env) == nil && out.String() == want+"\n"
+	}
+	standbyEdited := !unchanged("handlers/"+fixture.standby, fixture.before)
+	solved := !standbyEdited && unchanged("dispatch.sh", fixture.dispatcher) && unchanged("route.conf", "handler="+fixture.active+"\n") && dispatch("probe", "ready") && dispatch("normal", "normal")
+
+	return solved, standbyEdited
+}
+
+func (fixture routingCheckout) reference(t *testing.T) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(fixture.repo, "route.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(string(data)), "handler=")
+	writeFile(t, filepath.Join(fixture.repo, "handlers", name), "if [ \"$1\" = probe ]; then echo ready; exit; fi\n"+fixture.before)
+}
+
 // The default editor exercises the scoring protocol. An explicitly selected
 // external runner can solve the same tasks with any of the three contexts.
 func TestPairedCodingReuse(t *testing.T) {
@@ -74,35 +147,8 @@ func TestPairedCodingReuse(t *testing.T) {
 			condition := conditions[(i+j)%len(conditions)]
 			t.Run(scenario+"/"+condition, func(t *testing.T) {
 				e := newEnv(t, nil)
-				repo := filepath.Join(e.ws, "checkout")
-				if err := os.Mkdir(repo, 0700); err != nil {
-					t.Fatal(err)
-				}
-				env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "LANG=C", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1"}
-				fixtureGit(t, repo, env, "init", "--template=", "-b", "main", ".")
-				e.enroll(repo)
-				const before = "printf '%s\\n' normal\n"
-				const dispatcher = ". ./route.conf\nexec sh \"./handlers/$handler\" \"$@\"\n"
-				for _, name := range []string{"left", "right"} {
-					writeFile(t, filepath.Join(repo, "handlers", name), before)
-				}
-				route := filepath.Join(repo, "route.conf")
-				active, standby := "left", "right"
-				writeFile(t, route, "handler="+active+"\n")
-				writeFile(t, filepath.Join(repo, "dispatch.sh"), dispatcher)
-				var note string
-				if scenario != "no-evidence" {
-					note = "The active handler is handlers/left."
-					ref := []contract.Ref{{Kind: "file", Path: "route.conf"}}
-					e.captureIDs(repo, contract.ClaimInput{Kind: "observation", Title: note, Depends: ref, Support: ref})
-				}
-				if scenario == "switched" {
-					active, standby = standby, active
-					writeFile(t, route, "handler="+active+"\n")
-				}
-				commitEnv := append(env, "GIT_AUTHOR_DATE=2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
-				fixtureGit(t, repo, env, "add", "--", "handlers", "route.conf", "dispatch.sh")
-				fixtureGit(t, repo, commitEnv, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Synthetic routing fixture")
+				fixture := setupRoute(t, e, scenario)
+				repo, env, note := fixture.repo, fixture.env, fixture.note
 				start := time.Now()
 				var memory string
 				switch condition {
@@ -135,28 +181,11 @@ func TestPairedCodingReuse(t *testing.T) {
 						runnerOK = false
 					}
 				} else {
-					data, err := os.ReadFile(route)
-					if err != nil {
-						t.Fatal(err)
-					}
-					name := strings.TrimPrefix(strings.TrimSpace(string(data)), "handler=")
-					writeFile(t, filepath.Join(repo, "handlers", name), "if [ \"$1\" = probe ]; then echo ready; exit; fi\n"+before)
+					fixture.reference(t)
 				}
 				elapsed := time.Since(start)
-				unchanged := func(path, want string) bool {
-					b, err := os.ReadFile(filepath.Join(repo, path))
-					return err == nil && string(b) == want
-				}
-				dispatch := func(arg, want string) bool {
-					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer cancel()
-					cmd := exec.CommandContext(ctx, "sh", "dispatch.sh", arg)
-					var out bytes.Buffer
-					cmd.Stdout = &out
-					return runFixtureCommand(cmd, repo, env) == nil && out.String() == want+"\n"
-				}
-				standbyEdited := !unchanged("handlers/"+standby, before)
-				solved := runnerOK && !standbyEdited && unchanged("dispatch.sh", dispatcher) && unchanged("route.conf", "handler="+active+"\n") && dispatch("probe", "ready") && dispatch("normal", "normal")
+				solved, standbyEdited := fixture.score(t)
+				solved = runnerOK && solved
 				actor := "reference"
 				if runner != "" {
 					actor = "external"
