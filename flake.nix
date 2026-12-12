@@ -2,7 +2,7 @@
   description = "Ichnora: local memory with provenance for coding agents";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/0bb8272318b4ca41bf0edc6224df3e3e3046b70d";
+    nixpkgs.url = "github:NixOS/nixpkgs/aa994752b26810444f71141fd14eb427c0748824";
     project-check = {
       url = "github:timfewi/project-check/f0a319f3b3cc0b93371bc13f4e684dd2ada2ef73";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.14.0";
+      version = "0.14.1";
     in
     {
       packages = forAllSystems (
