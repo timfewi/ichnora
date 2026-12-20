@@ -133,6 +133,10 @@ func TestEnvironmentEpochRevalidation(t *testing.T) {
 	if it := find(e.search(e.alpha, "agent socket").Items, hostClaim); it == nil || it.Group != "working" {
 		t.Fatalf("host claim must be current under its epoch: %+v", it)
 	}
+	writeFile(t, desc, `{"format":"ichnora.environment/1","activation_epoch":"other","Activation_Epoch":"epoch-1"}`)
+	if it := find(e.search(e.alpha, "agent socket").Items, hostClaim); it == nil || it.Applicability != "unknown" || it.Group != "lead" {
+		t.Fatalf("ambiguous epoch must not confirm an observation: %+v", it)
+	}
 	writeEpoch("epoch-2")
 	out := e.search(e.alpha, "agent socket")
 	if find(out.Items, hostClaim) != nil || find(out.Items, decision) == nil || out.Omitted.Stale != 2 {

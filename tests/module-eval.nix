@@ -21,13 +21,13 @@ let
             user = "alice";
             stateDir = "/home/alice/.local/state/ichnora";
             workspaceRoots = [ "/home/alice/code" ];
-            tools.tabula = "/run/current-system/sw/bin/tabula";
           }
           // extra;
         }
       ];
     }).config;
   plain = mkConfig { };
+  withTabula = mkConfig { tools.tabula = "/run/current-system/sw/bin/tabula"; };
   pruned = mkConfig { pruneMissingProjects = true; };
   excluded = mkConfig { excludedProjects = [ "/home/alice/code/private" ]; };
   described = mkConfig {
@@ -112,7 +112,11 @@ if
   && generated.workspace_roots == [ "/home/alice/code" ]
   && !(generated ? excluded_projects)
   && excluded.services.ichnora.generatedConfig.excluded_projects == [ "/home/alice/code/private" ]
-  && generated.tools == { tabula = "/run/current-system/sw/bin/tabula"; }
+  && generated.tools == { }
+  &&
+    withTabula.services.ichnora.generatedConfig.tools == {
+      tabula = "/run/current-system/sw/bin/tabula";
+    }
   && !(generated ? prune_missing_projects)
   && pruned.services.ichnora.generatedConfig.prune_missing_projects
   && !(generated ? environment_descriptor)

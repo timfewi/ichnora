@@ -1,34 +1,34 @@
 # Ichnora
 
-Ichnora gives coding agents local project memory with evidence. Use the
+Ichnora gives coding agents local memory on Linux and macOS. See the
 [project policy](../AGENTS.md) for checkout rules, the [README](../README.md)
-for the agent workflow, MCP configuration, and a runnable checkpoint and
-resume demo. Use the [operations guide](../docs/operations.md) for setup and
-maintenance. Backups have an adjacent checksum manifest. The service and
-clients expose versioned capabilities over `ichnora/2`.
-Open only the sections the task needs.
+for agent setup and a checkpoint demo, and the
+[operations guide](../docs/operations.md) for maintenance and backups.
+The Linux flake also builds a portable executable with static SQLite and musl.
 
 ## Follow a request
 
 The [CLI](../cmd/ichnora/main.go) renders optional hook output from
 [scoped recall](../cmd/ichnora/recall.go) without project IDs. The
 [OpenCode plugin](../integrations/opencode/index.js) invokes the same command.
-The CLI prints `--instructions` offline, using the
-same agent guide that the [MCP bridge](../internal/mcpbridge/mcpbridge.go)
-sends at startup. For memory operations, the CLI and the stdio bridge both
-use the [Unix socket client](../internal/server/client.go).
+The CLI prints the [MCP bridge](../internal/mcpbridge/mcpbridge.go) guide
+offline with `--instructions`. Both use the [Unix socket client](../internal/server/client.go).
+It checks the operation, contract and result before reporting success.
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
-agent and admin listeners. The [server](../internal/server/server.go) derives
+agent and admin listeners. It drains handlers before closing storage.
+The [server](../internal/server/server.go) derives
 scope from the peer's working directory. A payload cannot choose its project.
 The server limits job requests separately to leave capacity for completions.
 Only those bounded job requests can queue briefly when all slots are busy.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
 and linked worktrees on first use, honoring exclusions and withdrawals.
-With `read_only_worktree`, which macOS requires, startup pins that worktree,
-agents get only the reader role and the service refuses operations outside the
-read-only prototype. The dispatcher pairs each agent operation with its core
-method and shares strict request decoding and response encoding.
+Manual enrollment and withdrawal return their own transaction's result.
+The macOS prototype requires `read_only_worktree`, pins one checkout and
+grants only reader access to agents.
 Check [status](../internal/core/status.go) before using optional fields.
+It counts active records. Search checks applicability and conflicts before
+counting working results. Request decoding rejects duplicate JSON fields,
+including in the original MCP tool arguments.
 The [evidence schema](../internal/mcpbridge/schema/ichnora-2-evidence.json)
 describes the text and structured representations of one bounded envelope.
 Read the [contract](../docs/contract.md) before changing request fields or results.
@@ -46,18 +46,27 @@ Agents write memory only through explicit CLI or MCP requests. Ichnora
 does not read native transcripts. Sessions, events and turns
 stored by the retired native adapters stay readable, and the
 [claim support reader](../internal/core/claims.go) uses their provenance so
-versions of one message count as one source. [Projection](../internal/core/projection.go)
+versions of one message count as one source. Capture rejects conflicting
+reference keys before writing the batch. The [source cache](../internal/core/json_field.go)
+keeps whole-file and JSON checks on the same bytes across document eviction.
+Git revision checks in `internal/policy/git.go` fall back to packed values
+only for missing loose references. [Projection](../internal/core/projection.go)
 hides unavailable claim IDs in text and suppresses matching hidden IDs.
 Read and resume omit checkpoint decision IDs outside the current scope.
 A checkpoint patch drops inaccessible inherited decisions and rejects
 explicit out-of-scope IDs.
-Shared claims are visible only while the grant and the owning project
-are active. The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
+Shared claims require an active grant and owner. Repeat grants reuse
+the active ID. Revocation reports any remaining grant.
+The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
 uses only owner grants, and its [synthetic MCP check](../cmd/ichnora/sharing_pilot_test.go)
 covers ordinary lookup and revocation without measuring live adoption.
 [Applicability checks](../internal/core/applicability.go) revalidate declared dependencies.
+The optional adapters in `internal/evidence/evidence.go` require explicit
+configuration. A partial Tabula selection cannot establish section absence.
 The [evidence reader](../internal/core/evidence.go) exposes comparison outcomes,
-stable reasons, the evaluation time and the worktree used.
+stable reasons, the evaluation time and the worktree used. It counts
+identical file bytes once. Unconfirmed legacy file digests block working
+recall of the claim and its derivatives.
 [Task resume](../internal/core/tasks.go) rebuilds the selected task
 from its accepted checkpoint and current evidence. Stored attempts keep
 their [SIM history](../internal/core/sim.go).
@@ -82,6 +91,7 @@ available. Leases cover restarts. No process handle enters SQLite.
 The [Linux reader](../internal/policy/observe_linux.go) applies the
 [path policy](../internal/policy/policy.go) to files and trees. [Manifest
 hints](../internal/core/projectcheck.go) add scoped inputs for project-check.
+Ambiguous manifest or report fields leave verification unknown.
 [Observations](../internal/core/observations.go) apply each reading to every
 dependent run and preserve the first invalidation. The [coordinator](../internal/core/execution_store.go)
 serializes scans per worktree outside SQL transactions and signals changes
@@ -103,20 +113,29 @@ Batch creation finalizes support across all initial revisions. The
 task transitions. Its [historical view](../internal/core/effective.go)
 separates the recording cutoff from declared validity. Current permissions
 and known erasure gaps still apply. [Task changes](../internal/core/changes.go) use fixed sequence
-windows. A quiet window still requires fresh applicability checks.
+ranges. An empty range still requires fresh applicability checks.
 [Retention](../internal/core/retention.go) marks
 event and turn references lost before deleting selected sessions and
 recomputing dependent claims in the same transaction. It also removes
 receipts and affected history, leaving a gap where necessary. Project
 erasure clears watches and runs even when enrollment stays active.
-[Snapshot manifests](../internal/store/manifest.go) check the closed bytes
-before migration. [Staged restore](../cmd/ichnora/restore.go) checks the
+[Snapshot manifests](../internal/store/manifest.go) check the closed bytes.
+Startup and restore check migration history, schema, counters, restore
+epoch and root format before migration. Schema 9 preserves legacy roots.
+[Staged restore](../cmd/ichnora/restore.go) checks the
 [schema and indexes](../internal/store/verify.go) and [record integrity](../internal/store/records.go)
 before replacement. [Stored decoders](../internal/contract/persisted.go)
-keep malformed evidence and progress data out of working context. Restore invalidates earlier cursors and retry receipts.
+reject duplicate fields and inconsistent measurement digests before using
+evidence. Restore invalidates earlier cursors and retry receipts.
 
 ## Check behavior
 
+`cmd/ichnora/evidence_integrity_test.go` covers reference collisions, Git
+errors, legacy support, Tabula omissions and mixed file versions.
+`internal/core/observation_consistency_test.go` exercises cache eviction,
+reference permutations and verdict transitions.
+`internal/evidence/evidence_test.go` checks tool availability and inherited
+output pipes. `internal/server/transport_test.go` checks shutdown and replies.
 [Execution tests](../cmd/ichnora/execution_test.go) cover concurrency,
 recovery, invalidation and task handoffs. [Scheduling tests](../internal/core/executions_test.go)
 and [admission tests](../internal/server/execution_test.go) use a simulated

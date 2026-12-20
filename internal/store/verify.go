@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 )
 
 var errUnknownSchema = errors.New("not an Ichnora database: unexpected schema")
@@ -39,7 +38,8 @@ func Verify(ctx context.Context, path string) (int, error) {
 	if err := verifyIntegrity(ctx, tx); err != nil {
 		return 0, err
 	}
-	if v == all[len(all)-1].version {
+	// Schema 9 adds a root format marker. Both versions use the same tables.
+	if v >= 8 {
 		if err := verifyRecords(ctx, tx); err != nil {
 			return 0, err
 		}
@@ -90,6 +90,23 @@ func PrepareRestore(ctx context.Context, path string) (int, error) {
 	return v, checkpoint(ctx, db)
 }
 
+// A crash can leave an empty file or just the ledger before the first
+// migration commits. Only startup may initialize either of those states.
+func verifyStartupSchema(ctx context.Context, db schemaReader, all []migration) error {
+	objects, err := schemaManifest(ctx, db)
+	if err != nil || len(objects) == 0 {
+		return err
+	}
+	if len(objects) == 1 && objects[0].definition == "CREATE TABLE "+migrationLedgerTable {
+		var started bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations)").Scan(&started); err != nil || !started {
+			return err
+		}
+	}
+	_, err = verifySchema(ctx, db, all)
+	return err
+}
+
 func verifySchema(ctx context.Context, db schemaReader, all []migration) (int, error) {
 	prefix, err := migrationPrefix(ctx, db, all)
 	if err != nil {
@@ -115,12 +132,38 @@ func verifySchema(ctx context.Context, db schemaReader, all []migration) (int, e
 	if !slices.Equal(actual, expected) {
 		return 0, errUnknownSchema
 	}
-	var generation string
-	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'generation'`).Scan(&generation); err != nil {
-		return 0, fmt.Errorf("invalid database generation: %w", err)
+	// Validate the semantic format against the exact migration prefix.
+	// A mismatched marker must never be overwritten by a later migration.
+	const format = "SELECT (SELECT value FROM meta WHERE key = 'support_root_format')"
+	var got, want sql.NullString
+	if err := db.QueryRowContext(ctx, format).Scan(&got); err != nil {
+		return 0, err
 	}
-	if _, err := strconv.ParseInt(generation, 10, 64); err != nil {
-		return 0, errors.New("invalid database generation")
+	if err := known.QueryRowContext(ctx, format).Scan(&want); err != nil {
+		return 0, err
+	}
+	if got != want {
+		return 0, errUnknownSchema
+	}
+	// Policy and per-project counters, together with the restore epoch,
+	// distinguish snapshots used by cursors and retention confirmations.
+	var valid bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key='generation')
+		AND NOT EXISTS(SELECT 1 FROM meta WHERE (key='generation' OR key GLOB 'generation:*')
+			AND NOT (`+validGeneration+`))`).Scan(&valid); err != nil {
+		return 0, err
+	}
+	if !valid {
+		return 0, fmt.Errorf("%w: invalid generation", errUnknownSchema)
+	}
+	if prefix >= 4 {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key='restore_epoch'
+			AND length(value)=32 AND length(CAST(value AS BLOB))=32 AND value NOT GLOB '*[^0-9a-f]*')`).Scan(&valid); err != nil {
+			return 0, err
+		}
+		if !valid {
+			return 0, fmt.Errorf("%w: invalid restore epoch", errUnknownSchema)
+		}
 	}
 	return all[prefix-1].version, nil
 }
@@ -161,9 +204,10 @@ func migrationPrefix(ctx context.Context, db schemaReader, all []migration) (int
 type schemaObject struct{ kind, name, table, definition string }
 
 // SQLite strips IF NOT EXISTS but preserves the indentation of the body.
-// Older stores created the same migration ledger with two tabs.
+// Older stores created the same migration ledger with different whitespace.
 const legacyLedgerDefinition = `CREATE TABLE schema_migrations (
 		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT`
+const compactLedgerDefinition = "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT"
 
 // Compare SQLite's stored definitions, not physical layout, planner statistics
 // or implicit indexes. The declared constraints already define those indexes.
@@ -180,7 +224,8 @@ func schemaManifest(ctx context.Context, db schemaReader) ([]schemaObject, error
 		if err := rows.Scan(&obj.kind, &obj.name, &obj.table, &obj.definition); err != nil {
 			return nil, err
 		}
-		if obj.kind == "table" && obj.name == "schema_migrations" && obj.definition == legacyLedgerDefinition {
+		if obj.kind == "table" && obj.name == "schema_migrations" &&
+			(obj.definition == legacyLedgerDefinition || obj.definition == compactLedgerDefinition) {
 			obj.definition = "CREATE TABLE " + migrationLedgerTable
 		}
 		result = append(result, obj)

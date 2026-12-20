@@ -214,10 +214,160 @@ func TestSupportRootFormatMigrationPreservesLegacyData(t *testing.T) {
 	if version, err := s.SchemaVersion(ctx); err != nil || version != all[len(all)-1].version {
 		t.Fatalf("support root format must fence schema-1 binaries: version=%d err=%v", version, err)
 	}
-	for key, want := range map[string]string{"support_root_format": "2", "legacy_fixture": "preserved"} {
+	for key, want := range map[string]string{"support_root_format": "3", "legacy_fixture": "preserved"} {
 		var got string
 		if err := s.Read().QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&got); err != nil || got != want {
 			t.Fatalf("migration metadata %s=%q, want %q: %v", key, got, want, err)
 		}
+	}
+}
+
+func TestMeasuredRootMigration(t *testing.T) {
+	ctx := t.Context()
+	all, err := knownMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "schema8.db")
+	db, err := sql.Open(driverName, fileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrate(ctx, db, all[:8]); err != nil {
+		t.Fatal(err)
+	}
+	const root = "file:input.json@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO projects (id, name, created_at) VALUES ('prj_a', 'alpha', 'now');
+		INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
+			VALUES ('clm_a', 'prj_a', 'observation', 'example', '', 'observed', 'observed', '{}', 'legacy', 'now');
+		INSERT INTO refs (claim_id, role, kind, ref, detail, root)
+			VALUES ('clm_a', 'support', 'file', 'input.json',
+				'{"kind":"file","path":"input.json","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}', ?)`, root); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := s.Read().QueryRowContext(ctx, "SELECT root FROM refs").Scan(&got); err != nil || got != root {
+		t.Errorf("legacy root was reinterpreted: %q, %v", got, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, db, all[:8]); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("schema 8 binary accepted measured roots: %v", err)
+	}
+}
+
+func TestStartupChecksHistoryBeforeMigrating(t *testing.T) {
+	ctx := t.Context()
+	all, err := knownMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []string{
+		"DELETE FROM schema_migrations WHERE version=4",
+		"UPDATE schema_migrations SET name='foreign.sql' WHERE version=8",
+		"UPDATE meta SET value='99' WHERE key='support_root_format'",
+		"DELETE FROM meta WHERE key='support_root_format'",
+		"UPDATE meta SET value='-1' WHERE key='generation'",
+		"INSERT INTO meta(key,value) VALUES('generation:p','bad')",
+		"DELETE FROM meta WHERE key='restore_epoch'",
+		"UPDATE meta SET value='broken' WHERE key='restore_epoch'",
+		"DROP INDEX claims_scope",
+	} {
+		t.Run(change, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "damaged.db")
+			db, err := sql.Open(driverName, fileURI(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := migrate(ctx, db, all[:8]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, change); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Verify(ctx, path); !errors.Is(err, errUnknownSchema) {
+				t.Errorf("backup verification accepted unexpected schema: %v", err)
+			}
+			if s, err := Open(ctx, path, Options{}); !errors.Is(err, errUnknownSchema) {
+				if s != nil {
+					s.Close()
+				}
+				t.Errorf("startup accepted unexpected schema: %v", err)
+			}
+			var last int
+			if err := db.QueryRowContext(ctx, "SELECT max(version) FROM schema_migrations").Scan(&last); err != nil || last != 8 {
+				t.Errorf("unexpected migration after failed verification: %d, %v", last, err)
+			}
+		})
+	}
+}
+
+func TestGenerationBumpCannotCommitInvalidCounters(t *testing.T) {
+	ctx := t.Context()
+	s, _ := open(t)
+	for _, key := range []string{"generation", "generation:p"} {
+		bump := func(tx *sql.Tx) error {
+			if key == "generation" {
+				return BumpGeneration(ctx, tx)
+			}
+			return BumpProject(ctx, tx, "p")
+		}
+		if _, err := s.writer.ExecContext(ctx, "INSERT OR REPLACE INTO meta(key,value) VALUES (?,'9223372036854775806')", key); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Write(ctx, bump); err != nil {
+			t.Fatal(err)
+		}
+		var last string
+		if err := s.reader.QueryRowContext(ctx, "SELECT value FROM meta WHERE key=?", key).Scan(&last); err != nil || last != "9223372036854775807" {
+			t.Fatalf("last valid %s increment: %q, %v", key, last, err)
+		}
+		for _, value := range []string{"-1", "unknown", "9223372036854775807", "9223372036854775808"} {
+			if _, err := s.writer.ExecContext(ctx, "INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)", key, value); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Write(ctx, bump); err == nil {
+				t.Errorf("advanced invalid or exhausted %s=%q", key, value)
+			}
+			var got string
+			if err := s.reader.QueryRowContext(ctx, "SELECT value FROM meta WHERE key=?", key).Scan(&got); err != nil || got != value {
+				t.Errorf("%s changed from %q to %q: %v", key, value, got, err)
+			}
+		}
+	}
+	if _, err := s.writer.ExecContext(ctx, "DELETE FROM meta WHERE key='generation'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(ctx, func(tx *sql.Tx) error { return BumpGeneration(ctx, tx) }); err == nil {
+		t.Error("acknowledged a policy change without a generation")
+	}
+}
+
+func TestResumeAfterCreatingMigrationLedger(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "interrupted.db")
+	db, err := sql.Open(driverName, fileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, createMigrationLedger); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := Verify(ctx, path); err != nil {
+		t.Fatal(err)
 	}
 }

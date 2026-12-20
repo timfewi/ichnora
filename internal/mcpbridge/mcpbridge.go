@@ -150,6 +150,19 @@ func evidenceSchema() *jsonschema.Schema {
 // Server builds the MCP server.
 func Server(version string, client server.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ichnora", Version: version}, &mcp.ServerOptions{Instructions: Instructions})
+	// Check the original arguments before schema defaults and typed
+	// decoding can discard a duplicate dependency or revision.
+	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && call.Params != nil && call.Params.Arguments != nil &&
+				!contract.UnambiguousObject(call.Params.Arguments) {
+				result := &mcp.CallToolResult{}
+				result.SetError(contract.Errf(contract.CodeInvalid, "arguments must be a UTF-8 JSON object with unique fields"))
+				return result, nil
+			}
+			return next(ctx, method, req)
+		}
+	})
 	call := func(ctx context.Context, op string, req any) (*mcp.CallToolResult, any, error) {
 		out, perr := client.Call(ctx, op, req)
 		res := &mcp.CallToolResult{IsError: perr != nil}

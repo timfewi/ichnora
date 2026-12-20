@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.14.1";
+      version = "0.16.0";
     in
     {
       packages = forAllSystems (
@@ -37,6 +37,13 @@
         {
           inherit ichnora;
           default = ichnora;
+          portable = pkgs.pkgsStatic.callPackage ./nix/package.nix {
+            # Run the same native Go toolchain and link CGo against musl.
+            buildGoModule = pkgs.pkgsStatic.buildGo126Module.override { go = pkgs.go_1_26; };
+            inherit version;
+            src = self;
+            portable = true;
+          };
         }
       );
 
@@ -50,6 +57,7 @@
         {
           # Building it runs `go test` against the linked Nix SQLite.
           package = self.packages.${system}.ichnora;
+          inherit (self.packages.${system}) portable;
           opencode-recall =
             let
               pkgs = nixpkgs.legacyPackages.${system};

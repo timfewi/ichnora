@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
+
 	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/store"
@@ -65,6 +67,109 @@ func TestCandidateExaminationLimitFailsExplicitlyAfterSQLFilters(t *testing.T) {
 	})
 	if err != nil || visited != 1 {
 		t.Fatalf("SQL filter did not narrow before examination limit: visited=%d err=%v", visited, err)
+	}
+}
+
+func TestEnrollmentResultsUseTheWriteTransaction(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "code", "project")
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(t.Context(), filepath.Join(root, "state.db"), store.Options{Readers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := New(st, config.Config{WorkspaceRoots: []string{filepath.Dir(project)}}, make([]byte, 32), slog.Default())
+	caller := Caller{Roles: map[contract.Role]bool{contract.RoleAdmin: true}}
+	req := contract.AdminRequest{Path: project}
+	initial, err := c.Enroll(t.Context(), caller, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A post-commit read would block and report a failure for an already
+	// committed policy change while the only reader is occupied.
+	reader, err := st.Read().Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p, err := c.Withdraw(ctx, caller, contract.AdminRequest{Project: initial.ID})
+	if err != nil || p.Enrolled || p.ID != initial.ID || len(p.Roots) != 1 {
+		t.Fatalf("withdraw: %+v, %v", p, err)
+	}
+	if _, err := c.Withdraw(ctx, caller, contract.AdminRequest{Project: initial.ID}); err != nil {
+		t.Fatal(err)
+	}
+	p, err = c.Enroll(ctx, caller, req)
+	if err != nil || !p.Enrolled || p.ID != initial.ID || len(p.Roots) != 1 || p.Roots[0] != initial.Roots[0] {
+		t.Fatalf("re-enroll: %+v, %v", p, err)
+	}
+	if _, err := c.Enroll(ctx, caller, req); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Generation(ctx, reader); err != nil || got != 3 {
+		t.Fatalf("only three changes should invalidate cursors, got %d: %v", got, err)
+	}
+}
+
+func TestStatusReadsOneGeneration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	project := filepath.Join(root, "code", "project")
+	if err := os.MkdirAll(filepath.Join(project, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(ctx, filepath.Join(root, "status.db"), store.Options{Readers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO projects(id,name,created_at) VALUES ('p','example','');
+			INSERT INTO claims(id,project_id,kind,title,body,asserted,status,origin,lineage,created_at)
+				VALUES ('c','p','note','fixture','','observed','observed','{}','source','');
+			INSERT INTO roots(path,project_id,worktree_id,kind,added_at) VALUES (?,'p','w','primary','')`, project)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Commit a dispute during the version lookup, without racing a sleep
+	// against the status queries. Each committed generation has one claim.
+	conn, err := st.Read().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := false
+	err = conn.Raw(func(raw any) error {
+		return raw.(*sqlite3.SQLiteConn).RegisterFunc("sqlite_version", func() (string, error) {
+			changed = true
+			return "test", st.Write(ctx, func(tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, "UPDATE claims SET status='disputed' WHERE id='c'"); err != nil {
+					return err
+				}
+				return store.BumpGeneration(ctx, tx)
+			})
+		}, false)
+	})
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(st, config.Config{WorkspaceRoots: []string{filepath.Dir(project)}}, make([]byte, 32), slog.Default())
+	caller := Caller{Cwd: project, Roles: map[contract.Role]bool{contract.RoleReader: true}}
+	status, _, err := c.Status(ctx, caller, contract.StatusRequest{Detail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := status.Service["generation"].(int64)
+	if !changed || status.Counts["claims_active"] != 1-int(generation) || status.Counts["claims_disputed"] != int(generation) {
+		t.Fatalf("mixed generations: %d, counts %+v", generation, status.Counts)
 	}
 }
 

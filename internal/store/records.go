@@ -72,7 +72,7 @@ func verifyRecords(ctx context.Context, db schemaReader) error {
 					return err
 				}
 			}
-			_, err := contract.DecodeRef(role, kind, key, detail)
+			_, err := contract.DecodeRef(role, kind, key, detail, root)
 			return err
 		}},
 		{`SELECT alternatives,consequences,coalesce(valid_from,''),coalesce(expires_at,''),coalesce(review_due_at,'') FROM claims`, func(rows *sql.Rows) error {

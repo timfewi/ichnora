@@ -75,6 +75,12 @@ func TestReadOnlyPrototype(t *testing.T) {
 			Service map[string]any
 		}
 		r.into(t, &status)
+		if status.Service["version"] != contract.ReleaseVersion {
+			t.Fatalf("unexpected service version: %v", status.Service["version"])
+		}
+		if schema, ok := status.Service["schema"].(float64); !ok || schema < 9 {
+			t.Fatalf("service lacks measured root migration: %v", status.Service["schema"])
+		}
 		if status.Scope != (contract.ScopeInfo{Project: "alpha", ProjectID: alphaID, Worktree: worktree}) || status.Service["sqlite"] == "" || status.Service["sqlite"] == nil {
 			t.Fatalf("unexpected scope or SQLite status: %s", r.Raw)
 		}

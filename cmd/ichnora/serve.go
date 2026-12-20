@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 package main
 
 import (
@@ -100,7 +102,7 @@ func serve(configPath string, stderr io.Writer) int {
 
 // runService owns the state lock, database and sockets until ctx ends.
 // ready, if set, is closed once both sockets accept connections.
-func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready chan<- struct{}) error {
+func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready chan<- struct{}) (result error) {
 	prototype := cfg.ReadOnlyWorktree != ""
 	if runtime.GOOS == "darwin" && !prototype {
 		return errors.New("macOS requires read_only_worktree in the service configuration")
@@ -129,12 +131,11 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	if err != nil {
 		return fmt.Errorf("database unavailable: %w", err)
 	}
-	defer st.Close()
+	defer func() { result = errors.Join(result, st.Close()) }()
 	secret, err := core.LoadSecret(cfg.StateDir)
 	if err != nil {
 		return errors.New("state secret unavailable")
 	}
-	core.Version = version
 	c := core.New(st, cfg, secret, log)
 	defer c.CloseWrappers()
 	cleanup := func() {
@@ -146,7 +147,6 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 			log.Info("removed missing projects", "count", removed)
 		}
 	}
-	cleanup()
 	srv := server.New(c, log)
 	errs := make(chan error, 2)
 	agent, err := server.Listen(cfg.AgentSocket, prototype)
@@ -159,17 +159,18 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 		return fmt.Errorf("admin socket unavailable: %w", err)
 	}
 	defer admin.Close()
+	cleanup()
 	go func() { errs <- srv.Serve(agent, agentRoles, binding, prototype) }()
 	go func() {
 		roles := []contract.Role{contract.RoleReader, contract.RoleCapture, contract.RoleAdmin}
 		errs <- srv.Serve(admin, roles, nil, prototype)
 	}()
-	log.Info("serving", "version", version, "contract", contract.Version, "sqlite", st.SQLiteVersion(ctx),
+	log.Info("serving", "version", contract.ReleaseVersion, "contract", contract.Version, "sqlite", st.SQLiteVersion(ctx),
 		"agent_socket", cfg.AgentSocket, "admin_socket", cfg.AdminSocket)
 	if ready != nil {
 		close(ready)
 	}
-	var result error
+	remaining := 2
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 loop:
@@ -179,13 +180,18 @@ loop:
 			break loop
 		case err := <-errs:
 			result = err
+			remaining--
 			break loop
 		case <-ticker.C:
 			cleanup()
 		}
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Allow bounded long polls and writes to finish before forced closure.
+	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	srv.Shutdown(shutdown)
+	result = errors.Join(result, srv.Shutdown(shutdown))
+	for range remaining {
+		result = errors.Join(result, <-errs)
+	}
 	return result
 }

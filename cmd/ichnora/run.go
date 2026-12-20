@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 package main
 
 import (
@@ -37,7 +39,7 @@ func (b *reportBuffer) report(profile string) *contract.CheckReport {
 		Mode    string
 		contract.CheckReport
 	}
-	if b.buf.Len() > reportLimit || json.Unmarshal(b.buf.Bytes(), &data) != nil ||
+	if b.buf.Len() > reportLimit || !contract.UnambiguousObject(b.buf.Bytes()) || json.Unmarshal(b.buf.Bytes(), &data) != nil ||
 		data.Version != 1 || data.Mode != "" && data.Mode != "summary" ||
 		profile != "" && data.Profile != "" && data.Profile != profile || !data.Valid() {
 		return &contract.CheckReport{Status: "unavailable"}

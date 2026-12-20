@@ -316,6 +316,13 @@ func TestExecutionManifest(t *testing.T) {
 	if j.Applicability != "unknown" || j.Reason != "input_denied" || strings.Contains(e.must(e.alpha, "", "jobs", "--id", j.ID).Raw, "outside") {
 		t.Fatal(j)
 	}
+	writeFile(t, path, `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["missing"],"input_paths":["parser/"]}]}`)
+	if r := e.cli(e.alpha, "", "run", "ambiguous", "--", bin, "fast"); r.Code != 0 {
+		t.Fatal(r)
+	}
+	if got := jobs(t, e, "ambiguous").Jobs[0]; got.Applicability != "unknown" || got.Reason != "manifest_invalid" {
+		t.Fatal(got)
+	}
 	verify := func(name string, paths []string) contract.Job {
 		t.Helper()
 		raw, err := json.Marshal(paths)
@@ -601,6 +608,7 @@ func TestExecutionReportEvidence(t *testing.T) {
 		{"empty", `{"version":1,"profile":"fast","status":"passed","checks":[]}`, "unknown", "report_conflict"},
 		{"nonzero", `{"version":1,"profile":"fast","status":"passed","checks":[{"name":"unit","status":"passed","returncode":1}]}`, "unknown", "report_conflict"},
 		{"mixed", `{"version":1,"profile":"fast","status":"passed","checks":[{"name":"unit","status":"failed"}]}`, "unknown", "report_conflict"},
+		{"ambiguous", `{"version":1,"profile":"fast","status":"passed","checks":[{"name":"unit","status":"failed","status":"passed"}]}`, "unknown", "report_unavailable"},
 		{"partial", `{"version":1`, "unknown", "report_unavailable"},
 		{"foreign", `{"version":1,"profile":"full","status":"passed","checks":[]}`, "unknown", "report_unavailable"},
 	} {

@@ -130,8 +130,8 @@ Pinned production modules
    https://go.googlesource.com/oauth2/+/refs/tags/v0.35.0
 8. golang.org/x/sync v0.20.0
    https://go.googlesource.com/sync/+/refs/tags/v0.20.0
-9. golang.org/x/sys v0.41.0
-   https://go.googlesource.com/sys/+/refs/tags/v0.41.0
+9. golang.org/x/sys v0.44.0
+   https://go.googlesource.com/sys/+/refs/tags/v0.44.0
 10. golang.org/x/time v0.15.0
     https://go.googlesource.com/time/+/refs/tags/v0.15.0
 
@@ -167,15 +167,15 @@ and fiat-crypto-derived cryptographic code. Source locations are identified
 with each notice. Their presence does not imply that every function or every
 architecture variant in Go is linked into each ichnora binary.
 
-SQLite (separate system library)
---------------------------------
+SQLite
+------
 
 https://www.sqlite.org/copyright.html
 
-The Nix package builds go-sqlite3 with the libsqlite3 tag and links against
-Nix's separately packaged SQLite, rather than compiling the driver's bundled
-SQLite amalgamation. SQLite's core is in the public domain, not under the
-project's Apache license or the driver's MIT license. Its traditional source
+Both Linux packages build go-sqlite3 with the libsqlite3 tag and link
+against the SQLite from the pinned Nix inputs. The default package uses
+a shared library. The portable package links SQLite statically.
+SQLite's core is in the public domain. Its traditional source
 notice, retained here from the driver's bundled sqlite3-binding.c, reads:
 
 The author disclaims copyright to this source code.  In place of
@@ -189,12 +189,25 @@ The bundled amalgamation's version is not a claim about the separately linked
 SQLite version. System-library packaging and any additional components of a
 redistributed Nix closure remain outside the scope of this source bundle.
 
+Portable Linux package
+----------------------
+
+The portable output adds runtime notices from its pinned build inputs under
+share/doc/ichnora/LICENSES. Keep these files with the portable executable.
+
+  musl 1.2.6                musl-COPYRIGHT.txt
+  GCC runtime 16.2.0        GCC-COPYING3.txt and GCC-COPYING.RUNTIME.txt
+  zlib 1.4                  zlib-LICENSE.txt (SQLite build input)
+
+The GCC runtime includes code copyright Free Software Foundation, Inc.
+The package retains the GCC Runtime Library Exception with the GPL text.
+
 Provenance and maintenance
 --------------------------
 
 The module license files were copied unchanged from LICENSE in the exact
 module versions listed above, using the local Go module cache. The shared
-Go license and patent files were copied from golang.org/x/sys v0.41.0; the
+Go license and patent files were copied from golang.org/x/sys v0.44.0; the
 other listed module copies carry the same text. Supplemental Go source
 notices and the reflect/deepequal.go attribution were taken from the locally
 installed Go 1.26.7 source tree.

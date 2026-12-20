@@ -34,6 +34,24 @@ ichnora serve --config /home/alice/.config/ichnora/config.json
 Keep the service running. See [configuration fields](../internal/config/config.go)
 for optional tools, environment descriptors and [limits](contract.md#limits).
 
+### Optional evidence tools
+
+The standalone example runs with all adapters disabled. `ichnora status`
+reports availability in `result.evidence_tools`. A missing executable or
+an incomplete AST configuration also produces a gap. To enable a tool, set its
+absolute path under `tools` in the configuration and restart the service.
+
+| Setting                    | Optional capability                                | Behavior without it                       |
+| -------------------------- | -------------------------------------------------- | ----------------------------------------- |
+| `tabula`                   | Recheck a referenced source-map section            | Bound Tabula dependencies are unknown     |
+| `agent_evidence`           | Fetch digest-guarded file excerpts                 | Ichnora still compares file digests       |
+| `ast_index` and `ast_root` | Report AST index freshness for the configured root | AST dependencies still compare file bytes |
+
+For ordinary file, JSON field and Git revision checks the service uses its
+own readers. `ichnora run` executes the command you supply. Install
+`project-check` only if you want to run that command. Its structured output
+and manifest hints are [optional](executions.md#project-check).
+
 ## Optional NixOS module
 
 Add the source flake to your system flake's `inputs`:
@@ -72,7 +90,11 @@ config path is `--config`, then `ICHNORA_CONFIG`, then
 `$XDG_CONFIG_HOME/ichnora/config.json` (or `~/.config/ichnora/config.json`). With
 no configured sockets, defaults are `$XDG_RUNTIME_DIR/ichnora/{agent,admin}.sock`;
 if that variable is unset, both socket paths must be configured explicitly.
-A missing config file yields defaults and no permitted roots.
+An absent default config file yields defaults and no permitted roots.
+A path selected by `--config` or `ICHNORA_CONFIG` must exist when used.
+The CLI rejects explicitly empty config and socket path flags.
+Restore always requires an existing configuration. Use distinct socket
+paths and a UTF-8 JSON object with unique fields.
 
 The NixOS module defaults to `/run/ichnora/{agent,admin}.sock`.
 Clear stale socket variables when switching services.
@@ -90,6 +112,10 @@ Use `ichnora discover` for inventory and `ichnora enroll PATH` for manual mappin
 - Share only a reviewed statement and metadata with a consenting project.
   Use `ichnora share CLAIM_ID --to PROJECT_ID` and `ichnora revoke SHARE_ID`.
   [Sharing policy](../AGENTS.md#curated-cross-project-sharing-pilot) applies.
+  When revoking older shares, check the response for `remaining_grant_id`.
+  Earlier releases could issue multiple grants for the same claim and
+  recipient. To remove all access, repeat `ichnora revoke` with each remaining
+  ID until none is reported.
 
 ## Register clients
 
@@ -105,8 +131,21 @@ processes with the service UID.
 
 ## macOS read-only prototype
 
-Build with native Go, Clang, CGo and SQLite with FTS5 using `-tags libsqlite3`.
-Run `TestReadOnlyPrototype` on macOS before use. Set `read_only_worktree` to
+Use native Go as specified in [go.mod](../go.mod), Clang and SQLite with
+FTS5. With the Xcode command line tools and Homebrew installed, run
+
+```sh
+brew install sqlite
+sqlite_prefix=$(brew --prefix sqlite)
+export CC=clang CGO_ENABLED=1
+export CGO_CFLAGS="-I$sqlite_prefix/include"
+export CGO_LDFLAGS="-L$sqlite_prefix/lib -Wl,-rpath,$sqlite_prefix/lib"
+go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
+./ichnora version
+go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1
+```
+
+Keep the linked SQLite library available. Set `read_only_worktree` to
 one existing checkout under a workspace root. Use short private socket paths
 and disable external tools and automatic pruning. Enroll the bound worktree
 manually. Agent reads require a matching peer directory. Restart the service
@@ -218,7 +257,9 @@ can leave deleted bytes after logical deletion commits.
 Leave `prune_missing_projects` off unless missing checkouts should delete their
 memory. When enabled the service checks at startup and every minute. It removes
 an active project when all registered roots are absent under available canonical
-workspaces. Moving a project can trigger deletion.
+workspaces. Moving a project can trigger deletion. Before upgrading with
+pruning enabled, review missing roots. Version 0.16.0 also checks inventories
+with 256 or more projects. An inventory over the socket limit stops pruning.
 
 ## Backup and restore
 
@@ -234,6 +275,15 @@ Before an upgrade, retain the old binary and matching backup. Rehearse restore
 in a separate state directory with private sockets. Older binaries reject
 new schemas. Only legacy snapshots through schema 3 can omit the manifest.
 Never copy the live database as a backup.
+
+Ichnora 0.16.0 upgrades the database to schema 9 at startup. It records
+which new file digests were measured during capture. It preserves historical
+references without upgrading a supplied digest to a measurement. An older
+binary cannot reopen the upgraded database. For rollback, use the matching
+pre-upgrade backup and binary. Startup rejects inconsistent migration history,
+schema definitions, evidence format markers, generation counters or restore
+epochs. Preserve the affected state
+and recover from a verified backup.
 
 Stop the service first. On NixOS run `sudo systemctl stop ichnora` and find
 the config path in `systemctl cat ichnora`. Restore as the service user.

@@ -469,7 +469,7 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		f := ev.file(ev.roots[t.Worktree], p.Path)
 		state := "unchanged since the task referenced it"
 		switch {
-		case f.reason != "":
+		case f.err != nil:
 			state = "unavailable"
 		case f.digest != p.SHA256:
 			state = "changed since the task referenced it; read it before acting"

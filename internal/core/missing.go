@@ -59,9 +59,6 @@ func (c *Core) PruneMissingProjects(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if len(projects) >= 256 {
-		return 0, contract.Errf(contract.CodeInvalid, "project cleanup requires a complete inventory")
-	}
 	removed := 0
 	for _, project := range projects {
 		if !project.Enrolled || !c.missingRoots(project.Roots) {

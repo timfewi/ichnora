@@ -22,7 +22,7 @@ type Client struct {
 	Timeout time.Duration
 }
 
-const maxResponse = 2 << 20
+const maxResponse = contract.MaxSocketResponse
 
 // Call sends one operation and returns the raw, already bounded response.
 func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract.Error) {
@@ -55,7 +55,9 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 	if c.Role != "" {
 		httpReq.Header.Set(RoleHeader, c.Role)
 	}
-	resp, err := (&http.Client{Transport: transport}).Do(httpReq)
+	// A socket request has exactly one destination. Following a redirect
+	// could submit the same mutation a second time.
+	resp, err := transport.RoundTrip(httpReq)
 	if err != nil {
 		var transportErr *net.OpError
 		if errors.As(err, &transportErr) && transportErr.Op == "dial" {
@@ -66,19 +68,35 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 		return nil, contract.Errf(contract.CodeUnavailable, "no service response. The outcome is unknown")
 	}
 	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, contract.Errf(contract.CodeUnavailable, "incomplete service response. The outcome is unknown")
 	}
-	var env contract.Response
-	if json.Unmarshal(out, &env) != nil {
-		return nil, contract.Errf(contract.CodeInternal, "invalid service response. The outcome is unknown")
+	invalid := contract.Errf(contract.CodeInternal, "invalid service response. The outcome is unknown")
+	var env struct {
+		Contract string          `json:"contract"`
+		OK       *bool           `json:"ok"`
+		Op       string          `json:"op"`
+		Result   json.RawMessage `json:"result"`
+		Error    *contract.Error `json:"error"`
 	}
-	if !env.OK {
-		if env.Error == nil {
-			env.Error = contract.Errf(contract.CodeInternal, "unknown service error")
+	if len(out) > maxResponse || !contract.UnambiguousObject(out) || json.Unmarshal(out, &env) != nil ||
+		env.OK == nil || env.Contract != contract.Version || env.Op != op {
+		return nil, invalid
+	}
+	if !*env.OK {
+		if env.Error == nil || env.Error.Code == "" || env.Error.Message == "" || len(env.Result) != 0 {
+			return nil, invalid
 		}
 		return out, env.Error
+	}
+	// Projects returns an array. All other operations return objects.
+	shape := byte('{')
+	if op == "projects" {
+		shape = '['
+	}
+	if resp.StatusCode != http.StatusOK || env.Error != nil || len(env.Result) == 0 || env.Result[0] != shape {
+		return nil, invalid
 	}
 	return out, nil
 }

@@ -158,7 +158,9 @@ func (e *testEnv) start() {
 func (e *testEnv) stop() {
 	if e.cancel != nil {
 		e.cancel()
-		<-e.done
+		if err := <-e.done; err != nil {
+			e.t.Errorf("service shutdown: %v", err)
+		}
 		e.cancel = nil
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,7 +63,7 @@ func parseTime(field, s string) (string, error) {
 }
 
 // prepare validates a claim and resolves file digests outside any transaction.
-func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (preparedClaim, error) {
+func (c *Core) prepare(s Scope, in contract.ClaimInput, cache *sourceCache) (preparedClaim, error) {
 	p := preparedClaim{in: in}
 	if !claimKinds[in.Kind] {
 		return p, contract.Errf(contract.CodeInvalid, "kind must be observation, decision, summary or note")
@@ -123,14 +124,14 @@ func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (
 		return p, err
 	}
 	for _, r := range in.Support {
-		pr, err := c.prepareRef(s, "support", r, fields)
+		pr, err := c.prepareRef(s, "support", r, cache)
 		if err != nil {
 			return p, err
 		}
 		p.refs = append(p.refs, pr)
 	}
 	for _, r := range in.Depends {
-		pr, err := c.prepareRef(s, "depends", r, fields)
+		pr, err := c.prepareRef(s, "depends", r, cache)
 		if err != nil {
 			return p, err
 		}
@@ -139,10 +140,28 @@ func (c *Core) prepare(s Scope, in contract.ClaimInput, fields *documentCache) (
 	for _, id := range in.DerivedFrom {
 		p.refs = append(p.refs, preparedRef{role: "support", kind: "claim", ref: id, detail: contract.Ref{Kind: "claim", Ref: id}, state: "ok"})
 	}
+	// The SQLite key omits details such as a section's fingerprint.
+	// Collapse identical inputs only. Conflicting inputs must fail the batch
+	// regardless of their order, before a write or receipt can be committed.
+	type key struct{ role, kind, ref string }
+	seen := make(map[key]int, len(p.refs))
+	unique := p.refs[:0]
+	for _, r := range p.refs {
+		k := key{r.role, r.kind, r.ref}
+		if i, ok := seen[k]; ok {
+			if unique[i] != r {
+				return p, contract.Errf(contract.CodeInvalid, "conflicting %s references for %s", r.kind, r.role)
+			}
+			continue
+		}
+		seen[k] = len(unique)
+		unique = append(unique, r)
+	}
+	p.refs = unique
 	return p, nil
 }
 
-func (c *Core) prepareRef(s Scope, role string, r contract.Ref, fields *documentCache) (preparedRef, error) {
+func (c *Core) prepareRef(s Scope, role string, r contract.Ref, cache *sourceCache) (preparedRef, error) {
 	pr := preparedRef{role: role, kind: r.Kind, detail: r, state: "ok"}
 	for _, f := range []string{r.Ref, r.Path, r.Locator, r.Value, r.Card, r.Section, r.Symbol, r.Snapshot} {
 		if len(f) > 512 {
@@ -162,30 +181,25 @@ func (c *Core) prepareRef(s Scope, role string, r contract.Ref, fields *document
 		}
 		pr.ref = r.Ref
 	case r.Kind == "json_field":
-		return c.prepareField(s.Root, role, r, fields)
+		return c.prepareField(s.Root, role, r, cache)
 	case r.Kind == "file" || r.Kind == "ast":
-		file, err := c.pol.OpenSource(s.Root, r.Path)
-		if err != nil {
-			return pr, err
+		f := cache.file(c, s.Root, r.Path)
+		if f.err != nil {
+			return pr, f.err
 		}
-		cur, err := digestFile(file)
-		if err != nil {
-			return pr, contract.Errf(contract.CodeInvalid, "file cannot be digested")
+		if r.SHA256 != "" && r.SHA256 != f.digest {
+			return pr, contract.Errf(contract.CodeInvalid, "file digest differs from the observed file")
 		}
-		if r.SHA256 == "" {
-			pr.detail.SHA256 = cur
-		} else if r.SHA256 != cur && role == "depends" {
-			return pr, contract.Errf(contract.CodeInvalid, "dependency digest differs from the current file; capture the observed digest")
-		}
+		pr.detail.SHA256 = f.digest
 		pr.ref = r.Path
 		if r.Kind == "ast" && r.Symbol != "" {
 			pr.ref = r.Path + "#" + r.Symbol
 		}
-		pr.root = r.Kind + ":" + r.Path + "@" + pr.detail.SHA256
+		pr.root = measuredRoot(f.resolved, f.digest)
 	case role == "depends" && r.Kind == "revision":
 		v := r.Value
 		if v == "" || v == "current" {
-			head, err := gitHead(s.Root)
+			head, err := c.pol.GitHead(s.Root)
 			if err != nil {
 				return pr, contract.Errf(contract.CodeInvalid, "current revision is unavailable")
 			}
@@ -378,7 +392,7 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 			return err
 		}
 		pr.detail = contract.Ref{Kind: "attempt", Ref: pr.ref, Path: path, SHA256: digest}
-		pr.root = "file:" + path + "@" + digest
+		pr.root = measuredRoot(path, digest)
 		return nil
 	case "event":
 		if err := tx.QueryRowContext(ctx, `SELECT project_id, session_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &session, &flags, &invalid); err != nil {
@@ -473,10 +487,10 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 	plan := writePlan{op: "capture", key: req.RequestID, request: req}
 	prepared := make([]preparedClaim, len(req.Claims))
 	plan.prepare = func() error {
-		var fields documentCache
+		var cache sourceCache
 		for i, in := range req.Claims {
 			var err error
-			if prepared[i], err = c.prepare(s, in, &fields); err != nil {
+			if prepared[i], err = c.prepare(s, in, &cache); err != nil {
 				return err
 			}
 		}
@@ -528,7 +542,7 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 				if err := bindRef(ctx, tx, s, pr); err != nil {
 					return err
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO refs (claim_id, role, kind, ref, detail, root, state, lost_reason)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO refs (claim_id, role, kind, ref, detail, root, state, lost_reason)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, pr.role, pr.kind, pr.ref, mustJSON(pr.detail), pr.root, pr.state, pr.lost); err != nil {
 					return err
 				}
@@ -627,6 +641,20 @@ func nonNil(s []string) []string {
 	return s
 }
 
+// A measured root records the resolved source and the actual bytes at
+// capture. Older file: and ast: roots could carry a caller-supplied digest.
+func measuredRoot(path, digest string) string {
+	return contract.MeasuredPrefix + filepath.Clean(path) + "@" + digest
+}
+
+type supportGraph struct {
+	project string
+	memo    map[string][]string
+	// Evidence counts independently confirmed observations. Other reads
+	// keep all visible provenance and evaluate applicability separately.
+	observations *evaluator
+}
+
 // supportRoots returns the independent support roots of a claim. Summaries
 // inherit their active sources' roots, so repetition never adds corroboration.
 // A top-level claim is still evaluated for history and status recomputation;
@@ -638,33 +666,37 @@ func supportRoots(ctx context.Context, q querier, id string, depth int, memo map
 // Scoped reads and recomputation count only visible premises. An empty
 // project is reserved for inspecting the underlying provenance graph.
 func claimSupportRoots(ctx context.Context, q querier, project, id string, depth int, memo map[string][]string) ([]string, error) {
+	return supportGraph{project: project, memo: memo}.roots(ctx, q, id, depth)
+}
+
+func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int) ([]string, error) {
 	if depth > 8 {
 		return nil, nil
 	}
 	// A request may reuse this memo across claims and their shared ancestors.
 	key := id + ":" + strconv.Itoa(depth)
-	if r, ok := memo[key]; ok {
+	if r, ok := g.memo[key]; ok {
 		return r, nil
 	}
-	query := `SELECT c.project_id,c.kind, c.status, c.created_at FROM claims c WHERE c.id = ?`
+	query := `SELECT c.project_id,c.kind,c.status,c.created_at,coalesce(c.worktree_id,'') FROM claims c WHERE c.id = ?`
 	args := []any{id}
-	if project != "" && depth > 0 {
+	if g.project != "" && depth > 0 {
 		query += ` AND ` + visibleClaimSQL
-		args = append(args, project, project)
+		args = append(args, g.project, g.project)
 	}
-	var owner, kind, status, created string
-	if err := q.QueryRowContext(ctx, query, args...).Scan(&owner, &kind, &status, &created); err != nil {
+	var owner, kind, status, created, worktree string
+	if err := q.QueryRowContext(ctx, query, args...).Scan(&owner, &kind, &status, &created, &worktree); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			memo[key] = nil
+			g.memo[key] = nil
 			return nil, nil
 		}
 		return nil, err
 	}
 	if depth > 0 && !active(status) {
-		memo[key] = nil
+		g.memo[key] = nil
 		return nil, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT kind, ref, root, state FROM refs WHERE claim_id = ? AND role = 'support'`, id)
+	rows, err := q.QueryContext(ctx, `SELECT kind, ref, root, state, detail FROM refs WHERE claim_id = ? AND role = 'support'`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -672,12 +704,20 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 	for rows.Next() {
 		var r refRow
 		r.Role = "support"
-		if err := rows.Scan(&r.Kind, &r.Ref, &r.Root, &r.State); err != nil {
+		var detail string
+		if err := rows.Scan(&r.Kind, &r.Ref, &r.Root, &r.State, &detail); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		if project != "" && project != owner && privateSupport(r.Kind) {
+		if g.project != "" && g.project != owner && privateSupport(r.Kind) {
 			continue
+		}
+		if r.State == "ok" && (r.Kind == "file" || r.Kind == "ast" || r.Kind == "json_field" || r.Kind == "attempt") {
+			r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail, r.Root)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
 		}
 		refs = append(refs, r)
 	}
@@ -686,10 +726,26 @@ func claimSupportRoots(ctx context.Context, q querier, project, id string, depth
 		return nil, err
 	}
 	rows.Close()
-	return rootsFromRefs(ctx, q, project, id, kind, created, refs, depth, memo)
+	return g.fromRefs(ctx, q, id, kind, created, worktree, refs, depth)
 }
 
-func rootsFromRefs(ctx context.Context, q querier, project, id, kind, created string, refs []refRow, depth int, memo map[string][]string) ([]string, error) {
+// Provenance keeps distinct source paths. Observation counts collapse
+// identical bytes across copies, aliases, AST, JSON and SIM references.
+func (g supportGraph) artifactRoot(worktree string, r refRow) string {
+	measured := strings.HasPrefix(r.Root, contract.MeasuredPrefix)
+	if g.observations == nil {
+		if measured {
+			return r.Root
+		}
+		return measuredRoot(r.Detail.Path, r.Detail.SHA256)
+	}
+	if g.observations.unconfirmedLegacySupport(worktree, r) {
+		return ""
+	}
+	return contract.MeasuredPrefix + r.Detail.SHA256
+}
+
+func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind, created, worktree string, refs []refRow, depth int) ([]string, error) {
 	set := map[string]bool{}
 	if kind == "decision" {
 		// A recorded decision is its own observation of having been decided.
@@ -700,7 +756,7 @@ func rootsFromRefs(ctx context.Context, q querier, project, id, kind, created st
 			continue
 		}
 		if r.Kind == "claim" {
-			sub, err := claimSupportRoots(ctx, q, project, r.Ref, depth+1, memo)
+			sub, err := g.roots(ctx, q, r.Ref, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -708,6 +764,10 @@ func rootsFromRefs(ctx context.Context, q querier, project, id, kind, created st
 				set[s] = true
 			}
 			continue
+		}
+		switch r.Kind {
+		case "file", "ast", "json_field", "attempt":
+			r.Root = g.artifactRoot(worktree, r)
 		}
 		if r.Root != "" {
 			if r.Kind == "turn" && strings.HasPrefix(r.Root, "[") {
@@ -751,7 +811,7 @@ func rootsFromRefs(ctx context.Context, q querier, project, id, kind, created st
 		out = append(out, s)
 	}
 	sort.Strings(out)
-	memo[id+":"+strconv.Itoa(depth)] = out
+	g.memo[id+":"+strconv.Itoa(depth)] = out
 	return out, nil
 }
 

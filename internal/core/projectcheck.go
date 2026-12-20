@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
@@ -80,7 +79,7 @@ func (b *board) projectInputs(j *contract.Job) string {
 			Paths    []string `json:"input_paths"`
 		}
 	}
-	if !utf8.Valid(data) || json.Unmarshal(data, &manifest) != nil || manifest.Version < 2 || manifest.Version > 3 {
+	if !contract.UnambiguousObject(data) || json.Unmarshal(data, &manifest) != nil || manifest.Version < 2 || manifest.Version > 3 {
 		return "manifest_invalid"
 	}
 	automatic := b.automaticInputs()

@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 // Command ichnora is the single executable: service, CLI and MCP bridge.
 package main
 
@@ -19,8 +21,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-var version = "dev"
 
 const stdinJSONLimit = 1 << 20
 
@@ -72,9 +72,21 @@ type common struct {
 }
 
 func (c *common) register(fs *flag.FlagSet) {
-	fs.StringVar(&c.socket, "socket", os.Getenv("ICHNORA_SOCKET"), "agent socket")
-	fs.StringVar(&c.adminSocket, "admin-socket", os.Getenv("ICHNORA_ADMIN_SOCKET"), "admin socket")
-	fs.StringVar(&c.config, "config", config.DefaultConfigPath(), "service configuration")
+	// A missing flag allows discovery. An explicitly empty path must never
+	// redirect an operation to the default service or state directory.
+	path := func(dst *string) func(string) error {
+		return func(v string) error {
+			if v == "" {
+				return errors.New("empty path")
+			}
+			*dst = v
+			return nil
+		}
+	}
+	c.socket, c.adminSocket = os.Getenv("ICHNORA_SOCKET"), os.Getenv("ICHNORA_ADMIN_SOCKET")
+	fs.Func("socket", "agent socket", path(&c.socket))
+	fs.Func("admin-socket", "admin socket", path(&c.adminSocket))
+	fs.Func("config", "service configuration", path(&c.config))
 	fs.IntVar(&c.maxBytes, "max-bytes", 0, "response byte budget")
 }
 
@@ -157,7 +169,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch cmd {
 	case "version":
-		fmt.Fprintln(stdout, version, contract.Version)
+		fmt.Fprintln(stdout, contract.ReleaseVersion, contract.Version)
 		return 0
 	case "--instructions":
 		fmt.Fprintln(stdout, mcpbridge.Instructions)
@@ -166,7 +178,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "serve":
-		if _, ok := parse(); !ok {
+		if pos, ok := parse(); !ok || len(pos) != 0 {
+			fmt.Fprintln(stderr, "usage: ichnora serve [--config PATH]")
 			return 2
 		}
 		return serve(c.config, stderr)
@@ -434,7 +447,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		cl.Role = role
-		srv := mcpbridge.Server(version, cl)
+		srv := mcpbridge.Server(contract.ReleaseVersion, cl)
 		if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(stderr, "ichnora mcp:", err)
 			return 1

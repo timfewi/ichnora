@@ -1,3 +1,5 @@
+//go:build (linux && !android) || (darwin && !ios)
+
 package main
 
 import (
@@ -18,6 +20,11 @@ import (
 // restore replaces the database with a verified backup while the service is
 // stopped. The previous database is kept beside it, never deleted.
 func restore(configPath, backup string, stdout, stderr io.Writer) int {
+	// Offline replacement needs an existing configuration even at the
+	// default location. Never substitute an implicit state directory.
+	if configPath == "" {
+		configPath = config.DefaultConfigPath()
+	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "ichnora restore:", err)

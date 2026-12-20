@@ -51,6 +51,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if err != nil {
 		return nil, 0, err
 	}
+	ev.fieldResults = make(map[fieldQuery]fieldResult)
 	v, err := ev.effective(db, s, cl, refs, 0)
 	if err != nil {
 		return nil, 0, err
@@ -65,25 +66,24 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	res.ValidFrom, res.ReviewDueAt, res.ExpiresAt = cl.ValidFrom, cl.ReviewDueAt, cl.Expires
 	res.ReviewDue = cl.ReviewDueAt != "" && cl.ReviewDueAt <= ev.now
 	res.DecisionRecord = cl.Kind == "decision"
-	roots, err := claimSupportRoots(ctx, db, s.ProjectID, cl.ID, 0, map[string][]string{})
+	projected, err := projectRefs(ctx, db, s, refs, cl.Project != s.ProjectID)
 	if err != nil {
 		return nil, 0, err
 	}
-	observations := map[string]struct{}{}
+	graph := supportGraph{project: s.ProjectID, memo: map[string][]string{}, observations: ev}
+	roots, err := graph.fromRefs(ctx, db, cl.ID, cl.Kind, cl.Created, cl.Worktree, projected, 0)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Roots are deduplicated across the visible graph. Caller assertions,
+	// including references to Tabula sections, are not measurements.
 	for _, root := range roots {
-		// Decisions, checkpoint notes and caller assertions do not add
-		// independently observed inputs. Derivations reuse their source roots.
-		prefix, key, _ := strings.Cut(root, ":")
+		prefix, _, _ := strings.Cut(root, ":")
 		switch prefix {
-		case "ast":
-			// AST freshness checks the bytes of the same captured file.
-			// An AST, a file digest and an attempt can name one artifact.
-			observations["file:"+key] = struct{}{}
-		case "file", "tabula", "event", "turn", "message":
-			observations[root] = struct{}{}
+		case "measured", "event", "turn", "message":
+			res.Observations++
 		}
 	}
-	res.Observations = len(observations)
 	res.ConflictsWith, err = conflictsOf(ctx, db, s, cl.ID, ev.now)
 	if err != nil {
 		return nil, 0, err
@@ -98,10 +98,6 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	shared := cl.Project != s.ProjectID
 	if shared {
 		res.Gaps = append(res.Gaps, "excerpts withheld: claim shared from another project")
-	}
-	projected, err := projectRefs(ctx, db, s, refs, cl.Project != s.ProjectID)
-	if err != nil {
-		return nil, 0, err
 	}
 	if len(projected) != len(refs) {
 		res.Gaps = append(res.Gaps, "some claim support is unavailable in scope")
@@ -249,11 +245,19 @@ func (c *Core) fileEvidence(ctx context.Context, ev *evaluator, root string, r r
 		return
 	}
 	f := ev.file(root, r.Detail.Path)
+	legacy := r.legacyFileSupport()
 	switch {
-	case f.reason != "":
-		chk.Validation = "missing: " + f.reason
+	case f.err != nil:
+		chk.Validation = "missing: file unavailable: " + r.Detail.Path
 		res.Gaps = append(res.Gaps, "file "+r.Detail.Path+" unavailable")
 		return
+	case legacy && f.digest != r.Detail.SHA256:
+		chk.Outcome, chk.ReasonCode = "unknown", "legacy_digest_unverified"
+		chk.Validation = "current file differs from a digest of unknown origin"
+		res.Gaps = append(res.Gaps, "cannot confirm historical digest for "+r.Detail.Path)
+		return
+	case legacy:
+		chk.Validation = "matches the recorded digest now"
 	case f.digest != r.Detail.SHA256:
 		chk.Validation = "changed since capture"
 		if excerpt {

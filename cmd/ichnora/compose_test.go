@@ -33,7 +33,7 @@ func TestCompositionContractWithStandInTools(t *testing.T) {
 		c.Tools = config.Tools{Tabula: filepath.Join(bin, "tabula"), AgentEvidence: filepath.Join(bin, "agent-evidence")}
 	})
 	e.enroll(e.alpha)
-	writeFile(t, tabulaOut, `{"status":"ok","sections":[{"id":"entry/2-cache-1","section_fingerprint":"f1","freshness":"current"}]}`)
+	writeFile(t, tabulaOut, `{"status":"ok","omitted":[],"unknown_paths":[],"sections":[{"card":".tabula/ENTRY.md","id":"entry/2-cache-1","section_fingerprint":"f1","freshness":"current"}]}`)
 	digest := sha(t, filepath.Join(e.alpha, "parser", "cache.go"))
 	id := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Cache card describes digest keys",
 		Support: []contract.Ref{{Kind: "file", Path: "parser/cache.go", Line: 3}},
@@ -46,7 +46,7 @@ func TestCompositionContractWithStandInTools(t *testing.T) {
 		t.Fatalf("excerpts must be requested with the stored digest guard: %s", r.Raw)
 	}
 	// The heading is renamed: same fingerprint, new section id.
-	writeFile(t, tabulaOut, `{"status":"ok","sections":[{"id":"entry/2-parser-cache-1","section_fingerprint":"f1","freshness":"current"}]}`)
+	writeFile(t, tabulaOut, `{"status":"ok","omitted":[],"unknown_paths":[],"sections":[{"card":".tabula/ENTRY.md","id":"entry/2-parser-cache-1","section_fingerprint":"f1","freshness":"current"}]}`)
 	out := e.search(e.alpha, "cache card")
 	if find(out.Items, id) != nil || out.Omitted.Stale != 1 {
 		t.Fatalf("a renamed Tabula section must not stay current: %+v", out)

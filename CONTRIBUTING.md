@@ -15,8 +15,9 @@ just fmt
 just check
 ```
 
-Every commit raises `version` in `flake.nix`, as described in the
-[project policy](AGENTS.md). Enable the repository hooks once per clone with
+Raise `version` in `flake.nix` and `ReleaseVersion` in
+`internal/contract/contract.go` together for every commit, as described in
+the [project policy](AGENTS.md). Enable the repository hooks once per clone with
 `git config core.hooksPath .githooks`; the `post-commit` hook then reports a
 commit that keeps the version. CI rejects such commits in pull requests.
 

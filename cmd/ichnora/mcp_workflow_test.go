@@ -30,6 +30,9 @@ func stdioClient(t *testing.T, dir string) *mcp.ClientSession {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
+	if info := cs.InitializeResult().ServerInfo; info == nil || info.Version != contract.ReleaseVersion {
+		t.Fatalf("unexpected MCP server identity: %+v", info)
+	}
 	return cs
 }
 

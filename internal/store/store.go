@@ -163,6 +163,10 @@ type migration struct {
 	name    string
 }
 
+// Keep the required version independent of the embedded files. An incomplete
+// source export must never silently build a service with an older schema.
+const requiredSchema = 9
+
 func knownMigrations() ([]migration, error) {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
@@ -178,12 +182,23 @@ func knownMigrations() ([]migration, error) {
 		all = append(all, migration{v, e.Name()})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].version < all[j].version })
+	if len(all) != requiredSchema {
+		return nil, fmt.Errorf("expected %d embedded database migrations, got %d", requiredSchema, len(all))
+	}
+	for i, m := range all {
+		if m.version != i+1 {
+			return nil, fmt.Errorf("expected migration %d, got %q", i+1, m.name)
+		}
+	}
 	return all, nil
 }
 
 func (s *Store) migrate(ctx context.Context) error {
 	all, err := knownMigrations()
 	if err != nil {
+		return err
+	}
+	if err := verifyStartupSchema(ctx, s.writer, all); err != nil {
 		return err
 	}
 	return migrate(ctx, s.writer, all)
@@ -228,10 +243,18 @@ func migrate(ctx context.Context, db *sql.DB, all []migration) error {
 	return nil
 }
 
+// Versions reports both versions on the caller's connection. A read
+// transaction may be using the only available reader in the pool.
+func Versions(ctx context.Context, q schemaReader) (int, string, error) {
+	var v int
+	var linked string
+	err := q.QueryRowContext(ctx, `SELECT coalesce(max(version), 0), sqlite_version() FROM schema_migrations`).Scan(&v, &linked)
+	return v, linked, err
+}
+
 // SchemaVersion returns the highest applied migration.
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
-	var v int
-	err := s.reader.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&v)
+	v, _, err := Versions(ctx, s.reader)
 	return v, err
 }
 
@@ -403,19 +426,38 @@ func (s *Store) Close() error {
 	return err
 }
 
+// SQLite casts invalid text to zero and promotes overflowing sums to REAL.
+// Only increment canonical nonnegative integers that still have a successor.
+const validGeneration = `value = CAST(CAST(value AS INTEGER) AS TEXT) AND CAST(value AS INTEGER) >= 0`
+const canIncrementGeneration = validGeneration + ` AND CAST(value AS INTEGER) < 9223372036854775807`
+
+func checkGenerationUpdate(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("generation missing, invalid or exhausted")
+	}
+	return nil
+}
+
 // BumpGeneration records a policy change (enrollment, sharing, revocation)
 // that can alter any caller's scope.
 func BumpGeneration(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'generation'`)
-	return err
+	return checkGenerationUpdate(tx.ExecContext(ctx, `UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+		WHERE key = 'generation' AND `+canIncrementGeneration))
 }
 
 // BumpProject records a change to one project's records. Cursors of callers
 // without access to that project are unaffected.
 func BumpProject(ctx context.Context, tx *sql.Tx, project string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('generation:' || ?, '1')
-		ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`, project)
-	return err
+	return checkGenerationUpdate(tx.ExecContext(ctx, `INSERT INTO meta (key, value) VALUES ('generation:' || ?, '1')
+		ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
+		WHERE `+canIncrementGeneration, project))
 }
 
 // ProjectGeneration returns a project's change counter (0 if unchanged).

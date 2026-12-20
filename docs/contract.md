@@ -4,7 +4,19 @@ The CLI and stdio MCP bridge use JSON over Unix sockets at `POST /v2/<op>`.
 Check [scope](operations.md#socket-discovery-and-project-scope),
 `status.result.features` and the bridge's tool schemas before using optional
 fields. Retry incomplete status with a larger budget. Omit unused fields.
-Unknown request fields are rejected. Ignore additive response fields.
+Requests must be UTF-8 JSON objects. Unknown and duplicate request fields are
+rejected, including repeated names written with escapes or different casing.
+File paths in verification maps retain their case. Ignore additive response
+fields.
+
+Status reads scope, generation and local counts in one SQLite snapshot.
+It does not evaluate record dependencies. Tool availability and storage
+usage are sampled separately.
+`counts.claims_active` counts observed and inferred records, including claims
+whose applicability is unknown or stale. This replaces the misleading
+`claims_working` counter in 0.16.0. Use `search` and its `totals.working`
+for the evaluated working set of a query. Zero-valued fields within
+`totals` are omitted.
 
 ## Envelope and errors
 
@@ -14,6 +26,12 @@ Unknown request fields are rejected. Ignore additive response fields.
 
 Failures replace `result` with `error` containing `code` and `message`, and
 set `ok` to false. CLI exit codes group service errors.
+
+The client uses one Unix socket request without following redirects.
+Success requires HTTP 200, the requested operation, the expected contract
+and a result of the expected shape. A malformed, incomplete or oversized
+response leaves the outcome of a write unknown. Check the current state or
+retry with the same request ID where supported.
 
 - **1** `internal`, `invalid_stored_data`
 - **2** `invalid_request`, `budget_too_small`, `insufficient_budget`
@@ -33,7 +51,7 @@ allows only status, context, search, read, evidence and resume on its agent sock
 
 | Admin operation                         | Request                                                                       | Result                                    |
 | --------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
-| `projects`                              | —                                                                             | enrolled projects and roots               |
+| `projects`                              | —                                                                             | enrolled and withdrawn projects and roots |
 | `discover`                              | —                                                                             | candidate repositories (not read)         |
 | `enroll`                                | `path`, `name`, `worktree_of`                                                 | project                                   |
 | `withdraw`                              | `project`                                                                     | project                                   |
@@ -42,6 +60,18 @@ allows only status, context, search, read, evidence and resume on its agent sock
 | `retention_preview` / `retention_apply` | `selector` (`claim`, `claim-tree`, `session`, `project`), `target`, `confirm` | affected counts, `confirm` token          |
 | `backup`                                | `out`                                                                         | path, manifest and size                   |
 | `environment`                           | —                                                                             | current descriptor and epoch              |
+
+The project inventory uses one read snapshot. If it cannot fit the 2 MiB
+socket limit, the service returns `insufficient_budget` without a partial list.
+A project reference must identify exactly one project by ID or name.
+Enrollment and withdrawal return the project as recorded in their transaction.
+Repeating an unchanged enrollment or withdrawal leaves the generation intact.
+
+Repeating `share` for the same claim and recipient returns the active grant.
+After revocation, a new grant has a new ID. Repeating `revoke` only confirms
+the named grant's revocation. When another grant still exists for the pair,
+the response includes `remaining_grant_id`. Revoke that ID separately to end
+the remaining grant.
 
 ## Retrieval
 
@@ -99,7 +129,10 @@ generation and record contents.
 ### Claim fields
 
 `capture` accepts 1–20 claims per batch. `update` takes `id`, a status
-of `disputed` or `invalidated`, and a reason.
+of `disputed` or `invalidated`, and a reason. Within a claim, exact repetitions
+of a prepared reference collapse to one. Different details for the same
+role, kind and reference key reject the entire batch with `invalid_request`.
+A rejected batch leaves no retry receipt.
 
 Give each entry in `claims` a `kind`
 (`decision`, `observation`, `note` or `summary`) and `title`. Optional
@@ -117,14 +150,17 @@ dependencies, or decision with neither dependencies nor expiry), `stale` (a
 dependency changed),
 `expired`, `not_yet_valid` or `unknown` (a dependency cannot be validated now).
 
-Working claims require observed or inferred status and current or durable
-applicability. Conflicts, leads and source turns may also appear in the
+Working claims require observed or inferred status, current or durable
+applicability and no active conflict. Conflicts, leads and source turns may also appear in the
 default view. Check status and applicability independently.
 
-Support references (`support[]`): `{"kind":"event"|"turn"|"claim"|"checkpoint"|"file"|"tabula"|"ast"|"json_field"|"attempt"|"check"|"external","ref":"…","digest":"sha256:…","locator":"…"}`.
+Support references (`support[]`) use `ref` for `event`, `turn`, `claim`,
+`checkpoint` and `attempt`. Caller assertions (`check` and `external`) may
+include `ref`, `locator` and `digest`. Use the same fields as dependencies
+for `file`, `ast`, `tabula` and `json_field` support.
 Dependencies (`depends[]`): `{"kind":"file","path":"rel/path","sha256":"…"}`,
 `{"kind":"revision","value":"<commit>"}`, `{"kind":"environment","epoch":"…"}`,
-`{"kind":"tabula","card":"…","section":"…","fingerprint":"…"}`,
+`{"kind":"tabula","path":"src/cache.go","card":".tabula/ENTRY.md","section":"…","fingerprint":"…"}`,
 `{"kind":"ast","path":"…","sha256":"…","symbol":"…","line":N}`.
 A `json_field` reference works in both `support` and `depends`. For example,
 `{"kind":"json_field","path":"settings.json","field":"port","value":"9200"}`
@@ -137,7 +173,28 @@ object or a duplicate target key gives unknown applicability. Other keys may
 change independently. A denied source path returns `policy_denied` at capture.
 Shared claim responses omit the JSON literal from support and dependency details.
 A matched value verifies that particular predicate.
-Ordinary file dependencies verify the bytes of the declared files.
+File and AST references measure the bytes of the declared files. At capture,
+a supplied `sha256` for support or a dependency must match the measured digest.
+Omit it to use the service's measurement. AST metadata locates a symbol.
+The digest check covers the whole file.
+
+A capture batch or read request keeps a digest for each observed source
+within its worktree. A JSON comparison that would mix different bytes with
+an earlier check cannot match, even after the parsed document was evicted.
+Different files do not share an atomic filesystem snapshot. A Git revision
+check compares the commit recorded in HEAD, including loose and packed refs.
+An unreadable loose ref gives `unknown`. Only a missing loose ref permits
+fallback to a packed value. Use file dependencies for uncommitted changes.
+
+Tabula revalidation uses `path` to select context. An unbound reference
+without a path or an unavailable adapter gives `unknown`. A match requires
+a successful context response with unique fields, `sections`, `omitted` and an empty
+`unknown_paths` list. Exactly one returned section must have the declared
+card, ID, fingerprint and explicit `freshness: "current"`.
+Missing freshness, ambiguous matches and a section
+absent from an incomplete selection give `unknown`. A changed fingerprint,
+explicitly stale section or absence from a complete selection gives `stale`.
+A match establishes section freshness only.
 
 `{"kind":"attempt","ref":"problem/attempt"}` in `support` identifies a completed
 SIM observation in the same project, including a failed trial. Evidence retains
@@ -162,7 +219,15 @@ MCP returns the same envelope as text and structured content. Use one copy.
 Compare `reason_code` and `outcome` (`match`, `mismatch`, `unknown`,
 `not_checked`) at `checked_at`. Each check gives its role, basis and state.
 A decision record documents a choice. `independent_observations` deduplicates
-visible roots and excludes the decision itself and caller assertions.
+visible roots and excludes the decision itself, caller assertions and
+Tabula declarations. File, AST, JSON field and SIM references with identical
+measured bytes count as one observation, including copies and derived claims.
+The original reference paths remain available for provenance. A historical
+measurement may still count after a change. Older file and AST support
+without proof of measurement counts only when the original worktree can
+confirm the supplied digest. If that check fails, the claim and its
+derivatives cannot enter the working set, even if a separate dependency
+matches. They remain readable. Neither count establishes the truth of a claim.
 
 ### Improvement attempts
 
@@ -242,7 +307,7 @@ kind, ID, revision, sequence, position and action.
    cursor. A restore, scope or policy change, affected erasure, or write
    by a project sharing into this scope requires resynchronization.
    On `cursor_expired` discard the token, check scope, resume and restart.
-4. Empty windows only describe recorded writes. Resume before acting to
+4. Empty sequence ranges only describe recorded writes. Resume before acting to
    recheck files, validity and the environment. Keep task revisions for
    conditional writes separate from synchronization tokens.
 
@@ -353,6 +418,10 @@ their existing observation or creation time semantics.
 
 ## Limits
 
+Zero selects the default for each configuration limit. Negative values,
+an overflowing byte total or duration, and a `queue_depth` above 65,536
+are rejected at startup. The writer allocates the full queue in advance.
+
 | Limit                                    | Default                                                                        |
 | ---------------------------------------- | ------------------------------------------------------------------------------ |
 | Request body                             | 1 MiB                                                                          |
@@ -361,4 +430,4 @@ their existing observation or creation time semantics.
 | SQLite busy timeout                      | 5 s                                                                            |
 | Page cache per connection                | 8 MiB                                                                          |
 | Database size limit plus capture reserve | 1 GiB (`max_db_bytes`) + 32 MiB (`capture_reserve_bytes`), then `storage_full` |
-| External tool timeout / output           | 5 s / 256 KiB                                                                  |
+| External tool timeout / output           | 5 s / 256 KiB. Pipe draining after exit or cancellation is limited to 250 ms.  |

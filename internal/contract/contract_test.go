@@ -60,6 +60,47 @@ func TestDecodeRejectsTrailingData(t *testing.T) {
 	}
 }
 
+func TestObjectIdentity(t *testing.T) {
+	for _, raw := range []string{
+		`{}`, `{"outer":[{"value":1},{"value":2}]}`, `{"number":1e9999}`,
+		`{"files":{"A.go":"one","a.go":"two"}}`, `{"expected_revisions":{"X":1,"x":2}}`,
+	} {
+		if !UnambiguousObject([]byte(raw)) {
+			t.Errorf("rejected %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`null`, `[]`, `{} {}`, `{"invalid":}`, `{"a":1,"a":2}`,
+		`{"a":1,"\u0061":2}`, `{"checks":[{"status":"failed","Status":"passed"}]}`,
+		`{"files":{"a.go":"one","a.go":"two"}}`, `{"kind":"a","\u212Aind":"b"}`,
+		"{\"a\":\"\xff\"}",
+	} {
+		if UnambiguousObject([]byte(raw)) {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}
+
+func FuzzRepeatedJSONFields(f *testing.F) {
+	for _, key := range []string{"path", "files", "depends", "freshness", "a\x00b", "🧪"} {
+		f.Add(key)
+	}
+	f.Fuzz(func(t *testing.T, key string) {
+		if len(key) > 1024 {
+			t.Skip()
+		}
+		name, err := json.Marshal(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		single := `{"checks":[{` + string(name) + `:1},{` + string(name) + `:2}]}`
+		duplicate := `{"checks":[{` + string(name) + `:1,` + string(name) + `:2}]}`
+		if !UnambiguousObject([]byte(single)) || UnambiguousObject([]byte(duplicate)) {
+			t.Fatalf("member identity lost for %s", name)
+		}
+	})
+}
+
 func TestEncodeTrimsLargeResumeResult(t *testing.T) {
 	res := &ResumeResult{Lines: make([]Line, 5000)}
 	for i := range res.Lines {

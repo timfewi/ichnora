@@ -36,7 +36,8 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	if err != nil {
 		return ranked{}, err
 	}
-	roots, err := rootsFromRefs(ctx, q, s.ProjectID, cl.ID, cl.Kind, cl.Created, visible, 0, supportMemo)
+	graph := supportGraph{project: s.ProjectID, memo: supportMemo}
+	roots, err := graph.fromRefs(ctx, q, cl.ID, cl.Kind, cl.Created, cl.Worktree, visible, 0)
 	if err != nil {
 		return ranked{}, err
 	}

@@ -7,8 +7,95 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/timfewi/ichnora/internal/config"
 	"github.com/timfewi/ichnora/internal/contract"
+	"github.com/timfewi/ichnora/internal/core"
 )
+
+func TestShareRetriesAndRevocation(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	recipient := e.enroll(e.beta)
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Fixture palettes"})[0]
+	share := func(to string) core.Share {
+		t.Helper()
+		var grant core.Share
+		e.must(e.root, "", "share", claim, "--to", to).into(t, &grant)
+		return grant
+	}
+	first := share(recipient)
+	e.stop()
+	e.start()
+	if replay := share("beta"); replay != first {
+		t.Errorf("retry created another grant: %+v -> %+v", first, replay)
+	}
+	e.must(e.root, "", "revoke", first.ID)
+	if item := find(e.search(e.beta, "palettes").Items, claim); item != nil {
+		t.Fatal("a retried share survived revocation")
+	}
+	next := share(recipient)
+	if next.ID == first.ID {
+		t.Fatal("a new grant reused a revoked ID")
+	}
+	e.must(e.root, "", "revoke", first.ID)
+	if find(e.search(e.beta, "palettes").Items, claim) == nil {
+		t.Fatal("a revoke retry affected a later grant")
+	}
+	e.must(e.root, "", "revoke", next.ID)
+}
+
+func TestLegacyOverlappingGrantsRemainExplicit(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	recipient := e.enroll(e.beta)
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Fixture palettes"})[0]
+	var first core.Share
+	e.must(e.root, "", "share", claim, "--to", recipient).into(t, &first)
+	e.execStoredFixture(`INSERT INTO shares (id, claim_id, to_project, origin, created_at)
+		SELECT 'shr_legacy', claim_id, to_project, origin, created_at FROM shares WHERE id=?`, first.ID)
+	var revoked struct {
+		Remaining string `json:"remaining_grant_id"`
+	}
+	e.must(e.root, "", "revoke", first.ID).into(t, &revoked)
+	if revoked.Remaining != "shr_legacy" {
+		t.Fatalf("remaining access was not disclosed: %+v", revoked)
+	}
+	e.must(e.root, "", "revoke", revoked.Remaining)
+	if find(e.search(e.beta, "palettes").Items, claim) != nil {
+		t.Fatal("claim still visible after all grants were revoked")
+	}
+}
+
+func TestAmbiguousProjectReference(t *testing.T) {
+	e := newEnv(t, nil)
+	alpha := e.enroll(e.alpha)
+	if r := e.cli(e.root, "", "enroll", e.beta, "--name", alpha); r.errCode() != contract.CodeInvalid {
+		t.Fatalf("enrollment accepted another project's ID as its name: %s", r.Raw)
+	}
+	beta := e.enroll(e.beta)
+	// Older databases can contain a name that equals another project's ID.
+	e.execStoredFixture("UPDATE projects SET name=? WHERE id=?", alpha, beta)
+	for _, args := range [][]string{{"withdraw", alpha}, {"retention", "preview", "--selector", "project", "--target", alpha}} {
+		if r := e.cli(e.root, "", args...); r.errCode() != contract.CodeInvalid {
+			t.Errorf("ambiguous %s target: %s", args[0], r.Raw)
+		}
+	}
+}
+
+func TestProjectInventoryIncludesAllMappings(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.Limits.Readers = 1 })
+	id := e.enroll(e.alpha)
+	e.enroll(e.beta, "--worktree-of", id)
+	e.execStoredFixture(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<257)
+		INSERT INTO projects(id,name,enrolled,created_at)
+		SELECT printf('prj_%03d',i),printf('fixture-%03d',i),i%2,'now' FROM n`)
+	var projects []core.Project
+	e.must(e.root, "", "projects").into(t, &projects)
+	if len(projects) != 258 || projects[0].ID != id || len(projects[0].Roots) != 2 || projects[0].Roots[0].Kind != "primary" ||
+		projects[257].Name != "fixture-257" || projects[256].Enrolled || projects[257].Roots == nil {
+		t.Fatalf("unexpected project inventory, got %d projects", len(projects))
+	}
+}
 
 func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
 	e := newEnv(t, nil)

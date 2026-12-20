@@ -37,7 +37,7 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 			rows.Close()
 			return err
 		}
-		r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail)
+		r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail, r.Root)
 		if err != nil {
 			rows.Close()
 			return err

@@ -81,7 +81,7 @@ func (c *Core) ensurePrimary(ctx context.Context, tx *sql.Tx, primary string) (s
 	id := newID("prj_")
 	name, _ := contract.Truncate(filepath.Base(primary), 64)
 	var taken bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE name = ?)`, name).Scan(&taken); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE name = ? OR id = ?)`, name, name).Scan(&taken); err != nil {
 		return "", err
 	}
 	if taken {
@@ -94,6 +94,13 @@ func (c *Core) ensurePrimary(ctx context.Context, tx *sql.Tx, primary string) (s
 }
 
 func (c *Core) addProject(ctx context.Context, tx *sql.Tx, id, name, root string) error {
+	var collision bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id=? OR name=?)`, name, id).Scan(&collision); err != nil {
+		return err
+	}
+	if collision {
+		return contract.Errf(contract.CodeInvalid, "project name and ID must not overlap another project's identifiers")
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, enrolled, created_at) VALUES (?, ?, 1, ?)`,
 		id, name, c.now()); err != nil {
 		return err

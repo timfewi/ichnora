@@ -3,10 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -31,24 +28,19 @@ const maxToolCalls = 8
 
 // evaluator validates dependencies against current state for one request.
 type evaluator struct {
-	c        *Core
-	ctx      context.Context
-	now      string
-	at       time.Time
-	env      *Environment
-	envGap   string
-	roots    map[string]string
-	files    map[string]fileCheck
-	heads    map[string]headCheck
-	tabula   map[string]json.RawMessage
-	toolUsed int
-	sources  map[sourceKey]verdict
-	fields   documentCache
-}
-
-type fileCheck struct {
-	digest string
-	reason string
+	c            *Core
+	ctx          context.Context
+	now          string
+	at           time.Time
+	env          *Environment
+	envGap       string
+	roots        map[string]string
+	heads        map[string]headCheck
+	tabula       map[documentKey]sectionSelection
+	toolUsed     int
+	sources      map[sourceKey]verdict
+	files        sourceCache
+	fieldResults map[fieldQuery]fieldResult
 }
 
 type headCheck struct {
@@ -63,7 +55,7 @@ func (c *Core) evaluator(ctx context.Context, q querier) (*evaluator, error) {
 func (c *Core) evaluatorAt(ctx context.Context, q querier, at time.Time) (*evaluator, error) {
 	env, gap := c.environment()
 	e := &evaluator{sources: make(map[sourceKey]verdict), c: c, ctx: ctx, at: at, now: at.Format(contract.TimeFormat), env: env, envGap: gap, roots: map[string]string{},
-		files: map[string]fileCheck{}, heads: map[string]headCheck{}, tabula: map[string]json.RawMessage{}}
+		heads: map[string]headCheck{}, tabula: map[documentKey]sectionSelection{}}
 	rows, err := q.QueryContext(ctx, `SELECT worktree_id, path FROM roots`)
 	if err != nil {
 		return nil, err
@@ -80,31 +72,14 @@ func (c *Core) evaluatorAt(ctx context.Context, q querier, at time.Time) (*evalu
 }
 
 func (e *evaluator) file(root, rel string) fileCheck {
-	key := root + "\x00" + rel
-	if f, ok := e.files[key]; ok {
-		return f
-	}
-	var f fileCheck
-	file, err := e.c.pol.OpenSource(root, rel)
-	switch {
-	case err != nil:
-		f.reason = "file unavailable: " + rel
-	default:
-		if d, err := digestFile(file); err != nil {
-			f.reason = "file cannot be digested: " + rel
-		} else {
-			f.digest = d
-		}
-	}
-	e.files[key] = f
-	return f
+	return e.files.file(e.c, root, rel)
 }
 
 func (e *evaluator) head(root string) headCheck {
 	if h, ok := e.heads[root]; ok {
 		return h
 	}
-	h, err := gitHead(root)
+	h, err := e.c.pol.GitHead(root)
 	e.heads[root] = headCheck{h, err}
 	return e.heads[root]
 }
@@ -155,8 +130,8 @@ func (e *evaluator) dep(v *verdict, root string, d contract.Ref) {
 		}
 		f := e.file(root, d.Path)
 		switch {
-		case f.reason != "":
-			v.mark(ApUnknown, "file_unavailable", f.reason)
+		case f.err != nil:
+			v.mark(ApUnknown, "file_unavailable", "file unavailable: "+d.Path)
 		case f.digest != d.SHA256:
 			v.mark(ApStale, "file_digest_changed", "file changed: "+d.Path)
 		default:
@@ -199,8 +174,8 @@ func (e *evaluator) tabulaDep(v *verdict, root string, d contract.Ref) {
 		v.mark(ApUnknown, "section_unbound", "tabula reference lacks a source path")
 		return
 	}
-	key := root + "\x00" + d.Path
-	out, ok := e.tabula[key]
+	key := documentKey{root, d.Path}
+	result, ok := e.tabula[key]
 	if !ok {
 		if e.toolUsed >= maxToolCalls {
 			v.mark(ApUnknown, "revalidation_limit", "revalidation budget exhausted")
@@ -209,41 +184,78 @@ func (e *evaluator) tabulaDep(v *verdict, root string, d contract.Ref) {
 		e.toolUsed++
 		res := e.c.tools.TabulaContext(e.ctx, root, []string{d.Path}, 65536)
 		if res.Status != "ok" {
-			v.mark(ApUnknown, "adapter_unavailable", "tabula revalidation: "+res.Status)
-			e.tabula[key] = nil
-			return
+			result.unavailable = res.Status
+		} else if !contract.UnambiguousObject(res.Output) || json.Unmarshal(res.Output, &result) != nil {
+			result = sectionSelection{}
 		}
-		out = res.Output
-		e.tabula[key] = out
+		e.tabula[key] = result
 	}
-	if out == nil {
-		v.mark(ApUnknown, "adapter_unavailable", "tabula revalidation unavailable")
-		return
+	v.mark(result.compare(d))
+}
+
+type tabulaSection struct {
+	ID          string `json:"id"`
+	Card        string `json:"card"`
+	Fingerprint string `json:"section_fingerprint"`
+	Freshness   string `json:"freshness"`
+}
+
+type sectionSelection struct {
+	unavailable  string
+	Status       string          `json:"status"`
+	Sections     []tabulaSection `json:"sections"`
+	UnknownPaths []string        `json:"unknown_paths"`
+	Omitted      []struct {
+		ID string `json:"id"`
+	} `json:"omitted"`
+}
+
+// A successful process can still return a partial selection. A positive
+// comparison needs the exact card and section with explicit freshness.
+// Absence is meaningful only when the adapter reports complete coverage.
+func (result sectionSelection) compare(d contract.Ref) (state, code, reason string) {
+	if result.unavailable != "" {
+		return ApUnknown, "adapter_unavailable", "tabula revalidation: " + result.unavailable
 	}
-	var ctx struct {
-		Sections []struct {
-			ID          string `json:"id"`
-			Fingerprint string `json:"section_fingerprint"`
-			Freshness   string `json:"freshness"`
-		} `json:"sections"`
+	if result.Status != "ok" || result.Sections == nil ||
+		result.UnknownPaths == nil || len(result.UnknownPaths) != 0 || result.Omitted == nil {
+		return ApUnknown, "adapter_invalid", "tabula output does not establish source coverage"
 	}
-	if json.Unmarshal(out, &ctx) != nil {
-		v.mark(ApUnknown, "adapter_invalid", "tabula output not understood")
-		return
-	}
-	for _, s := range ctx.Sections {
-		if s.ID == d.Section && s.Fingerprint == d.Fingerprint {
-			if s.Freshness != "" && s.Freshness != "current" {
-				v.mark(ApStale, "section_stale", "tabula section is "+s.Freshness)
-				return
-			}
-			v.mark(ApCurrent, "section_matched", "tabula section unchanged")
-			return
+	for _, skipped := range result.Omitted {
+		if skipped.ID == "" || skipped.ID == d.Section {
+			return ApUnknown, "section_incomplete", "tabula selection may omit the section"
 		}
 	}
-	// No exact match: the heading was renamed, the text changed, or the
-	// section is gone. Each needs revalidation before reuse.
-	v.mark(ApStale, "section_changed", "tabula section renamed, changed or no longer returned")
+	var match *tabulaSection
+	for i := range result.Sections {
+		s := &result.Sections[i]
+		if s.ID == "" || s.Card == "" {
+			return ApUnknown, "adapter_invalid", "tabula section identity missing"
+		}
+		if s.ID != d.Section || s.Card != d.Card {
+			continue
+		}
+		if match != nil {
+			return ApUnknown, "section_ambiguous", "tabula section occurs more than once"
+		}
+		match = s
+	}
+	if match == nil {
+		if len(result.Omitted) > 0 {
+			return ApUnknown, "section_incomplete", "tabula selection may omit the section"
+		}
+		return ApStale, "section_changed", "tabula section no longer returned"
+	}
+	if match.Fingerprint == "" || match.Freshness != "current" && match.Freshness != "stale" {
+		return ApUnknown, "section_unverified", "tabula fingerprint or freshness unavailable"
+	}
+	if match.Fingerprint != d.Fingerprint {
+		return ApStale, "section_changed", "tabula section changed"
+	}
+	if match.Freshness == "stale" {
+		return ApStale, "section_stale", "tabula section is stale"
+	}
+	return ApCurrent, "section_matched", "tabula section unchanged"
 }
 
 // claim computes a claim's applicability from its expiry and dependencies.
@@ -297,12 +309,33 @@ func (e *evaluator) forWorktree(s Scope, project, worktree, kind, expires string
 	return v
 }
 
+func (r refRow) legacyFileSupport() bool {
+	return r.Role == "support" && (r.Kind == "file" || r.Kind == "ast") && !strings.HasPrefix(r.Root, contract.MeasuredPrefix)
+}
+
+// Before measured roots, even a caller-supplied digest could have counted
+// as a file observation. Reuse the same check for applicability and counts.
+func (e *evaluator) unconfirmedLegacySupport(worktree string, r refRow) bool {
+	if !r.legacyFileSupport() || r.State != "ok" {
+		return false
+	}
+	root := e.roots[worktree]
+	if root == "" {
+		return true
+	}
+	f := e.file(root, r.Detail.Path)
+	return f.err != nil || f.digest != r.Detail.SHA256
+}
+
 func (e *evaluator) effective(q querier, s Scope, cl claimRow, refs []refRow, depth int) (verdict, error) {
 	v := e.forWorktree(s, cl.Project, cl.Worktree, cl.Kind, cl.Expires, depsOf(refs))
 	if cl.ValidFrom > e.now {
 		v.mark(ApFuture, "not_yet_valid", "declared validity has not started")
 	}
 	for _, r := range refs {
+		if e.unconfirmedLegacySupport(cl.Worktree, r) {
+			v.mark(ApUnknown, "legacy_digest_unverified", "cannot confirm a historical file digest of unknown origin")
+		}
 		if r.Role != "support" || r.Kind != "claim" {
 			continue
 		}
@@ -410,59 +443,4 @@ func (e *evaluator) inputs(s Scope, worktree string, in contract.VerificationInp
 		return assessed(ApUnknown, "inputs_missing", "no tested inputs recorded")
 	}
 	return e.forWorktree(s, s.ProjectID, worktree, "observation", "", deps)
-}
-
-// gitHead reads HEAD without running git: it follows `.git` files of
-// worktrees, symbolic refs, the common directory and packed refs.
-func gitHead(root string) (string, error) {
-	gitdir := filepath.Join(root, ".git")
-	st, err := os.Lstat(gitdir)
-	if err != nil {
-		return "", err
-	}
-	if !st.IsDir() {
-		b, err := os.ReadFile(gitdir)
-		if err != nil {
-			return "", err
-		}
-		line := strings.TrimSpace(string(b))
-		if !strings.HasPrefix(line, "gitdir: ") {
-			return "", errors.New("unrecognized .git file")
-		}
-		gitdir = strings.TrimPrefix(line, "gitdir: ")
-		if !filepath.IsAbs(gitdir) {
-			gitdir = filepath.Join(root, gitdir)
-		}
-	}
-	head, err := os.ReadFile(filepath.Join(gitdir, "HEAD"))
-	if err != nil {
-		return "", err
-	}
-	h := strings.TrimSpace(string(head))
-	if !strings.HasPrefix(h, "ref: ") {
-		return h, nil
-	}
-	ref := strings.TrimPrefix(h, "ref: ")
-	common := gitdir
-	if b, err := os.ReadFile(filepath.Join(gitdir, "commondir")); err == nil {
-		common = strings.TrimSpace(string(b))
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitdir, common)
-		}
-	}
-	for _, dir := range []string{gitdir, common} {
-		if b, err := os.ReadFile(filepath.Join(dir, ref)); err == nil {
-			return strings.TrimSpace(string(b)), nil
-		}
-	}
-	packed, err := os.ReadFile(filepath.Join(common, "packed-refs"))
-	if err != nil {
-		return "", err
-	}
-	for _, line := range strings.Split(string(packed), "\n") {
-		if sha, name, ok := strings.Cut(line, " "); ok && name == ref {
-			return sha, nil
-		}
-	}
-	return "", errors.New("ref not found")
 }

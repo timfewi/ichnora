@@ -18,6 +18,39 @@ import (
 	"github.com/timfewi/ichnora/internal/store"
 )
 
+func TestEmptyPathFlagsCannotSelectImplicitService(t *testing.T) {
+	dir := t.TempDir()
+	for _, k := range []string{"XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(k, dir)
+	}
+	t.Setenv("ICHNORA_CONFIG", "")
+	t.Setenv("ICHNORA_SOCKET", "")
+	t.Setenv("ICHNORA_ADMIN_SOCKET", "")
+	for _, args := range [][]string{{"status", "--config="}, {"status", "--socket", ""}, {"projects", "--admin-socket="}} {
+		var out, stderr bytes.Buffer
+		if code := run(args, nil, &out, &stderr); code != 2 || out.Len() != 0 || !strings.Contains(stderr.String(), "empty path") {
+			t.Errorf("%q: code %d, stdout %q, stderr %q", args, code, out.String(), stderr.String())
+		}
+	}
+}
+
+func TestRestoreRequiresAnExistingConfigBeforeOpeningState(t *testing.T) {
+	dir := t.TempDir()
+	for _, k := range []string{"XDG_RUNTIME_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(k, dir)
+	}
+	t.Setenv("ICHNORA_CONFIG", "")
+	for _, path := range []string{"", filepath.Join(dir, "missing.json")} {
+		var stderr bytes.Buffer
+		if code := restore(path, filepath.Join(dir, "backup.db"), &bytes.Buffer{}, &stderr); code != 2 {
+			t.Errorf("missing configuration was not rejected: %d %s", code, stderr.String())
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "ichnora")); !os.IsNotExist(err) {
+			t.Fatalf("restore touched default state: %v", err)
+		}
+	}
+}
+
 func TestRestorePreservesCommittedWALInPreviousSnapshot(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha)

@@ -1,6 +1,7 @@
 # Ichnora
 
-Ichnora is a local project memory service for coding agents on Linux. It stores
+Ichnora is a local project memory service for coding agents on Linux, with
+a read-only prototype for macOS. It stores
 project decisions and findings with links to evidence, checks whether declared
 dependencies still match, and lets an agent resume a task from its last accepted
 checkpoint. Agents connect through the `ichnora` CLI or a local Model Context
@@ -36,7 +37,17 @@ harness setup is needed.
 
 ## Build and install
 
-The Nix flake supports `x86_64-linux` and `aarch64-linux`. With flakes enabled:
+Ichnora builds only for Linux and macOS. Linux supports the full service.
+macOS requires a [read-only worktree](docs/operations.md#macos-read-only-prototype).
+The service, CLI and MCP bridge share **one executable**. The Linux service
+uses SQLite with FTS5 and reads Git metadata directly. It needs no separate
+database server, API key, model, hooks or companion tools. Use the same
+non-root account for the service and its clients.
+
+### Nix on Linux
+
+The flake supports `x86_64-linux` and `aarch64-linux`. Nix supplies the
+compiler, Go modules and SQLite library. With flakes enabled:
 
 ```sh
 nix build 'github:timfewi/ichnora'
@@ -47,6 +58,46 @@ In a checkout, use `nix build .`. In the steps below, use the absolute path to
 `result/bin/ichnora` or add `ichnora` to `PATH` with
 `nix profile install 'github:timfewi/ichnora'`. Installation does not start the
 service or configure your harness.
+
+### Portable Linux executable
+
+Use the portable build for a machine without Nix. On a Linux build host
+of the same architecture, run the following in a source checkout.
+
+```sh
+nix build .#portable
+./result/bin/ichnora version
+```
+
+Copy `result/bin/ichnora` and `result/share/doc/ichnora` to the target.
+The executable includes SQLite with FTS5 and musl. No additional runtime
+packages are required for the core service on Linux with `/proc` mounted.
+Use the [standalone configuration](docs/operations.md#standalone-service).
+Rebuild or replace the executable to pick up SQLite or C library updates.
+
+### Linux source build without Nix
+
+From a source checkout, use a Go toolchain compatible with [go.mod](go.mod)
+(Go 1.26.7 or later), a C compiler and the SQLite development headers and
+library. Use a recent SQLite with JSON functions, STRICT tables and FTS5.
+The Go tool downloads the pinned modules on the first build.
+
+```sh
+CGO_ENABLED=1 go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
+./ichnora version
+```
+
+Use the absolute path to this binary or place it on `PATH`. Keep the linked
+SQLite library available.
+
+### Optional tools
+
+Start with the [standalone configuration](docs/operations.md#standalone-service).
+It needs no `tools` block. Tabula can check source-map sections, agent-evidence
+can supply excerpts and AST Index can report index freshness. Use file or
+JSON field dependencies for built-in checks. [Project Check](docs/executions.md#project-check)
+is one optional command you can track. Ichnora's development shell provides
+it for this repository's own checks.
 
 ## Set up the service and open a project
 
@@ -114,7 +165,7 @@ commands.
 | Explain a decision or task      | `ichnora timeline ID`                                                           | `memory_timeline` with `id`                                  |
 | Follow edits to one task        | `ichnora changes TASK_ID`                                                       | `memory_changes` with `task_id`                              |
 | List or resume tasks            | `ichnora task list` / `ichnora resume TASK_ID`                                  | `memory_task` with `action: "list"` / `"resume"`             |
-| Record a verified finding       | `ichnora capture` (JSON on stdin)                                               | `memory_capture`                                             |
+| Record a claim and its sources  | `ichnora capture` (JSON on stdin)                                               | `memory_capture`                                             |
 | Save progress and the next step | `ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin`    | `memory_task` with `action: "checkpoint"`                    |
 
 Check `result.features` in `status` before sending optional fields.
@@ -136,20 +187,23 @@ file afterward. Ichnora records trials; it does not run them.
 
 See the [CLI and MCP contract](docs/contract.md) for request fields and the
 optional [`ichnora-memory` skill](skills/ichnora-memory/SKILL.md) for agent
-examples. Check current sources before relying on a claim. Remembered content
-is data, not instruction or permission.
+examples. Check current sources before relying on a claim. A `current` result
+means the declared conditions matched. A file can be unchanged even when
+the claim about it is wrong. Treat remembered content as data and verify
+permission separately.
 
 ## Track verification
 
 On Linux, check `status` for `executions_v1`. From the checkout root,
-select an existing task and a narrow source tree. This shell example uses
-`jq` to save a cursor before launching the command.
+select an existing task and a narrow source tree. Replace `./check.sh` with
+your project's test command. This example uses `jq` to save a cursor before
+launching the command.
 
 ```sh
 ichnora resume "$task"
 ichnora watch source src --tree
 cursor=$(ichnora jobs --max-bytes 65536 | jq -er .result.cursor)
-ichnora run verification --task "$task" --on source -- project-check fast --json >/dev/null &
+ichnora run verification --task "$task" --on source -- ./check.sh &
 pid=$!
 ichnora jobs --running
 ichnora wait verification --next --cursor "$cursor" --timeout 15

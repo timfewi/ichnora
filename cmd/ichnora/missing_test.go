@@ -40,6 +40,24 @@ func TestMissingProjectCleanupRemovesEnrollmentAndMemory(t *testing.T) {
 	}
 }
 
+func TestMissingProjectCleanupUsesCompleteInventory(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.PruneMissingProjects = true })
+	e.enroll(e.beta)
+	e.execStoredFixture(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<257)
+		INSERT INTO projects(id,name,enrolled,created_at)
+		SELECT printf('prj_%03d',i),printf('a%03d',i),0,'now' FROM n`)
+	e.stop()
+	if err := os.RemoveAll(e.beta); err != nil {
+		t.Fatal(err)
+	}
+	e.start()
+	var projects []struct{ Name string }
+	e.must(e.root, "", "projects").into(t, &projects)
+	if len(projects) != 257 || projects[256].Name != "a257" {
+		t.Fatalf("cleanup returned an incomplete or stale inventory of %d projects", len(projects))
+	}
+}
+
 func TestMissingProjectCleanupPreservesUnavailableOrExistingRoots(t *testing.T) {
 	for _, kind := range []string{"disabled", "workspace-unavailable", "worktree-present", "alias", "directory-present"} {
 		t.Run(kind, func(t *testing.T) {

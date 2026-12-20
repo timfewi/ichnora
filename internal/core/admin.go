@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -40,11 +39,18 @@ func (c *Core) admin(caller Caller) error {
 
 func (c *Core) projectByRef(ctx context.Context, q querier, ref string) (string, error) {
 	var id string
-	err := q.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = ? OR name = ?`, ref, ref).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", contract.Errf(contract.CodeNotFound, "unknown project")
+	var matches int
+	if err := q.QueryRowContext(ctx, `SELECT count(*), coalesce(min(id), '') FROM projects WHERE id = ? OR name = ?`, ref, ref).Scan(&matches, &id); err != nil {
+		return "", err
 	}
-	return id, err
+	switch matches {
+	case 0:
+		return "", contract.Errf(contract.CodeNotFound, "unknown project")
+	case 1:
+		return id, nil
+	default:
+		return "", contract.Errf(contract.CodeInvalid, "ambiguous project name or ID")
+	}
 }
 
 func (c *Core) loadProject(ctx context.Context, q querier, id string) (Project, error) {
@@ -69,6 +75,29 @@ func (c *Core) loadProject(ctx context.Context, q querier, id string) (Project, 
 	return p, rows.Err()
 }
 
+// Read the result before committing the policy change. A later write or an
+// exhausted read pool must not alter the acknowledgement of this transaction.
+func (c *Core) editProject(ctx context.Context, edit func(*sql.Tx) (id string, changed bool, err error)) (Project, error) {
+	var project Project
+	err := c.write(ctx, func(tx *sql.Tx) error {
+		id, changed, err := edit(tx)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := store.BumpGeneration(ctx, tx); err != nil {
+				return err
+			}
+		}
+		project, err = c.loadProject(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return Project{}, err
+	}
+	return project, nil
+}
+
 // Enroll adds a project root or a worktree mapping.
 func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequest) (Project, error) {
 	if err := c.admin(caller); err != nil {
@@ -78,11 +107,6 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	if err != nil {
 		return Project{}, err
 	}
-	if outer, _, err := c.enclosingRoot(ctx, c.store.Read(), root); err != nil {
-		return Project{}, err
-	} else if outer.Root != "" && outer.Root != root && !policy.IsRepository(root) {
-		return Project{}, contract.Errf(contract.CodeInvalid, "path is already covered by an enrolled project; only nested repositories enroll separately")
-	}
 	name := req.Name
 	if name == "" {
 		name = filepath.Base(root)
@@ -90,54 +114,47 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	if len(name) > 64 || strings.ContainsAny(name, "/\x00") {
 		return Project{}, contract.Errf(contract.CodeInvalid, "project name must be at most 64 bytes without slashes")
 	}
-	var id string
-	err = c.write(ctx, func(tx *sql.Tx) error {
-		var existing string
-		err := tx.QueryRowContext(ctx, `SELECT project_id FROM roots WHERE path = ?`, root).Scan(&existing)
+	return c.editProject(ctx, func(tx *sql.Tx) (string, bool, error) {
+		if outer, _, err := c.enclosingRoot(ctx, tx, root); err != nil {
+			return "", false, err
+		} else if outer.Root != "" && outer.Root != root && !policy.IsRepository(root) {
+			return "", false, contract.Errf(contract.CodeInvalid, "path is already covered by an enrolled project; only nested repositories enroll separately")
+		}
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT project_id FROM roots WHERE path = ?`, root).Scan(&id)
 		switch {
 		case err == nil:
 			// Re-enrollment keeps identity and history.
-			id = existing
 			if req.WorktreeOf != "" {
-				return contract.Errf(contract.CodeInvalid, "path is already mapped")
+				return "", false, contract.Errf(contract.CodeInvalid, "path is already mapped")
 			}
 			res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=1,withdrawn_at=NULL WHERE id=? AND enrolled=0`, id)
 			if err != nil {
-				return err
+				return "", false, err
 			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n > 0 {
-				if err := newJournal(ctx, tx, c.now()).enrollmentChanged(id, true); err != nil {
-					return err
-				}
+			n, err := res.RowsAffected()
+			if err != nil || n == 0 {
+				return id, false, err
 			}
-			return store.BumpGeneration(ctx, tx)
+			return id, true, newJournal(ctx, tx, c.now()).enrollmentChanged(id, true)
 		case !errors.Is(err, sql.ErrNoRows):
-			return err
+			return "", false, err
 		}
 		if req.WorktreeOf != "" {
 			if id, err = c.projectByRef(ctx, tx, req.WorktreeOf); err != nil {
-				return err
+				return "", false, err
 			}
-			if err := c.addRoot(ctx, tx, root, id, "worktree"); err != nil {
-				return err
-			}
-			return store.BumpGeneration(ctx, tx)
+			return id, true, c.addRoot(ctx, tx, root, id, "worktree")
 		}
 		id = newID("prj_")
 		if err := c.addProject(ctx, tx, id, name, root); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
-				return contract.Errf(contract.CodeInvalid, "project name already exists; choose another with name")
+				return "", false, contract.Errf(contract.CodeInvalid, "project name already exists; choose another with name")
 			}
-			return err
+			return "", false, err
 		}
-		return store.BumpGeneration(ctx, tx)
+		return id, true, nil
 	})
-	if err != nil {
-		return Project{}, err
-	}
-	return c.loadProject(ctx, c.store.Read(), id)
 }
 
 // Withdraw disables access to a project; history is retained.
@@ -145,30 +162,22 @@ func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRe
 	if err := c.admin(caller); err != nil {
 		return Project{}, err
 	}
-	var id string
-	err := c.write(ctx, func(tx *sql.Tx) error {
-		var err error
-		if id, err = c.projectByRef(ctx, tx, req.Project); err != nil {
-			return err
+	return c.editProject(ctx, func(tx *sql.Tx) (string, bool, error) {
+		id, err := c.projectByRef(ctx, tx, req.Project)
+		if err != nil {
+			return "", false, err
 		}
 		at := c.now()
 		res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=0,withdrawn_at=? WHERE id=? AND enrolled=1`, at, id)
 		if err != nil {
-			return err
+			return "", false, err
 		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n > 0 {
-			if err := newJournal(ctx, tx, at).enrollmentChanged(id, false); err != nil {
-				return err
-			}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return id, false, err
 		}
-		return store.BumpGeneration(ctx, tx)
+		return id, true, newJournal(ctx, tx, at).enrollmentChanged(id, false)
 	})
-	if err != nil {
-		return Project{}, err
-	}
-	return c.loadProject(ctx, c.store.Read(), id)
 }
 
 // Projects lists all projects.
@@ -176,27 +185,41 @@ func (c *Core) Projects(ctx context.Context, caller Caller) ([]Project, error) {
 	if err := c.admin(caller); err != nil {
 		return nil, err
 	}
-	rows, err := c.store.Read().QueryContext(ctx, `SELECT id FROM projects ORDER BY name LIMIT 256`)
+	// Read all mappings in a single SQLite snapshot. An unmarked prefix
+	// would make an existing project appear absent.
+	rows, err := c.store.Read().QueryContext(ctx, `SELECT p.id, p.name, p.enrolled, r.path, r.worktree_id, r.kind
+		FROM projects p LEFT JOIN roots r ON r.project_id=p.id
+		ORDER BY p.name, r.kind, r.path`)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
+	defer rows.Close()
 	out := []Project{}
-	for _, id := range ids {
-		p, err := c.loadProject(ctx, c.store.Read(), id)
-		if err != nil {
+	remaining := contract.MaxSocketResponse
+	for rows.Next() {
+		var p Project
+		var path, worktree, kind sql.NullString
+		if err := rows.Scan(&p.ID, &p.Name, &p.Enrolled, &path, &worktree, &kind); err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		// Stop once the raw fields alone exceed the transport limit.
+		// The encoder checks the exact envelope including escapes.
+		if len(out) == 0 || out[len(out)-1].ID != p.ID {
+			remaining -= len(p.ID) + len(p.Name)
+			p.Roots = []Root{}
+			out = append(out, p)
+		}
+		if path.Valid {
+			remaining -= len(path.String) + len(worktree.String) + len(kind.String)
+			last := &out[len(out)-1]
+			last.Roots = append(last.Roots, Root{Path: path.String, Worktree: worktree.String, Kind: kind.String})
+		}
+		if remaining < 0 {
+			return nil, contract.Errf(contract.CodeInsufficientBudget, "project inventory exceeds the socket response limit")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -271,10 +294,23 @@ func (c *Core) Policy(ctx context.Context, caller Caller, req contract.AdminRequ
 
 // Share is a cross-project sharing grant.
 type Share struct {
-	ID        string `json:"id"`
-	ClaimID   string `json:"claim_id"`
-	ToProject string `json:"to_project"`
-	Revoked   bool   `json:"revoked"`
+	ID               string `json:"id"`
+	ClaimID          string `json:"claim_id"`
+	ToProject        string `json:"to_project"`
+	Revoked          bool   `json:"revoked"`
+	RemainingGrantID string `json:"remaining_grant_id,omitempty"`
+}
+
+// Active grants issued before 0.16.0 can overlap. Return one concrete
+// remaining ID so an owner can revoke each legacy grant explicitly.
+func activeGrant(ctx context.Context, tx *sql.Tx, claim, recipient string) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM shares WHERE claim_id=? AND to_project=? AND revoked_at IS NULL
+		ORDER BY created_at,id LIMIT 1`, claim, recipient).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 // ShareClaim explicitly shares one claim into another project.
@@ -282,7 +318,7 @@ func (c *Core) ShareClaim(ctx context.Context, caller Caller, req contract.Admin
 	if err := c.admin(caller); err != nil {
 		return Share{}, err
 	}
-	sh := Share{ID: newID("shr_"), ClaimID: req.ClaimID}
+	sh := Share{ClaimID: req.ClaimID}
 	err := c.write(ctx, func(tx *sql.Tx) error {
 		to, err := c.projectByRef(ctx, tx, req.ToProject)
 		if err != nil {
@@ -290,15 +326,21 @@ func (c *Core) ShareClaim(ctx context.Context, caller Caller, req contract.Admin
 		}
 		sh.ToProject = to
 		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ?`, req.ClaimID).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ?`, req.ClaimID).Scan(&owner); errors.Is(err, sql.ErrNoRows) {
 			return contract.Errf(contract.CodeNotFound, "unknown claim")
+		} else if err != nil {
+			return err
 		}
 		if owner == to {
 			return contract.Errf(contract.CodeInvalid, "claim already belongs to that project")
 		}
+		if sh.ID, err = activeGrant(ctx, tx, sh.ClaimID, to); err != nil || sh.ID != "" {
+			return err
+		}
+		sh.ID = newID("shr_")
 		at := c.now()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, claim_id, to_project, origin, created_at) VALUES (?, ?, ?, ?, ?)`,
-			sh.ID, req.ClaimID, to, mustJSON(map[string]string{"role": "admin"}), c.now()); err != nil {
+			sh.ID, req.ClaimID, to, mustJSON(map[string]string{"role": "admin"}), at); err != nil {
 			return err
 		}
 		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
@@ -309,7 +351,8 @@ func (c *Core) ShareClaim(ctx context.Context, caller Caller, req contract.Admin
 	return sh, err
 }
 
-// Revoke ends a share; cached IDs and cursors stop resolving immediately.
+// Revoke ends only the named grant. Replaying a revoke cannot affect a
+// newer grant, even when it covers the same claim and recipient.
 func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequest) (Share, error) {
 	if err := c.admin(caller); err != nil {
 		return Share{}, err
@@ -321,14 +364,20 @@ func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequ
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return contract.Errf(contract.CodeNotFound, "unknown or already revoked share")
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT id, claim_id, to_project FROM shares WHERE id = ?`, req.ShareID).
-			Scan(&sh.ID, &sh.ClaimID, &sh.ToProject); err != nil {
+			Scan(&sh.ID, &sh.ClaimID, &sh.ToProject); errors.Is(err, sql.ErrNoRows) {
+			return contract.Errf(contract.CodeNotFound, "unknown share")
+		} else if err != nil {
 			return err
 		}
 		sh.Revoked = true
+		if sh.RemainingGrantID, err = activeGrant(ctx, tx, sh.ClaimID, sh.ToProject); err != nil || n == 0 {
+			return err
+		}
 		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
 			return err
 		}
@@ -400,9 +449,7 @@ func (c *Core) environment() (*Environment, string) {
 		return nil, "environment descriptor is invalid"
 	}
 	var e Environment
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&e) != nil || dec.Decode(new(any)) != io.EOF || e.Format != contract.EnvironmentSpec ||
+	if contract.Decode(bytes.NewReader(data), &e) != nil || e.Format != contract.EnvironmentSpec ||
 		e.ActivationEpoch == "" || len(e.ActivationEpoch) > 128 {
 		return nil, "environment descriptor is invalid"
 	}

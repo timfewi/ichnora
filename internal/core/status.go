@@ -58,12 +58,17 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	if err != nil {
 		return nil, 0, err
 	}
-	s, scopeErr := c.scope(ctx, caller)
+	// Scope, generation and all counts must describe one committed state.
+	db, err := c.beginScopedRead(ctx, caller)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer db.Rollback()
+	s, scopeErr := c.scopeAt(ctx, db, caller)
 	if scopeErr != nil && (caller.BoundRoot != "" || scopeErr != errNoScope) {
 		return nil, 0, scopeErr
 	}
-	db := c.store.Read()
-	schema, err := c.store.SchemaVersion(ctx)
+	schema, sqlite, err := store.Versions(ctx, db)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -77,7 +82,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	}
 	res := &StatusResult{
 		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes", "executions_v1", "context_explain"},
-		Service: map[string]any{"version": Version, "contract": contract.Version, "sqlite": c.store.SQLiteVersion(ctx),
+		Service: map[string]any{"version": contract.ReleaseVersion, "contract": contract.Version, "sqlite": sqlite,
 			"schema": schema, "generation": gen, "restore_epoch": epoch, "model_calls": "none"},
 		Storage:  map[string]any{"bytes": c.store.Size(), "write_limit_bytes": c.cfg.Limits.MaxDBBytes + c.cfg.Limits.CaptureReserve},
 		Adapters: map[string]historicalAdapter{}, Tools: map[string]bool{}, Gaps: []string{}, Complete: true,
@@ -93,7 +98,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	}
 	for _, t := range []string{"tabula", "agent-evidence", "ast-index"} {
 		res.Tools[t] = c.tools.Available(t)
-		if !res.Tools[t] {
+		if !res.Tools[t] && c.tools.Configured(t) {
 			res.Gaps = append(res.Gaps, t+": missing_adapter; core retrieval continues without it")
 		}
 	}
@@ -104,7 +109,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		res.Scope = &info
 		res.Counts = map[string]int{}
 		for name, q := range map[string]string{
-			"claims_working":       `SELECT count(*) FROM claims WHERE project_id = ? AND status IN ('observed', 'inferred')`,
+			"claims_active":        `SELECT count(*) FROM claims WHERE project_id = ? AND status IN ('observed', 'inferred')`,
 			"claims_unsupported":   `SELECT count(*) FROM claims WHERE project_id = ? AND status = 'unsupported'`,
 			"claims_disputed":      `SELECT count(*) FROM claims WHERE project_id = ? AND status = 'disputed'`,
 			"claims_history":       `SELECT count(*) FROM claims WHERE project_id = ? AND status IN ('superseded', 'invalidated')`,

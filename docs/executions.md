@@ -130,6 +130,8 @@ indicates a rejected input. Rejected paths stay out of the execution record.
 The runner still owns validation, prerequisites, baselines, diagnostics and
 execution. Even complete declarations are only advisory. They can miss
 indirect dependencies, environment changes or checks added by the runner.
+Repeated JSON fields in a manifest leave its coverage unknown. The same
+ambiguity in a structured report makes the report unavailable.
 
 Use `project-check fast --json` for individual results. The CLI forwards
 stdout and decodes up to 1 MiB of version 1 JSON in memory, retaining only

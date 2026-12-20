@@ -3,12 +3,15 @@
 package config
 
 import (
-	"encoding/json"
+	"bytes"
 	"errors"
-	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/timfewi/ichnora/internal/contract"
 )
 
 // Tools names optional evidence executables by absolute path.
@@ -46,25 +49,23 @@ type Config struct {
 	Limits                Limits `json:"limits"`
 }
 
-// Load reads a configuration file strictly. A missing file yields defaults
-// with no workspace roots, so nothing can be enrolled.
+// Load reads a configuration file strictly. Only the implicit user config
+// may be absent. A missing explicit path must never select another service.
 func Load(path string) (Config, error) {
 	var c Config
-	if path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return c, err
-		}
-		if err == nil {
-			dec := json.NewDecoder(strings.NewReader(string(data)))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(&c); err != nil {
-				return c, errors.New("configuration is not valid JSON for this version")
-			}
-			if err := dec.Decode(new(any)); err != io.EOF {
-				return c, errors.New("configuration is not valid JSON for this version")
-			}
-		}
+	implicit := path == "" && os.Getenv("ICHNORA_CONFIG") == ""
+	if path == "" {
+		path = DefaultConfigPath()
+	}
+	data, err := os.ReadFile(path)
+	if implicit && errors.Is(err, os.ErrNotExist) {
+		return c.WithDefaults()
+	}
+	if err != nil {
+		return c, err
+	}
+	if err := contract.Decode(bytes.NewReader(data), &c); err != nil {
+		return Config{}, errors.New("configuration must be a UTF-8 JSON object with unique, known fields")
 	}
 	return c.WithDefaults()
 }
@@ -82,26 +83,43 @@ func (c Config) WithDefaults() (Config, error) {
 		c.AdminSocket = filepath.Join(runtime, "ichnora", "admin.sock")
 	}
 	l := &c.Limits
+	if l.MaxDBBytes < 0 || l.CaptureReserve < 0 || l.QueueDepth < 0 || l.Readers < 0 || l.ToolTimeoutMillis < 0 || l.ToolOutputBytes < 0 {
+		return c, errors.New("resource limits cannot be negative")
+	}
 	setDefault(&l.MaxDBBytes, 1<<30)
 	setDefault(&l.CaptureReserve, 32<<20)
 	setDefault(&l.QueueDepth, 64)
 	setDefault(&l.Readers, 4)
 	setDefault(&l.ToolTimeoutMillis, 5000)
 	setDefault(&l.ToolOutputBytes, 256<<10)
-	paths := append([]string{c.StateDir, c.AgentSocket, c.AdminSocket, c.ReadOnlyWorktree, c.EnvironmentDescriptor,
-		c.Tools.Tabula, c.Tools.AgentEvidence, c.Tools.ASTIndex, c.Tools.ASTRoot}, c.WorkspaceRoots...)
-	for _, p := range paths {
-		if p != "" && !filepath.IsAbs(p) {
+	if l.MaxDBBytes > math.MaxInt64-l.CaptureReserve {
+		return c, errors.New("database limit plus capture reserve exceeds the supported byte count")
+	}
+	if int64(l.ToolTimeoutMillis) > math.MaxInt64/int64(time.Millisecond) {
+		return c, errors.New("tool_timeout_ms exceeds the supported duration")
+	}
+	// The writer allocates the entire channel during startup.
+	if l.QueueDepth > 65536 {
+		return c, errors.New("queue_depth exceeds 65536 operations")
+	}
+	for _, p := range []string{c.StateDir, c.AgentSocket, c.AdminSocket, c.ReadOnlyWorktree, c.EnvironmentDescriptor,
+		c.Tools.Tabula, c.Tools.AgentEvidence, c.Tools.ASTIndex, c.Tools.ASTRoot} {
+		if p != "" && (!filepath.IsAbs(p) || strings.ContainsRune(p, 0)) {
 			return c, errors.New("configuration paths must be absolute")
 		}
 	}
-	for _, p := range c.ExcludedProjects {
-		if !filepath.IsAbs(p) {
-			return c, errors.New("excluded_projects paths must be absolute")
+	for _, paths := range [][]string{c.WorkspaceRoots, c.ExcludedProjects} {
+		for _, p := range paths {
+			if !filepath.IsAbs(p) || strings.ContainsRune(p, 0) {
+				return c, errors.New("workspace_roots and excluded_projects must contain absolute paths")
+			}
 		}
 	}
 	if c.AgentSocket == "" || c.AdminSocket == "" {
 		return c, errors.New("agent_socket and admin_socket are required when XDG_RUNTIME_DIR is unset")
+	}
+	if filepath.Clean(c.AgentSocket) == filepath.Clean(c.AdminSocket) {
+		return c, errors.New("agent_socket and admin_socket must be distinct")
 	}
 	if c.ReadOnlyWorktree != "" && (c.PruneMissingProjects || c.Tools != (Tools{})) {
 		return c, errors.New("read_only_worktree cannot use missing-project pruning or evidence tools")
@@ -110,7 +128,7 @@ func (c Config) WithDefaults() (Config, error) {
 }
 
 func setDefault[T int | int64](v *T, d T) {
-	if *v <= 0 {
+	if *v == 0 {
 		*v = d
 	}
 }

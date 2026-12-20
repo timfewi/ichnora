@@ -1,6 +1,8 @@
 package policy
 
 import (
+	"bufio"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -77,27 +79,118 @@ func gitDirectory(path string) bool {
 }
 
 func gitMetadata(path string) string {
+	line, _ := readGitLine(path)
+	return line
+}
+
+var errGitMetadata = errors.New("invalid Git metadata")
+
+func openGitFile(path string) (*os.File, error) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errGitMetadata
 	}
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return ""
+		// Once present, a ref that disappears mid-read is not evidence
+		// that a lower-priority packed value is current.
+		return nil, errGitMetadata
 	}
-	defer f.Close()
 	info, err = f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return ""
+		f.Close()
+		return nil, errGitMetadata
 	}
+	return f, nil
+}
+
+func readGitLine(path string) (string, error) {
+	f, err := openGitFile(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
 	const maxBytes = 4096
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil || len(data) > maxBytes {
-		return ""
+		return "", errGitMetadata
 	}
 	line := strings.TrimRight(string(data), "\r\n")
-	if strings.ContainsAny(line, "\x00\r\n") {
-		return ""
+	if line == "" || strings.ContainsAny(line, "\x00\r\n") {
+		return "", errGitMetadata
 	}
-	return line
+	return line, nil
+}
+
+func objectID(s string) (string, error) {
+	if len(s) != 40 && len(s) != 64 || strings.Trim(s, "0") == "" {
+		return "", errGitMetadata
+	}
+	if _, err := hex.DecodeString(s); err != nil {
+		return "", errGitMetadata
+	}
+	return strings.ToLower(s), nil
+}
+
+// GitHead resolves a detached HEAD or a symbolic ref without running Git.
+// A loose ref overrides packed-refs. Only absence permits fallback.
+func (p *Policy) GitHead(root string) (string, error) {
+	primary := p.PrimaryCheckout(root)
+	if primary == "" {
+		return "", errGitMetadata
+	}
+	dir := filepath.Join(root, ".git")
+	if !gitDirectory(dir) {
+		target, ok := strings.CutPrefix(gitMetadata(dir), "gitdir: ")
+		if !ok || target == "" {
+			return "", errGitMetadata
+		}
+		dir = relativeTo(root, target)
+	}
+	h, err := readGitLine(filepath.Join(dir, "HEAD"))
+	if err != nil {
+		return "", err
+	}
+	ref, symbolic := strings.CutPrefix(h, "ref: ")
+	if !symbolic {
+		return objectID(h)
+	}
+	if !strings.HasPrefix(ref, "refs/") || filepath.Clean(ref) != ref || strings.Contains(ref, "..") || strings.ContainsAny(ref, " ~^:?*[\\\t") {
+		return "", errGitMetadata
+	}
+	common := dir
+	if target, err := readGitLine(filepath.Join(dir, "commondir")); err == nil {
+		common = relativeTo(dir, target)
+		if common != filepath.Join(primary, ".git") {
+			return "", errGitMetadata
+		}
+	} else if !errors.Is(err, os.ErrNotExist) || primary != root {
+		return "", errGitMetadata
+	}
+	if strings.HasPrefix(ref, "refs/bisect/") || strings.HasPrefix(ref, "refs/worktree/") || strings.HasPrefix(ref, "refs/rewritten/") {
+		common = dir
+	}
+	if value, err := readGitLine(filepath.Join(common, ref)); err == nil {
+		return objectID(value)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	f, err := openGitFile(filepath.Join(common, "packed-refs"))
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		if sha, name, ok := strings.Cut(scanner.Text(), " "); ok && name == ref {
+			return objectID(sha)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return "", errGitMetadata
 }

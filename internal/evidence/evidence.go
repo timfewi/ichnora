@@ -60,14 +60,29 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return l.Buffer.Write(p)
 }
 
+// Configured distinguishes an optional tool left off from a broken setup.
+func (t *Tools) Configured(name string) bool {
+	return t.exe(name) != "" || name == "ast-index" && t.cfg.ASTRoot != ""
+}
+
 // Available reports whether a tool is configured and executable.
 func (t *Tools) Available(name string) bool {
 	exe := t.exe(name)
-	if exe == "" {
+	if !filepath.IsAbs(exe) {
 		return false
 	}
+	if name == "ast-index" {
+		root, err := os.Stat(t.cfg.ASTRoot)
+		if err != nil || !root.IsDir() {
+			return false
+		}
+	}
 	st, err := os.Stat(exe)
-	return err == nil && st.Mode()&0o111 != 0
+	if err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	_, err = exec.LookPath(exe)
+	return err == nil
 }
 
 func (t *Tools) exe(name string) string {
@@ -89,13 +104,16 @@ func (t *Tools) run(ctx context.Context, name string, args ...string) Outcome {
 	ctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, t.exe(name), args...)
+	// A wrapper may leave its stdout open in a descendant. Bound the
+	// drain after exit or cancellation and discard any partial response.
+	cmd.WaitDelay = min(t.timeout, 250*time.Millisecond)
 	out := &limitedBuffer{max: t.maxOut}
 	cmd.Stdout = out
 	cmd.Stderr = nil
 	cmd.Stdin = nil
 	err := cmd.Run()
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil || errors.Is(err, exec.ErrWaitDelay):
 		return Outcome{Status: Timeout, Tool: name}
 	case out.exceeded:
 		return Outcome{Status: OutputLimit, Tool: name}

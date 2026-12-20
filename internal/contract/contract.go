@@ -8,19 +8,22 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
 const (
+	ReleaseVersion  = "0.16.0"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
 
-	DefaultBudget = 8192
-	MinBudget     = 1024
-	MaxBudget     = 262144
-	PreviewBytes  = 280
-	BudgetUnit    = "UTF-8 bytes"
+	MaxSocketResponse = 2 << 20
+	DefaultBudget     = 8192
+	MinBudget         = 1024
+	MaxBudget         = 262144
+	PreviewBytes      = 280
+	BudgetUnit        = "UTF-8 bytes"
 
 	// TimeFormat is fixed-width UTC, so stored timestamps sort lexically.
 	TimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
@@ -212,15 +215,76 @@ func Truncate(s string, n int) (string, bool) {
 	return s[:cut], true
 }
 
-// Decode reads one JSON request strictly: unknown fields and trailing data are invalid.
+// UnambiguousObject rejects duplicate fields before encoding/json can
+// silently merge or replace them. Token decodes escaped member names.
+// UseNumber keeps this pass independent of numeric precision and range.
+func UnambiguousObject(data []byte) bool {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if first, err := d.Token(); err != nil || first != json.Delim('{') || !uniqueMembers(d, true, false) {
+		return false
+	}
+	_, err := d.Token()
+	return err == io.EOF
+}
+
+func uniqueMembers(d *json.Decoder, object, literalKeys bool) bool {
+	seen := map[string]bool{}
+	for d.More() {
+		var key string
+		if object {
+			tok, err := d.Token()
+			name, ok := tok.(string)
+			if err != nil || !ok {
+				return false
+			}
+			key = name
+			if !literalKeys {
+				// Struct fields match case-insensitively, including Unicode
+				// aliases for ASCII letters in protocol field names.
+				key = strings.ToUpper(strings.ToLower(name))
+			}
+			if seen[key] {
+				return false
+			}
+			seen[key] = true
+		}
+		value, err := d.Token()
+		if err != nil {
+			return false
+		}
+		switch value {
+		case json.Delim('{'):
+			// A verification file map can name both A.go and a.go.
+			if !uniqueMembers(d, true, key == "FILES" || key == "EXPECTED_REVISIONS") {
+				return false
+			}
+		case json.Delim('['):
+			if !uniqueMembers(d, false, false) {
+				return false
+			}
+		}
+	}
+	_, err := d.Token()
+	return err == nil
+}
+
+// Decode reads one bounded JSON request with unique, known fields.
 func Decode(r io.Reader, v any) error {
-	dec := json.NewDecoder(r)
+	var raw bytes.Buffer
+	dec := json.NewDecoder(io.TeeReader(r, &raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return Errf(CodeInvalid, "request is not valid JSON for this operation")
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return Errf(CodeInvalid, "trailing data after request")
+	}
+	if !UnambiguousObject(raw.Bytes()) {
+		return Errf(CodeInvalid, "request must be a UTF-8 JSON object with unique fields")
 	}
 	return nil
 }

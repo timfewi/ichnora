@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -42,6 +43,8 @@ type Server struct {
 	core     *core.Core
 	log      *slog.Logger
 	mu       sync.Mutex
+	stopping bool
+	handlers sync.WaitGroup
 	servers  []*http.Server
 	sem      chan struct{}
 	jobSlots chan struct{}
@@ -49,6 +52,9 @@ type Server struct {
 
 // New creates a server.
 func New(c *core.Core, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
 	return &Server{
 		core: c, log: log,
 		sem:      make(chan struct{}, maxInFlight),
@@ -70,11 +76,28 @@ func Listen(path string, privateDir bool) (net.Listener, error) {
 		if st.Mode()&os.ModeSocket == 0 {
 			return nil, errors.New("socket path exists and is not a socket")
 		}
-		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+		c, err := net.DialTimeout("unix", path, time.Second)
+		if err == nil {
 			c.Close()
 			return nil, errors.New("another service is listening on the socket")
 		}
-		os.Remove(path)
+		// A timeout, permissions error or incompatible socket type is
+		// inconclusive. Never unlink the endpoint on that basis.
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		current, err := os.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if !os.SameFile(st, current) {
+			return nil, errors.New("socket path changed during the stale check")
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -107,6 +130,10 @@ func (s *Server) Serve(ln net.Listener, roles []contract.Role, binding *Worktree
 		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
 	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		return ln.Close()
+	}
 	s.servers = append(s.servers, srv)
 	s.mu.Unlock()
 	err := srv.Serve(ln)
@@ -116,14 +143,30 @@ func (s *Server) Serve(ln net.Listener, roles []contract.Role, binding *Worktree
 	return err
 }
 
-// Shutdown stops all listeners and waits for in-flight requests.
-func (s *Server) Shutdown(ctx context.Context) {
+// Shutdown stops admission on both sockets together. On timeout, close
+// connections to interrupt reads and cancel requests. The store and any
+// worktree binding must remain open until all admitted handlers have left.
+func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
+	s.stopping = true
 	servers := append([]*http.Server(nil), s.servers...)
 	s.mu.Unlock()
+	done := make(chan error, len(servers))
 	for _, srv := range servers {
-		_ = srv.Shutdown(ctx)
+		go func() {
+			err := srv.Shutdown(ctx)
+			if err != nil {
+				err = errors.Join(err, srv.Close())
+			}
+			done <- err
+		}()
 	}
+	var result error
+	for range servers {
+		result = errors.Join(result, <-done)
+	}
+	s.handlers.Wait()
+	return result
 }
 
 // callerFor derives roles and the verified working directory of the peer.
@@ -157,6 +200,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[cont
 		w.WriteHeader(status)
 		_, _ = w.Write(contract.EncodeError(op, e))
 	}
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		fail(http.StatusServiceUnavailable, contract.Errf(contract.CodeBusy, "service is stopping"))
+		return
+	}
+	s.handlers.Add(1)
+	s.mu.Unlock()
+	defer s.handlers.Done()
 	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/v2/") || len(op) > 32 {
 		fail(http.StatusNotFound, contract.Errf(contract.CodeInvalid, "unknown operation"))
 		return
@@ -313,6 +365,9 @@ func dispatchUnbounded[Request, Response any](ctx context.Context, c *core.Core,
 }
 
 func encode(op string, res any, budget int, c *core.Core) ([]byte, *contract.Error) {
+	if op == "projects" {
+		budget = contract.MaxSocketResponse
+	}
 	out, err := contract.Encode(op, res, budget)
 	if err != nil {
 		return nil, c.AsProtocolError(op, err)

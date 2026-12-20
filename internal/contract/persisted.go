@@ -3,6 +3,7 @@ package contract
 import (
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ type ProgressRef struct {
 // include retired fields, so only request decoding rejects unknown fields.
 func DecodeStoredObject[T any](s string) (T, error) {
 	var value T
-	if !utf8.ValidString(s) || !strings.HasPrefix(strings.TrimSpace(s), "{") || json.Unmarshal([]byte(s), &value) != nil {
+	if !UnambiguousObject([]byte(s)) || json.Unmarshal([]byte(s), &value) != nil {
 		return value, InvalidStoredData()
 	}
 	return value, nil
@@ -83,9 +84,13 @@ func StoredCheckpoint(body string) (Checkpoint, error) {
 	return cp, nil
 }
 
+// MeasuredPrefix marks file roots whose digest was verified at capture.
+// Earlier file and AST roots could contain a caller-supplied digest.
+const MeasuredPrefix = "measured:"
+
 // DecodeRef accepts empty legacy metadata for ID-based support. In
 // particular, no missing dependency may silently turn into a match.
-func DecodeRef(role, kind, key, detail string) (Ref, error) {
+func DecodeRef(role, kind, key, detail, root string) (Ref, error) {
 	r, err := DecodeStoredObject[Ref](detail)
 	if err != nil {
 		return Ref{}, err
@@ -98,6 +103,17 @@ func DecodeRef(role, kind, key, detail string) (Ref, error) {
 	}
 	if r.Kind != kind || key == "" || role != "support" && role != "depends" {
 		return Ref{}, InvalidStoredData()
+	}
+	if value, measured := strings.CutPrefix(root, MeasuredPrefix); measured {
+		path, ok := strings.CutSuffix(value, "@"+r.SHA256)
+		if !ok || !isDigest(r.SHA256) || !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path {
+			return Ref{}, InvalidStoredData()
+		}
+		switch kind {
+		case "file", "ast", "json_field", "attempt":
+		default:
+			return Ref{}, InvalidStoredData()
+		}
 	}
 	valid := false
 	switch kind {

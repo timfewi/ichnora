@@ -49,21 +49,41 @@ pkgs.testers.runNixOSTest {
     assert client('printf %s "$ICHNORA_ADMIN_SOCKET"') == "/run/custom-memory/admin/owner.sock"
     status = json.loads(client("ichnora status"))
     assert status["ok"] and status["result"]["scope"]["project"] == "example", status
-    payload = json.dumps({"claims": [{"kind": "decision", "title": "Runtime fixture decision"}]})
+    service = status["result"]["service"]
+    assert client("ichnora version").strip() == service["version"] + " " + service["contract"]
+    assert service["schema"] >= 9 and not any(status["result"]["evidence_tools"].values()), status
+    client("printf original > source.txt")
+    ref = {"kind": "file", "path": "source.txt"}
+    payload = json.dumps({"claims": [{"kind": "decision", "title": "Runtime fixture decision", "support": [ref], "depends": [ref]}]})
     captured = json.loads(client("printf %s " + shlex.quote(payload) + " | ichnora capture"))
     assert captured["ok"], captured
     claim_id = captured["result"]["ids"][0]
 
-    def assert_memory():
-        result = json.loads(client("ichnora search runtime --kind decision"))
+    def assert_memory(expected):
+        evidence = json.loads(client("ichnora evidence " + shlex.quote(claim_id)))
+        assert evidence["ok"] and evidence["result"]["applicability"] == expected, evidence
+        assert evidence["result"]["independent_observations"] == 1, evidence
+        view = "working" if expected == "current" else "review"
+        result = json.loads(client("ichnora search runtime --kind decision --view " + view))
         assert result["ok"], result
         assert claim_id in [item["id"] for item in result["result"]["items"]], result
+        working = json.loads(client("ichnora search runtime --kind decision"))
+        assert working["ok"] and working["result"]["complete"], working
+        active = expected == "current"
+        assert working["result"]["totals"].get("working", 0) == int(active), working
+        assert (claim_id in [item["id"] for item in working["result"]["items"]]) == active, working
 
-    assert_memory()
+    assert_memory("current")
     machine.succeed("systemctl restart ichnora.service")
     machine.wait_for_unit("ichnora.service")
     machine.wait_until_succeeds("test -S /run/custom-memory/agent/reader.sock")
-    assert_memory()
+    assert_memory("current")
+    client("printf changed > source.txt")
+    assert_memory("stale")
+    machine.succeed("systemctl restart ichnora.service")
+    machine.wait_for_unit("ichnora.service")
+    machine.wait_until_succeeds("test -S /run/custom-memory/agent/reader.sock")
+    assert_memory("stale")
     machine.succeed("systemctl stop ichnora.service")
     machine.succeed("mv /home/alice/.local/state/ichnora /home/alice/.local/state/ichnora.saved")
     machine.succeed("systemctl start ichnora.service")
