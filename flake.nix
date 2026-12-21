@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.16.0";
+      version = "0.16.1";
     in
     {
       packages = forAllSystems (
@@ -62,10 +62,11 @@
             let
               pkgs = nixpkgs.legacyPackages.${system};
             in
-            pkgs.runCommand "ichnora-opencode-recall-check" { nativeBuildInputs = [ pkgs.bun ]; } ''
-              bun test ${./integrations/opencode}/index.test.js
-              touch "$out"
-            '';
+            pkgs.runCommand "ichnora-opencode-recall-check" { nativeBuildInputs = [ (import ./bun.nix pkgs) ]; }
+              ''
+                bun test ${./integrations/opencode}/index.test.js
+                touch "$out"
+              '';
           module-eval = import ./tests/module-eval.nix {
             inherit nixpkgs self;
             pkgs = nixpkgs.legacyPackages.${system};
