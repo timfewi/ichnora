@@ -1,0 +1,43 @@
+name: Weekly Go checks
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [race, fuzz, benchmark]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@91f6a0f59e94dfb2cfed0f4000f36a68ead1d20c # v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Run the race detector
+        if: matrix.check == 'race'
+        run: nix develop --no-update-lock-file .#go --command go test -tags libsqlite3 -race -count=1 -timeout=12m ./...
+      - name: Fuzz JSON fields and reference identity
+        if: matrix.check == 'fuzz'
+        run: |
+          nix develop --no-update-lock-file .#go --command go test -run='^$' -fuzz='^FuzzRepeatedJSONFields$' -fuzztime=60s ./internal/contract
+          nix develop --no-update-lock-file .#go --command go test -run='^$' -fuzz='^FuzzCaptureReferenceIdentity$' -fuzztime=60s ./internal/core
+      - name: Compare synthetic search and resume with last week
+        if: matrix.check == 'benchmark'
+        run: |
+          baseline=$(git rev-list --first-parent -1 --before="7 days ago" HEAD)
+          test -n "$baseline"
+          echo "Comparing $baseline with $GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/previous"
+          git archive "$baseline" | tar -x -C "$RUNNER_TEMP/previous"
+          nix develop --no-update-lock-file .#go --command python3 tests/compare_benchmarks.py "$RUNNER_TEMP/previous"

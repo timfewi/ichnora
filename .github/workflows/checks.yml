@@ -23,6 +23,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test automatic version bumps
+        run: bash tests/version-hooks.sh
       - name: Require a version bump in every pull request commit
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -41,17 +43,65 @@ jobs:
       - uses: cachix/install-nix-action@91f6a0f59e94dfb2cfed0f4000f36a68ead1d20c # v31
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            system-features = nixos-test benchmark big-parallel kvm
+      - name: Check Go dependencies and Nix pins
+        shell: bash
+        run: |
+          scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . project-check#supply-chain)
+          # Keep package names and versions out of this step's logs.
+          "$scanner/bin/check-supply-chain" go.mod flake.lock 2>&1 |
+            awk '/^project-check: advisory / { n++ } END { print n+0, "advisories. Run check-supply-chain locally for details." }'
+      - name: Resolve the pinned project-check core
+        id: core
+        run: |
+          core=$(nix eval --raw --no-update-lock-file .#devShells.x86_64-linux.default.projectCheckCore.outPath)
+          echo "path=$core" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ${{ runner.temp }}/project-check
+          key: project-check-v1-${{ steps.core.outputs.path }}
+      - name: Import the cached core or let Nix rebuild it
+        if: steps.cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        env:
+          CORE: ${{ steps.core.outputs.path }}
+        # Trust only the exact match from this repository's Actions cache for this copy.
+        run: nix copy --no-check-sigs --from "file://$RUNNER_TEMP/project-check" "$CORE"
       - name: Audit GitHub Actions workflows
         run: nix develop --no-update-lock-file . --command zizmor --offline .github/workflows
       - name: Check for known Go vulnerabilities
         run: nix develop --no-update-lock-file . --command govulncheck -tags=libsqlite3 ./...
       - name: Check formatting, static analysis and synthetic Go scenarios
         run: nix develop --no-update-lock-file . --command just check
-      - name: Build the pinned package and check the NixOS module and OpenCode plugin
-        run: nix build --no-link --no-update-lock-file .#checks.x86_64-linux.package .#checks.x86_64-linux.portable .#checks.x86_64-linux.module-eval .#checks.x86_64-linux.opencode-recall
+      - name: Export the compiled core and its runtime dependencies
+        id: export
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          CORE: ${{ steps.core.outputs.path }}
+        run: nix copy --to "file://$RUNNER_TEMP/project-check?compression=none" "$CORE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.export.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/project-check
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  package-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@91f6a0f59e94dfb2cfed0f4000f36a68ead1d20c # v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Build the pinned package and check the NixOS module
+        run: nix build --no-link --no-update-lock-file .#checks.x86_64-linux.package .#checks.x86_64-linux.portable .#checks.x86_64-linux.module-eval
       - name: Enable the VM test on the isolated hosted runner
         run: sudo chmod a+rw /dev/kvm
       - name: Start the NixOS service and verify custom sockets and restart

@@ -40,3 +40,7 @@ build *args:
 # Refresh and open the local Tabula overview.
 tabula-view:
     @tabula view . --open
+
+# Raise the package and CLI versions together.
+bump level="patch":
+    @python3 .bump-version.py "$1"

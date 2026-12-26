@@ -129,6 +129,16 @@ Expose only the agent socket to restricted clients. Keep the admin socket and
 state directory outside their view. Roles provide no isolation from arbitrary
 processes with the service UID.
 
+### Migrate from the OpenCode plugin
+
+Remove the Ichnora entry from `plugins` before upgrading to 0.17. The package
+no longer installs `share/ichnora/opencode`. Keep any existing Ichnora MCP
+registration. Otherwise register the command above as a
+[local MCP server](https://opencode.ai/docs/mcp-servers/#local).
+Restart OpenCode in the checkout, verify `memory_status({})` and request
+`memory_context` with a focused query. The agent now requests memory explicitly.
+No plugin appends excerpts to each prompt.
+
 ## macOS read-only prototype
 
 Use native Go as specified in [go.mod](../go.mod), Clang and SQLite with
@@ -195,33 +205,6 @@ Do not register it in both `hooks.json` and `config.toml`.
 
 The command must run in the directory reported by the hook. If a client
 cannot run hooks there, use explicit MCP recall instead.
-
-### OpenCode
-
-Use the OpenCode 2.4 server plugin API. Merge the plugin into the `plugins`
-list of your user `opencode.json`. Use the absolute package directory
-containing `index.js` (under `share/ichnora/opencode`), or the matching
-[`integrations/opencode`](../integrations/opencode) directory from this release.
-The plugin has no extra package dependencies. Reload the server after changing
-its plugin configuration.
-
-```json
-{
-  "plugins": [
-    {
-      "package": "/absolute/share/ichnora/opencode",
-      "options": {
-        "command": [
-          "/absolute/bin/ichnora",
-          "recall",
-          "--socket",
-          "/run/ichnora/agent.sock"
-        ]
-      }
-    }
-  ]
-}
-```
 
 ## Record an improvement attempt
 

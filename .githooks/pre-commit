@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# A merge keeps the version selected by its parents.
+if git rev-parse --verify -q MERGE_HEAD >/dev/null || ! git rev-parse --verify -q HEAD >/dev/null; then
+  exit 0
+fi
+exec python3 .bump-version.py --staged "${ICHNORA_BUMP:-patch}"

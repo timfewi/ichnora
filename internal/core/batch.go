@@ -30,6 +30,11 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 	if err != nil {
 		return err
 	}
+	// Adjacent claims often cite the same file. Keep one successful decode
+	// per cursor, keyed by every DecodeRef input. State and loss stay per row.
+	type refInput struct{ role, kind, key, detail, root string }
+	var previous refInput
+	var decoded contract.Ref
 	for rows.Next() {
 		var r refRow
 		var id, detail string
@@ -37,11 +42,16 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 			rows.Close()
 			return err
 		}
-		r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail, r.Root)
-		if err != nil {
-			rows.Close()
-			return err
+		input := refInput{r.Role, r.Kind, r.Ref, detail, r.Root}
+		if decoded.Kind == "" || input != previous {
+			decoded, err = contract.DecodeRef(input.role, input.kind, input.key, input.detail, input.root)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			previous = input
 		}
+		r.Detail = decoded
 		if r.State == "ok" && (r.Kind == "claim" || privateSupport(r.Kind)) && (len(internal) == 0 || internal[len(internal)-1] != id) {
 			internal = append(internal, id)
 		}

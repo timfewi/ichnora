@@ -9,8 +9,8 @@ The Linux flake also builds a portable executable with static SQLite and musl.
 ## Follow a request
 
 The [CLI](../cmd/ichnora/main.go) renders optional hook output from
-[scoped recall](../cmd/ichnora/recall.go) without project IDs. The
-[OpenCode plugin](../integrations/opencode/index.js) invokes the same command.
+[scoped recall](../cmd/ichnora/recall.go) without project IDs.
+Clients use the same stdio MCP bridge for explicit recall.
 The CLI prints the [MCP bridge](../internal/mcpbridge/mcpbridge.go) guide
 offline with `--instructions`. Both use the [Unix socket client](../internal/server/client.go).
 It checks the operation, contract and result before reporting success.
@@ -42,6 +42,8 @@ The [record reader](../internal/core/pages.go) chunks only projected records.
 stored source turns. [SQL filters](../internal/core/search_query.go)
 limit exact file requests to local paths. The [batch reader](../internal/core/batch.go)
 loads references and current conflicts for the selected candidates.
+It reuses the previous validated reference only for identical decoder inputs
+in the same cursor. Each row keeps its own loss state.
 Agents write memory only through explicit CLI or MCP requests. Ichnora
 does not read native transcripts. Sessions, events and turns
 stored by the retired native adapters stay readable, and the

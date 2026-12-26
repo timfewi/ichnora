@@ -1,23 +1,25 @@
-{ pkgs, inputs, ... }:
+args@{ pkgs, inputs, ... }:
 {
   packages = [
+    pkgs.git
+    pkgs.go_1_26
+    pkgs.pkg-config
+    pkgs.python3
+    pkgs.sqlite
+  ]
+  ++ pkgs.lib.optionals (!(args.goOnly or false)) [
     inputs.project-check.packages.${pkgs.stdenv.hostPlatform.system}.project-check
     pkgs.bashInteractive
     pkgs.coreutils
     pkgs.deadnix
-    pkgs.git
-    pkgs.go_1_26
     pkgs.govulncheck
     pkgs.jq
     pkgs.just
     pkgs.nix
     pkgs.nixfmt
-    pkgs.pkg-config
     pkgs.prettier
-    pkgs.python3
     pkgs.ripgrep
     pkgs.shfmt
-    pkgs.sqlite
     pkgs.statix
     pkgs.zizmor
   ];

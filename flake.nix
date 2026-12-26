@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/aa994752b26810444f71141fd14eb427c0748824";
     project-check = {
-      url = "github:timfewi/project-check/f0a319f3b3cc0b93371bc13f4e684dd2ada2ef73";
+      url = "github:timfewi/project-check/c1fd5593d78961636e5dca0bf18e02a37cc19b38";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.16.2";
+      version = "0.17.0";
     in
     {
       packages = forAllSystems (
@@ -58,15 +58,6 @@
           # Building it runs `go test` against the linked Nix SQLite.
           package = self.packages.${system}.ichnora;
           inherit (self.packages.${system}) portable;
-          opencode-recall =
-            let
-              pkgs = nixpkgs.legacyPackages.${system};
-            in
-            pkgs.runCommand "ichnora-opencode-recall-check" { nativeBuildInputs = [ (import ./bun.nix pkgs) ]; }
-              ''
-                bun test ${./integrations/opencode}/index.test.js
-                touch "$out"
-              '';
           module-eval = import ./tests/module-eval.nix {
             inherit nixpkgs self;
             pkgs = nixpkgs.legacyPackages.${system};
@@ -84,9 +75,20 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          shell = import ./devenv.nix;
         in
         {
-          default = pkgs.mkShell (import ./devenv.nix { inherit pkgs inputs; });
+          default = pkgs.mkShell (
+            shell { inherit pkgs inputs; }
+            // {
+              # Upstream's rust-tests output is the compiled core without the scanner.
+              passthru.projectCheckCore = inputs.project-check.checks.${system}.rust-tests;
+            }
+          );
+          go = pkgs.mkShell (shell {
+            inherit pkgs inputs;
+            goOnly = true;
+          });
         }
       );
 

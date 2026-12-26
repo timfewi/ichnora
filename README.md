@@ -136,7 +136,8 @@ Register a **stdio MCP server** in your harness:
   The bridge's directory determines scope, not a project name in a request.
 
 See [client setup](docs/operations.md#register-clients) for details. The
-CLI and MCP bridge do not require hooks or plugins.
+CLI and MCP bridge do not require hooks or plugins. For OpenCode upgrades,
+see [plugin migration](docs/operations.md#migrate-from-the-opencode-plugin).
 
 Ichnora no longer captures native transcripts. If you used the retired
 transcript adapters, follow the [upgrade steps](docs/operations.md#switch-from-native-adapters).
