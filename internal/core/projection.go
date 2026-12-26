@@ -25,9 +25,35 @@ func visibleText(ctx context.Context, q querier, s Scope, text string) (string, 
 		if ok {
 			return id
 		}
+		if !claimIDKnown(ctx, q, id) {
+			// ID-shaped text that no record ever referenced is ordinary
+			// content, not a hidden identifier.
+			return id
+		}
 		return "[unavailable]"
 	})
 	return projected, failure
+}
+
+// claimIDKnown reports whether id ever named a claim in any project, even
+// after retention removed its row, so projection hides real identifiers
+// while leaving coincidental ID-shaped text untouched.
+func claimIDKnown(ctx context.Context, q querier, id string) bool {
+	var known bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+	  SELECT 1 FROM claims WHERE id = ?
+	  UNION ALL SELECT 1 FROM claim_changes WHERE claim_id = ? OR related_id = ?
+	  UNION ALL SELECT 1 FROM links WHERE from_id = ? OR to_id = ?
+	  UNION ALL SELECT 1 FROM refs WHERE ref = ?
+	  UNION ALL SELECT 1 FROM shares WHERE claim_id = ?
+	  UNION ALL SELECT 1 FROM receipt_subjects WHERE subject_id = ?
+	  UNION ALL SELECT 1 FROM checkpoints WHERE instr(body, ?) > 0
+	  UNION ALL SELECT 1 FROM transitions WHERE instr(reason, ?) > 0
+	  UNION ALL SELECT 1 FROM turns_fts WHERE turns_fts MATCH ?)`, id, id, id, id, id, id, id, id, id, id, `"`+id+`"`).Scan(&known)
+	if err != nil {
+		return true
+	}
+	return known
 }
 
 func projectClaim(ctx context.Context, q querier, s Scope, cl *claimRow) error {
@@ -71,11 +97,12 @@ const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
 func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
 	var hidden [][]int
 	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
-		_, ok, err := inScopeClaim(ctx, q, s, text[span[0]:span[1]])
+		id := text[span[0]:span[1]]
+		_, ok, err := inScopeClaim(ctx, q, s, id)
 		if err != nil {
 			return false, err
 		}
-		if !ok {
+		if !ok && claimIDKnown(ctx, q, id) {
 			hidden = append(hidden, span)
 		}
 	}

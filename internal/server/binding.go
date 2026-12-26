@@ -46,7 +46,7 @@ func (b *WorktreeBinding) matches(cwd string) bool {
 		return false
 	}
 	canonical, err := filepath.EvalSymlinks(cwd)
-	if err != nil || canonical != cwd {
+	if err != nil || !policy.Within(b.root, canonical) {
 		return false
 	}
 	st, err := os.Stat(cwd)

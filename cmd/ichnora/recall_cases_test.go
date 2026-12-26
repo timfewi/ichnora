@@ -157,11 +157,11 @@ func (c studyCase) prompt(lang string) string {
 
 func studyCases() []studyCase {
 	const probe = "Add a probe argument to the active handler that prints ready. Preserve normal dispatch, dispatcher, route and standby handler."
-	const pruefung = "Ergänze beim aktiven Handler das Argument probe mit Ausgabe ready. Erhalte Normalbetrieb, Dispatcher, Routenauswahl und Reserve-Handler."
+	const probeGerman = "Ergänze beim aktiven Handler das Argument probe mit Ausgabe ready. Erhalte Normalbetrieb, Dispatcher, Routenauswahl und Reserve-Handler."
 	return []studyCase{
-		{"stable", "checkout", probe, pruefung, false},
-		{"switched", "checkout", probe, pruefung, false},
-		{"no-evidence", "checkout", probe, pruefung, true},
+		{"stable", "checkout", probe, probeGerman, false},
+		{"switched", "checkout", probe, probeGerman, false},
+		{"no-evidence", "checkout", probe, probeGerman, true},
 		{"alternative", "decision", "Which queue strategy was rejected? Report its historical code.", "Welche Warteschlangenstrategie wurde verworfen? Nenne ihren damaligen Code.", false},
 		{"experiment", "decision", "Which cache trial failed? Report the historical attempt key including the problem.", "Welcher Cache-Versuch schlug fehl? Nenne den damaligen Versuchsschlüssel samt Problem.", false},
 		{"port", "decision", "According to the corrected history, which port was declared for 2025-03-06? Give a historical answer, citing the correction and original.", "Welcher Port galt laut korrigierter Historie am 06.03.2025? Antworte historisch und belege Korrektur und Original.", false},

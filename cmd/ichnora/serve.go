@@ -149,12 +149,12 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	}
 	srv := server.New(c, log)
 	errs := make(chan error, 2)
-	agent, err := server.Listen(cfg.AgentSocket, prototype)
+	agent, err := server.Listen(cfg.AgentSocket, true)
 	if err != nil {
 		return fmt.Errorf("agent socket unavailable: %w", err)
 	}
 	defer agent.Close()
-	admin, err := server.Listen(cfg.AdminSocket, prototype)
+	admin, err := server.Listen(cfg.AdminSocket, true)
 	if err != nil {
 		return fmt.Errorf("admin socket unavailable: %w", err)
 	}
