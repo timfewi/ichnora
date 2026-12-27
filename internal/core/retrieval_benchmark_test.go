@@ -246,3 +246,115 @@ func TestBatchEvidenceMatchesIndividualReads(t *testing.T) {
 		t.Fatalf("compared %d: %v", compared, err)
 	}
 }
+
+// projectionFixture gives a recipient local IDs and two foreign claims. Only
+// the first grant is active. The caller controls the number of embedded IDs.
+func projectionFixture(t testing.TB) (*Core, Caller, Scope, Share, string) {
+	t.Helper()
+	c, user, s := retrievalFixture(t, 300)
+	ctx := t.Context()
+	owner := user
+	owner.Cwd = filepath.Join(filepath.Dir(user.Cwd), "owner")
+	if err := os.MkdirAll(filepath.Join(owner.Cwd, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Enroll(ctx, user, contract.AdminRequest{Path: owner.Cwd}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Capture(ctx, owner, contract.CaptureRequest{Claims: []contract.ClaimInput{
+		{Kind: "decision", Title: "Public fixture rule"},
+		{Kind: "decision", Title: "Retired fixture rule"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := make([]Share, 2)
+	for i, id := range res.IDs {
+		grants[i], err = c.ShareClaim(ctx, user, contract.AdminRequest{ClaimID: id, ToProject: s.ProjectID})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.Revoke(ctx, user, contract.AdminRequest{ShareID: grants[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	return c, user, s, grants[0], grants[1].ClaimID
+}
+
+func projectionBody(active, revoked string, count int) string {
+	keys := []string{active, revoked, "clm_ffffffffffffffffffffffff"}
+	for len(keys) < count {
+		keys = append(keys, fmt.Sprintf("clm_%024x", len(keys)))
+	}
+	return strings.Join(keys[:count], " ")
+}
+
+// BenchmarkScopedRetrievalProjection times a full Core.Search plus encoding.
+// Count SQL separately on the same scoped page so the meter does not
+// instrument the timed requests. Setup includes a revoked and an active grant.
+func BenchmarkScopedRetrievalProjection(b *testing.B) {
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{"0", 0}, {"1", 1}, {"repeat", 1}, {"2", 2}, {"4", 4},
+		{"8", 8}, {"64", 64}, {"256", 256}, {"max", 282},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			c, user, _, active, revoked := projectionFixture(b)
+			ctx := b.Context()
+			body := projectionBody(active.ClaimID, revoked, tc.count)
+			switch tc.name {
+			case "repeat":
+				body = strings.Repeat(body+" ", 63) + body
+			case "max":
+				body += strings.Repeat("x", 8192-len(body))
+			}
+			_, err := c.Capture(ctx, user, contract.CaptureRequest{Claims: []contract.ClaimInput{
+				{Kind: "note", Title: "Rollout manifest", Body: body},
+			}})
+			if err != nil {
+				b.Fatal(err)
+			}
+			req := contract.SearchRequest{Query: "rollout", View: "all", Limit: 10, MaxBytes: 8192}
+			tx, err := c.beginScopedRead(ctx, user)
+			if err != nil {
+				b.Fatal(err)
+			}
+			m := &queryMeter{querier: tx}
+			s, ev, err := c.lookupScope(ctx, m, user)
+			if err != nil {
+				tx.Rollback()
+				b.Fatal(err)
+			}
+			page, err := c.searchPage(ctx, m, s, ev, req, req.MaxBytes, "", "", nil)
+			tx.Rollback()
+			if err != nil || len(page.Items) != 1 {
+				b.Fatalf("invalid fixture: %+v %v", page, err)
+			}
+			samples := make([]time.Duration, b.N)
+			var size int
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := range b.N {
+				start := time.Now()
+				res, budget, err := c.Search(ctx, user, req)
+				if err != nil {
+					b.Fatal(err)
+				}
+				out, err := contract.Encode("search", res, budget)
+				if err != nil {
+					b.Fatal(err)
+				}
+				samples[i] = time.Since(start)
+				size = len(out)
+			}
+			b.StopTimer()
+			slices.Sort(samples)
+			b.ReportMetric(float64(samples[len(samples)/2].Microseconds()), "p50-us")
+			b.ReportMetric(float64(samples[(len(samples)*95-1)/100].Microseconds()), "p95-us")
+			b.ReportMetric(float64(m.calls), "page-SQL/op")
+			b.ReportMetric(float64(size), "response-B")
+		})
+	}
+}
