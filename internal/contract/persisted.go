@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
@@ -67,9 +68,20 @@ func StoredValidity(from, end, due string) error {
 // encoding/json decodes a null list member as the zero value. A damaged
 // constraint or verification must not become an empty instruction.
 func StoredCheckpoint(body string) (Checkpoint, error) {
-	cp, err := DecodeStoredObject[Checkpoint](body)
+	record, err := DecodeStoredObject[struct {
+		Checkpoint
+		Set json.RawMessage `json:"working_set"`
+	}](body)
 	if err != nil {
 		return Checkpoint{}, err
+	}
+	cp := record.Checkpoint
+	if record.Set != nil {
+		var set WorkingSet
+		if Decode(bytes.NewReader(record.Set), &set) != nil || set.Validate(true) != nil {
+			return Checkpoint{}, InvalidStoredData()
+		}
+		cp.WorkingSet = &set
 	}
 	for _, list := range [][]string{cp.Constraints, cp.Completed, cp.Remaining, cp.Blockers, cp.Decisions} {
 		if slices.ContainsFunc(list, func(v string) bool { return strings.TrimSpace(v) == "" }) {

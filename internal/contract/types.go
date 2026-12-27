@@ -391,6 +391,7 @@ type Checkpoint struct {
 	Remaining    []string       `json:"remaining,omitzero"`
 	Blockers     []string       `json:"blockers,omitzero"`
 	NextAction   string         `json:"next_action,omitempty"`
+	WorkingSet   *WorkingSet    `json:"working_set,omitempty" jsonschema:"replace the complete step and references; clear with {clear:true}; changing action or objective clears an omitted set"`
 	Decisions    []string       `json:"decisions,omitzero" jsonschema:"claim IDs"`
 	Verification []Verification `json:"verification,omitzero" jsonschema:"check results with the inputs they ran against"`
 }

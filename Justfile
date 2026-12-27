@@ -37,6 +37,18 @@ test *args:
 build *args:
     @go build -tags libsqlite3 "$@" ./...
 
+# Compare bounded retention and step recovery without a model.
+sidekick-replay mode="assist":
+    @ICHNORA_SIDEKICK_EVALUATION=fixture ICHNORA_SIDEKICK_MODE="$1" ICHNORA_SIDEKICK_REVISION="$(git rev-parse HEAD)" go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekick(FIFO|Replay|Delivery|Signals|Progress|Protocol)$' ./cmd/ichnora
+
+# Test fresh CLI and MCP handoffs against private synthetic services.
+sidekick-smoke:
+    @go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekick(Handoff|Envelope|Policy.*|Claim.*|Selections.*)$' ./cmd/ichnora
+
+# Experimental: evaluate a local model for optional inputs (shadow or assist).
+sidekick-local mode:
+    @ICHNORA_SIDEKICK_EVALUATION=local ICHNORA_SIDEKICK_MODE="$1" ICHNORA_SIDEKICK_REVISION="$(git rev-parse HEAD)" go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekickReplay$' ./cmd/ichnora
+
 # Refresh and open the local Tabula overview.
 tabula-view:
     @tabula view . --open

@@ -8,19 +8,16 @@ The Linux flake also builds a portable executable with static SQLite and musl.
 
 ## Follow a request
 
-The [CLI](../cmd/ichnora/main.go) renders optional hook output from
-[scoped recall](../cmd/ichnora/recall.go) without project IDs.
-Clients use the same stdio MCP bridge for explicit recall.
-The CLI prints the [MCP bridge](../internal/mcpbridge/mcpbridge.go) guide
-offline with `--instructions`. Both use the [Unix socket client](../internal/server/client.go).
-It checks the operation, contract and result before reporting success.
+The [CLI](../cmd/ichnora/main.go) renders [scoped recall](../cmd/ichnora/recall.go)
+without project IDs and prints the [MCP bridge](../internal/mcpbridge/mcpbridge.go)
+guide with `--instructions`. Both use the [socket client](../internal/server/client.go)
+to check the operation, contract and result.
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. It drains handlers before closing storage.
 The [server](../internal/server/server.go) derives
 scope from the peer's working directory. Linux checks peer identity before
 and after reading the path. A payload cannot choose its project.
-The server limits job requests separately to leave capacity for completions.
-Only those bounded job requests can queue briefly when all slots are busy.
+Only bounded job requests can queue briefly, reserving slots for completions.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
 and linked worktrees on first use, honoring exclusions and withdrawals.
 Manual enrollment and withdrawal return their own transaction's result.
@@ -43,14 +40,11 @@ The [record reader](../internal/core/pages.go) chunks only projected records.
 stored source turns. [SQL filters](../internal/core/search_query.go)
 limit exact file requests to local paths. The [batch reader](../internal/core/batch.go)
 loads references and current conflicts for the selected candidates.
-It reuses the previous validated reference only for identical decoder inputs
-in the same cursor. Each row keeps its own loss state.
-Agents write memory only through explicit CLI or MCP requests. Ichnora
-does not read native transcripts. Sessions, events and turns
-stored by the retired native adapters stay readable, and the
-[claim support reader](../internal/core/claims.go) uses their provenance so
-versions of one message count as one source. Capture rejects conflicting
-reference keys before writing the batch. The [source cache](../internal/core/json_field.go)
+Only identical adjacent decoder inputs share validation, never loss state.
+Writes are explicit. Native transcripts are never collected. The
+[claim support reader](../internal/core/claims.go) counts historical versions
+of one message as one source. Capture rejects conflicting reference keys.
+The [source cache](../internal/core/json_field.go)
 keeps whole-file and JSON checks on the same bytes across document eviction.
 Git revision checks in `internal/policy/git.go` fall back to packed values
 only for missing loose references. [Projection](../internal/core/projection.go)
@@ -70,16 +64,14 @@ The [evidence reader](../internal/core/evidence.go) exposes comparison outcomes,
 stable reasons, the evaluation time and the worktree used. It counts
 identical file bytes once. Unconfirmed legacy file digests block working
 recall of the claim and its derivatives.
-[Task resume](../internal/core/tasks.go) rebuilds the selected task
-from its accepted checkpoint and current evidence. Stored attempts keep
-their [SIM history](../internal/core/sim.go).
-The same task reader decodes rows for the project-scoped task list and for
-individual task reads. [Context](../internal/core/context.go) reuses search
-and its optional lookup for a compact preview of a few claims or an explicit
-task without changing it. A named lookup keeps a conflicting target and its
-conflict partners visible next to the referring claim. An optional explanation
-uses the same [preview budget](../internal/contract/context.go) to report
-which jobs and claims fit.
+[Task resume](../internal/core/tasks.go) and [working sets](../internal/core/working_set.go)
+share `internal/core/task_evidence.go`. Only explicit references in
+`internal/contract/working_set.go` request measured spans through
+`internal/core/working_sources.go`. Required material
+fits before optional ranking. [Context](../internal/core/context.go) defaults
+to search previews with conflict partners and optional explanations under
+one [preview budget](../internal/contract/context.go). Attempts keep their
+[SIM history](../internal/core/sim.go).
 
 ## Follow an execution
 
@@ -150,6 +142,8 @@ isolated services.
 checkpoint inheritance, local conflict notifications and deletion across
 historical cutoffs and SIM projections.
 [Recall fixtures](../cmd/ichnora/recall_eval_test.go) exercise scoped retrieval.
+`cmd/ichnora/sidekick_replay_test.go` grades simultaneous coverage.
+`cmd/ichnora/working_set_test.go` checks fresh clients.
 The [offline study](../cmd/ichnora/study_test.go) compares synthetic handoffs.
 Its corrected control uses the [P0 patch](../cmd/ichnora/testdata/p0.patch)
 on commit `b6de983` via `ICHNORA_STUDY_P0`. The [VM handoff](../tests/e2e/run.py)

@@ -35,6 +35,61 @@ bash docs/examples/decision-demo.sh ./result/bin/ichnora
 The script starts a temporary service for a synthetic project. No agent or
 harness setup is needed.
 
+### Recover one step
+
+With `working_set_v1` in `ichnora status`, record the next step's inputs
+early in a [task checkpoint](docs/contract.md#working-sets). Keep the accepted
+task ID and revision with the verified project and worktree outside the
+conversation. After losing context, check scope and request one packet:
+
+```sh
+ichnora context --task "$TASK_ID" --mode working_set --max-bytes 8192
+```
+
+MCP `memory_context` takes `{"task_id":"tsk_example","mode":"working_set","max_bytes":8192}`.
+Check the returned revision and step, `result.working_set.status` and the
+actual delivered data. `ready` covers the declared inputs in this envelope.
+Only the caller can verify what reaches its next request. If the ID is lost,
+list tasks and select one explicitly. Use `resume` for a full continuation.
+
+### Local Sidekick comparison
+
+From the checkout on Linux, build and run each temporary demo separately:
+
+```sh
+nix develop . -c just build
+nix develop . -c systemd-run --user --scope --quiet -p RuntimeMaxSec=90s -p TimeoutStopSec=3s -- just sidekick-replay
+nix develop . -c systemd-run --user --scope --quiet -p RuntimeMaxSec=90s -p TimeoutStopSec=3s -- just sidekick-smoke
+```
+
+Replay prints graded passes for four arms and a private `metrics.json` path.
+Expect pairwise steps to pass in every arm, joint recovery to pass when the
+packet fits, and undersized steps to remain incomplete. Smoke checks fresh
+CLI → MCP and MCP → CLI handoffs. Both use temporary repositories, homes,
+services and sockets. They clean up automatically; delete just the printed
+metrics file and its empty parent directory when finished.
+
+The default comparison uses a synthetic selector. `just sidekick-replay off`
+disables suggestions; `shadow` scores them without applying them.
+
+#### Experimental: local model selection
+
+Working-set recovery is deterministic by default. A local model can rank
+**optional** inputs in an offline experiment. The synthetic comparison does
+not establish a model benefit. To try it, supply an
+[offline executable](docs/contract.md#offline-evaluation) and start with
+`shadow` to evaluate suggestions before applying them in `assist`:
+
+```sh
+export ICHNORA_CONTEXT_SELECTOR_RUNNER=/absolute/path/to/local-selector
+nix develop . -c systemd-run --user --scope --quiet -p RuntimeMaxSec=90s -p TimeoutStopSec=3s -- just sidekick-local shadow
+nix develop . -c systemd-run --user --scope --quiet -p RuntimeMaxSec=90s -p TimeoutStopSec=3s -- just sidekick-local assist
+unset ICHNORA_CONTEXT_SELECTOR_RUNNER
+```
+
+Omit `proposal` for deterministic service selection. No model is installed
+or invoked by the service, CLI or MCP bridge.
+
 ## Build and install
 
 Ichnora builds only for Linux and macOS. Linux supports the full service.

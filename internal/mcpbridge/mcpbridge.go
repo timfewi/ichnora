@@ -31,6 +31,10 @@ instead of reading or writing memory.
 Use ichnora context QUERY (memory_context) for a compact preview. Pass --task
 TASK_ID (MCP: task_id) to preview an explicitly selected task without resuming it.
 If result.context is absent, there is no memory block to use.
+With working_set_v1, checkpoint the next step's required inputs early.
+If lost, request memory_context with task_id and mode working_set once before
+repeating full reads. Check revision, step and delivered data. Refresh stale
+evidence; split the step on insufficient_budget. Recovery requires a caller.
 Use ichnora search QUERY (memory_search) to explore more results.
 Check result.features and the tool schema before using optional fields.
 Use file_filter for an exact local path and projection compact for IDs.
@@ -127,6 +131,10 @@ func taskSchema() *jsonschema.Schema {
 	enum(s, "action", "list", "create", "checkpoint", "transition", "resume")
 	enum(s, "to", "active", "blocked", "completed", "cancelled", "reopened")
 	enum(s.Properties["checkpoint"].Properties["verification"].Items, "outcome", "passed", "failed", "skipped")
+	w := s.Properties["checkpoint"].Properties["working_set"]
+	for _, name := range []string{"required", "optional"} {
+		enum(w.Properties[name].Items, "fidelity", "exact", "claim")
+	}
 	return s
 }
 
@@ -180,8 +188,10 @@ func Server(version string, client server.Client) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.JobsRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "jobs", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget),
-		Description: "Get a few applicable claims or preview an explicit task without resuming it. Check memory_status({}) if scope is unknown. No context block if nothing useful applies; read or verify a claim by ID."},
+	contextSchema := withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget)
+	enum(contextSchema, "mode", "working_set", "shortlist")
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: contextSchema,
+		Description: "Preview claims or an explicit task. With working_set_v1, use mode working_set and task_id for one verified step packet or shortlist for optional candidates. Check memory_status({}) if scope is unknown."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ContextRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "context", in)
 		})

@@ -140,6 +140,16 @@ func filterDecisions(ctx context.Context, q querier, s Scope, cp *contract.Check
 
 // projectCheckpoint filters only the decoded response, not the stored history.
 func projectCheckpoint(ctx context.Context, q querier, s Scope, cp *contract.Checkpoint) error {
+	for _, ref := range cp.WorkingSet.References() {
+		if ref.ClaimID != "" {
+			if _, ok, err := inScopeClaim(ctx, q, s, ref.ClaimID); err != nil {
+				return err
+			} else if !ok {
+				cp.WorkingSet = nil
+				break
+			}
+		}
+	}
 	if err := filterDecisions(ctx, q, s, cp); err != nil {
 		return err
 	}

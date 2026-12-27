@@ -25,6 +25,9 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	if err := validateContextRequest(req); err != nil {
 		return nil, 0, err
 	}
+	if req.Mode != "" {
+		return c.workingContext(ctx, caller, req, budget)
+	}
 	var jobs []contract.Line
 	var scope Scope
 	if req.TaskID != "" {
@@ -140,6 +143,18 @@ func explainContext(res *contract.ContextResult, budget int, jobs []contract.Lin
 }
 
 func validateContextRequest(req contract.ContextRequest) error {
+	if req.Mode != "working_set" && (req.Proposal != nil || len(req.Observations) > 0) || len(req.Observations) > 12 {
+		return contract.Errf(contract.CodeInvalid, "only working_set accepts a proposal and up to 12 observations")
+	}
+	switch req.Mode {
+	case "working_set", "shortlist":
+		if req.TaskID == "" || req.Query != "" || req.Question != "" || len(req.Files) > 0 || req.Explain {
+			return contract.Errf(contract.CodeInvalid, "working_set and shortlist require an explicit task and no preview options")
+		}
+	case "":
+	default:
+		return contract.Errf(contract.CodeInvalid, "unknown context mode")
+	}
 	if len(req.Query) > 512 || len(req.Question) > 2048 || len(req.TaskID) > 64 || len(req.Files) > 20 {
 		return contract.Errf(contract.CodeInvalid, "query, question, task_id and files are bounded")
 	}

@@ -91,6 +91,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 	if caller.BoundRoot != "" {
 		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search", "context_explain"}
 	}
+	res.Features = append(res.Features, "working_set_v1")
 	if env, gap := c.environment(); env != nil {
 		res.Environment = map[string]any{"epoch": env.ActivationEpoch, "format": env.Format}
 	} else {

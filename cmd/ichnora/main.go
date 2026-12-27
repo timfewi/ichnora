@@ -32,6 +32,7 @@ Agent commands (agent socket):
   jobs [NAME]             snapshot, delta (--cursor), or evidence (--id, --task, --running)
   wait NAME               wait up to 15 seconds (--id ID instead of NAME, --next, --cursor, --timeout)
   context QUERY           compact read-only context (--task, --file, --question, --max-bytes, --explain)
+  context --task ID --mode working_set|shortlist [--inputs-stdin] [--max-bytes N]
   search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --file-filter, --projection, --since, --until, --limit, --cursor)
   read ID...              batch details or one record (--chunked, --cursor)
   changes TASK_ID         task changes (--sync-token, --cursor, --kind, --projection, --limit)
@@ -266,6 +267,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "context":
 		var req contract.ContextRequest
 		var files list
+		fs.StringVar(&req.Mode, "mode", "", "working_set or shortlist (default preview)")
+		inputs := fs.Bool("inputs-stdin", false, "read working_set observations and proposal as JSON")
 		fs.BoolVar(&req.Explain, "explain", false, "show preview selection and omissions without content")
 		fs.StringVar(&req.TaskID, "task", "", "explicit task ID to preview without resuming")
 		fs.StringVar(&req.Question, "question", "", "optional fuller question for one local lookup")
@@ -275,6 +278,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		req.Query, req.Files, req.MaxBytes = strings.Join(pos, " "), files, c.maxBytes
+		if *inputs {
+			if err := decodeStdinJSON(stdin, &req.PacketInputs); err != nil {
+				fmt.Fprintln(stdout, string(contract.EncodeError("context", err.(*contract.Error))))
+				return 2
+			}
+		}
 		return call(false, "context", req)
 	case "search":
 		var req contract.SearchRequest

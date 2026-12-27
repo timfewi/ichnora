@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.19.2"
+	ReleaseVersion  = "0.20.0"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
@@ -258,8 +258,8 @@ func uniqueMembers(d *json.Decoder, object, literalKeys bool) bool {
 		}
 		switch value {
 		case json.Delim('{'):
-			// A verification file map can name both A.go and a.go.
-			if !uniqueMembers(d, true, key == "FILES" || key == "EXPECTED_REVISIONS") {
+			// Map keys are literal paths or IDs, not Go field names.
+			if !uniqueMembers(d, true, key == "FILES" || key == "EXPECTED_REVISIONS" || key == "VERSIONS") {
 				return false
 			}
 		case json.Delim('['):

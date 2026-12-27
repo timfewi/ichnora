@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sort"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -48,16 +47,22 @@ func (c *Core) loadTask(ctx context.Context, q querier, s Scope, id string) (con
 }
 
 func latestCheckpoint(ctx context.Context, q querier, task string) (*contract.Checkpoint, error) {
+	cp, _, err := acceptedCheckpoint(ctx, q, task)
+	return cp, err
+}
+
+func acceptedCheckpoint(ctx context.Context, q querier, task string) (*contract.Checkpoint, int64, error) {
 	var body string
-	err := q.QueryRowContext(ctx, `SELECT body FROM checkpoints WHERE task_id = ? AND accepted = 1 ORDER BY revision DESC LIMIT 1`, task).Scan(&body)
+	var rev int64
+	err := q.QueryRowContext(ctx, `SELECT body,revision FROM checkpoints WHERE task_id = ? AND accepted = 1 ORDER BY revision DESC LIMIT 1`, task).Scan(&body, &rev)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, contract.InvalidStoredData()
+		return nil, 0, contract.InvalidStoredData()
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	cp, err := contract.StoredCheckpoint(body)
-	return &cp, err
+	return &cp, rev, err
 }
 
 func validateCheckpoint(cp *contract.Checkpoint) error {
@@ -94,7 +99,7 @@ func validateCheckpoint(cp *contract.Checkpoint) error {
 			return contract.Errf(contract.CodeInvalid, "verification inputs hold at most 50 files")
 		}
 	}
-	return nil
+	return cp.WorkingSet.Validate(false)
 }
 
 // merge applies a partial checkpoint: present lists and non-empty strings replace.
@@ -105,6 +110,11 @@ func merge(prev, next *contract.Checkpoint) contract.Checkpoint {
 	}
 	if next.NextAction != "" {
 		out.NextAction = next.NextAction
+	}
+	if next.WorkingSet != nil && !next.WorkingSet.Clear {
+		out.WorkingSet = next.WorkingSet
+	} else if next.WorkingSet != nil || prev.NextAction != out.NextAction || prev.Objective != out.Objective {
+		out.WorkingSet = nil
 	}
 	out.Constraints = replaceList(prev.Constraints, next.Constraints)
 	out.Completed = replaceList(prev.Completed, next.Completed)
@@ -142,6 +152,9 @@ func (c *Core) TaskOperation(ctx context.Context, caller Caller, req contract.Ta
 // Task creates, checkpoints, transitions or lists tasks.
 func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest) (contract.TaskResult, error) {
 	var out contract.TaskResult
+	if req.Checkpoint != nil && req.Checkpoint.WorkingSet != nil && req.Action != "create" && req.Action != "checkpoint" {
+		return out, contract.Errf(contract.CodeInvalid, "working_set requires a task checkpoint")
+	}
 	if req.Action == "list" {
 		if !caller.Has(contract.RoleReader) {
 			return out, errForbidden
@@ -181,6 +194,15 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 		if req.Checkpoint != nil {
 			if err := validateCheckpoint(req.Checkpoint); err != nil {
 				return err
+			}
+			if set := req.Checkpoint.WorkingSet; set != nil && !set.Clear {
+				prepared, err := c.prepareSet(s, *set)
+				if err != nil {
+					return err
+				}
+				cp := *req.Checkpoint
+				cp.WorkingSet = prepared
+				req.Checkpoint = &cp
 			}
 		}
 		if req.Action != "create" {
@@ -253,6 +275,9 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			if err := checkDecisions(cp); err != nil {
 				return err
 			}
+			if err := checkSetClaims(ctx, tx, s, cp.WorkingSet, a); err != nil {
+				return err
+			}
 			out.CheckpointID = newID("ckp_")
 			if _, err := tx.ExecContext(ctx, `INSERT INTO checkpoints (id, task_id, revision, accepted, body, origin, created_at)
 				VALUES (?, ?, 1, 1, ?, ?, ?)`, out.CheckpointID, id, mustJSON(cp), origin, a.at); err != nil {
@@ -280,6 +305,9 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 			if err != nil {
 				return err
 			}
+			if (req.Checkpoint.WorkingSet != nil || prev.WorkingSet != nil) && t.Worktree != s.Worktree {
+				return errRef
+			}
 			if req.Checkpoint.Decisions == nil {
 				if err := filterDecisions(ctx, tx, s, prev); err != nil {
 					return err
@@ -289,6 +317,9 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 				return err
 			}
 			next := merge(prev, req.Checkpoint)
+			if err := checkSetClaims(ctx, tx, s, next.WorkingSet, a); err != nil {
+				return err
+			}
 			accepted := true
 			out.Accepted = &accepted
 			out.CheckpointID = newID("ckp_")
@@ -458,23 +489,18 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		Totals: map[string]int{}, Complete: true, Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
 	res.Authority = "No project progress file is referenced; this checkpoint is the task record."
 	if t.ProgressRef != "" {
-		var ref string
-		if err := db.QueryRowContext(ctx, `SELECT progress_ref FROM tasks WHERE id = ?`, t.ID).Scan(&ref); err != nil {
-			return nil, err
-		}
-		p, err := contract.StoredProgress(ref)
+		progress, err := ev.progressState(db, t)
 		if err != nil {
 			return nil, err
 		}
-		f := ev.file(ev.roots[t.Worktree], p.Path)
 		state := "unchanged since the task referenced it"
-		switch {
-		case f.err != nil:
+		switch progress {
+		case "unavailable":
 			state = "unavailable"
-		case f.digest != p.SHA256:
+		case "changed":
 			state = "changed since the task referenced it; read it before acting"
 		}
-		res.Authority = "Project progress file " + p.Path + " is authoritative (" + state + "); Ichnora references it."
+		res.Authority = "Project progress file " + t.ProgressRef + " is authoritative (" + state + "); Ichnora references it."
 	}
 	if closed(t.State) {
 		res.NextAction = ""
@@ -485,93 +511,10 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 		res.Lines = append(res.Lines, contract.Line{Section: section, Text: text, Ref: ref, State: state, Reasons: reasons})
 		res.Totals[section]++
 	}
-	// Decisions: claims linked to the task plus those named by the checkpoint.
-	ids := map[string]bool{}
-	for _, d := range cp.Decisions {
-		ids[d] = true
-	}
-	// Traverse every linked claim in bounded database batches. The same explicit
-	// examination limit as search prevents unbounded task contexts.
-	linked := map[string]claimRow{}
-	if err := walkClaims(ctx, db, s, contract.SearchRequest{TaskID: t.ID}, "", "", "", func(cl claimRow) error {
-		ids[cl.ID] = true
-		linked[cl.ID] = cl
-		return nil
-	}); err != nil {
+	claims, err := ev.taskEvidence(db, s, t.ID, cp.Decisions, nil)
+	if err != nil {
 		return nil, err
 	}
-	type decided struct {
-		group string
-		line  contract.Line
-		at    string
-	}
-	var claims []decided
-	orderedIDs := make([]string, 0, len(ids))
-	for id := range ids {
-		orderedIDs = append(orderedIDs, id)
-	}
-	sort.Strings(orderedIDs)
-	var evidence map[string]candidateEvidence
-	for i, id := range orderedIDs {
-		if i%candidateBatch == 0 {
-			evidence, err = batchEvidence(ctx, db, s, orderedIDs[i:min(i+candidateBatch, len(orderedIDs))], ev.now)
-			if err != nil {
-				return nil, err
-			}
-		}
-		cl, ok := linked[id]
-		if !ok {
-			if _, ok, err := inScopeClaim(ctx, db, s, id); err != nil {
-				return nil, err
-			} else if !ok {
-				continue
-			}
-			cl, err = scanClaim(db.QueryRowContext(ctx, `SELECT `+claimColumns+` FROM claims c WHERE c.id = ?`, id))
-			if err != nil {
-				return nil, err
-			}
-		}
-		refs := evidence[id].refs
-		v, err := ev.effective(db, s, cl, refs, 0)
-		if err != nil {
-			return nil, err
-		}
-		conflicts := evidence[id].conflicts
-		if err := projectClaim(ctx, db, s, &cl); err != nil {
-			return nil, err
-		}
-		group := classify(cl.Status, v.state, len(conflicts))
-		text := cl.Title
-		if cl.Body != "" {
-			text += ": " + cl.Body
-		}
-		section := map[string]string{"conflict": "conflict", "working": "decision", "lead": "lead", "history": "history"}[group]
-		if group == "working" && cl.Kind != "decision" {
-			section = "fact"
-		}
-		// state carries applicability; only an unusual status needs a reason.
-		var reasons []string
-		if cl.Status != "observed" {
-			reasons = append(reasons, "status "+cl.Status)
-		}
-		reasons = append(reasons, firstN(v.reasons, 2)...)
-		if cl.SupersededBy != "" {
-			reasons = append(reasons, "replaced by "+cl.SupersededBy)
-		}
-		if len(conflicts) > 0 {
-			reasons = append(reasons, "conflicts with "+strings.Join(conflicts, ", "))
-		}
-		claims = append(claims, decided{group, contract.Line{Section: section, Text: text, Ref: id, Status: cl.Status, ReasonCode: v.code, State: v.state, Reasons: reasons}, cl.Created})
-	}
-	sort.Slice(claims, func(i, j int) bool {
-		if groupOrder[claims[i].group] != groupOrder[claims[j].group] {
-			return groupOrder[claims[i].group] < groupOrder[claims[j].group]
-		}
-		if claims[i].at != claims[j].at {
-			return claims[i].at > claims[j].at
-		}
-		return claims[i].line.Ref < claims[j].line.Ref
-	})
 	emitClaims := func(group string) {
 		for _, d := range claims {
 			if d.group == group {

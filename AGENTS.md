@@ -28,6 +28,9 @@ Ichnora is a local memory service for coding agents: one Go executable
   bridge, call `memory_status({})`. Proceed only if `result.scope` matches the
   intended project and worktree. Otherwise use the checkout or an explicitly
   requested source.
+- With `working_set_v1`, checkpoint required inputs early. If lost, pull the
+  selected task's `working_set` once before repeating full reads. Refresh
+  `stale` evidence and split the step on `insufficient_budget`.
 - Tests use synthetic fixtures only. Never import real sessions, read native
   transcript directories or put runtime databases, raw sessions, measurements,
   deployment identities or credentials in Git or the Nix store.

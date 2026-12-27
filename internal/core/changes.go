@@ -136,6 +136,11 @@ func readChanges(ctx context.Context, q querier, s Scope, req contract.ChangesRe
 	if err != nil {
 		return err
 	}
+	for _, ref := range checkpoint.WorkingSet.References() {
+		if ref.ClaimID != "" {
+			checkpoint.Decisions = append(checkpoint.Decisions, ref.ClaimID)
+		}
+	}
 	rows, err := q.QueryContext(ctx, `WITH history(kind,id,revision,seq,position,action,recorded_at,status,checkpoint,incomplete) AS (
    SELECT 'task',j.task_id,j.revision,j.seq,j.position,j.action,j.recorded_at,
     coalesce(x.to_state,''),coalesce(k.id,''),j.seq=0

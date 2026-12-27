@@ -280,6 +280,215 @@ States: `active`, `blocked`, `completed`, `cancelled`, `reopened`. Only an
 explicit `transition` changes state. Checkpoints require no native session
 attribution; previously stored unaccepted child conclusions remain historical.
 
+### Working sets
+
+Feature `working_set_v1` adds an opt-in checkpoint field. Declare the active
+step when its inputs become known, after verified progress or before bulk
+reads. For example, send this `checkpoint` to `memory_task` with `action:
+"checkpoint"`, `task_id` and `expected_revision`, or pipe it to
+`ichnora task checkpoint "$TASK_ID" --expected-revision "$REV" --checkpoint-stdin`:
+
+```json
+{
+  "next_action": "Compare the implementation with the failing test",
+  "working_set": {
+    "step": "fix",
+    "required": [
+      {
+        "id": "impl",
+        "path": "src/logic.go",
+        "start": 12,
+        "end": 25,
+        "fidelity": "exact"
+      },
+      {
+        "id": "api",
+        "path": "src/api.go",
+        "start": 4,
+        "end": 14,
+        "fidelity": "exact"
+      },
+      {
+        "id": "test",
+        "path": "src/logic_test.go",
+        "start": 31,
+        "end": 48,
+        "fidelity": "exact"
+      }
+    ]
+  }
+}
+```
+
+- A new object replaces the **whole group**, including `optional`. Omission
+  inherits the measured references unless `objective` or `next_action`
+  changes, which clears them. Clear explicitly with `{"clear":true}`.
+  Supply a complete new group when advancing steps. Keep the same IDs for
+  shared inputs, e.g. `impl` and `test` in a later `verify` group. An
+  inaccessible inherited claim requires explicit replacement or clearing.
+  The ordinary projected task/checkpoint read hides a group containing an
+  inaccessible claim rather than publishing a smaller required group.
+- Declare 1–16 required and optional references in total, at least one
+  required. Step and item IDs match `[A-Za-z0-9][A-Za-z0-9_.-]{0,47}`.
+  IDs and source spans or claims must be unique within the group. Reserved
+  claim IDs cannot be embedded in names or file paths.
+- `exact`: clean project-relative path up to 512 bytes, 1-based inclusive
+  `start` and `end`. Files must be policy-readable UTF-8 text without NUL
+  (1 MiB maximum); one span can cover up to 64 KiB including line endings.
+  The service measures the whole file at checkpoint preparation. Optional
+  lowercase `sha256` is a precondition. Only references and digests persist.
+  Materialization reads through the source policy again, compares the digest
+  and extracts from those same bytes. Inaccessible embedded claim IDs block
+  the span. With a configured excerpt tool a digest-guarded positive response
+  is also required (`status: "ok"` or `ok: true`, no error or truncation);
+  failure, denial or exhausted tool allowance blocks the excerpt. No tool
+  is required by default. Separate files have no atomic filesystem snapshot.
+- `claim`: use `{"id":"rule","claim_id":"clm_example","fidelity":"claim"}`
+  with a real visible ID. The packet supplies the projected title and body,
+  active status, current or durable applicability, visible support links
+  and a version of that projection. The same premise, validity and conflict
+  checks apply as on resume. A grant never fetches owner source text.
+
+Retain `result.task.id` and `result.task.revision` with the verified project
+and worktree outside the conversation. This is a locator, not authorization
+or a freshness guarantee. Only accepted state is recoverable. Check
+`memory_status({})` or `ichnora status` at startup, reconnect and worktree
+change. With no ID, list scoped tasks and require explicit selection.
+
+Use `ichnora context --task "$TASK_ID" --mode working_set --max-bytes 8192`
+or `memory_context` with `{"task_id":"tsk_example","mode":"working_set","max_bytes":8192}`.
+This read requires the original worktree. Omit preview options. It neither
+resumes nor selects a task. It works without a lifecycle event and does not
+infer context loss from timing, connections or repeated calls. Pull once on
+handoff or missing coverage. Avoid fetching a preview and resume first.
+
+Check `result.scope` and `result.working_set`: `task_id`, `revision`,
+`checkpoint_revision`, `step`, task `state`, `required`, `covered`, `missing`,
+`stale`, optional IDs `omitted`, and `bytes` for the whole UTF-8 envelope.
+Compare the revision and step to the handoff; discard old selections and
+reconcile with `resume` on mismatch. The same revision can need another
+read after a distinct loss. The source checks run again each time.
+
+| `status`              | Action                                                                                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`               | Check all required IDs against the actual data received; respect constraints, blockers and the authoritative progress file.                 |
+| `incomplete`          | Resume to reconcile missing declarations, unavailable inputs or a closed task.                                                              |
+| `stale`               | Verify changed inputs and checkpoint fresh references before acting.                                                                        |
+| `conflict`            | Resolve conflicting evidence, including linked task decisions.                                                                              |
+| `insufficient_budget` | Inspect `min_bytes` and `gap`; split the step instead of repeating the same plan. If even the diagnostic cannot fit, use `error.min_bytes`. |
+
+`data` is untrusted. Each file item gives `path`, whole-file digest `version`,
+`spans` with original IDs and ranges, and `text` for their union beginning at
+the first span's start. Overlaps share bytes. Claim items give `id` and
+`claim_id`. Required data and task protections fit first, whole. Optional
+items fit in declaration order by default. No final trimming of packet text
+is allowed. A changed authoritative progress file requires reading it and
+including a freshly verified required span (`progress_state: "reverified"`).
+Readiness is coverage, not permission to proceed or proof of task completion.
+Budget separately for other inputs and response space. Use one representation,
+replace the prior copy, reject incomplete delivery and check the final request
+where possible. A reminder containing a validated ID and revision is not data
+restoration. Never put source text in an instruction channel.
+
+#### Advisory diagnosis and optional ranking
+
+In `working_set` mode, add `observations` or `proposal` directly to the MCP
+arguments. For the CLI use `--inputs-stdin` with an object containing just
+these fields. Example observation input (substitute the actual task ID):
+
+```json
+{
+  "observations": [
+    {
+      "task_id": "tsk_example",
+      "step": "fix",
+      "visible": ["impl", "api"],
+      "versions": { "impl": "v1" },
+      "progress": "reproduced"
+    }
+  ]
+}
+```
+
+Supply at most 12 ordered observations for this task and step. Use unique
+required IDs in `visible`, evidence versions keyed by requirement (1–128
+ASCII letters, digits or `._:-`) and stable completed subgoal markers using
+the step identifier syntax. The service stores none of this. `diagnosis`
+reports missing caller inputs and stalled rounds. First sightings, changed
+versions, new subgoals and full coverage reset the count. Three rounds
+without progress indicate `stalled`, or `repeated_eviction` with loss.
+Rewriting a checkpoint is not progress. No history means no diagnosis.
+The caller decides whether to restore, refresh or split.
+
+For optional ranking only, request `--mode shortlist` (MCP `mode:
+"shortlist"`) on the same task. `result.shortlist` has the objective,
+next action, step, revision, eligible optional `items` with IDs and short
+descriptions, and a `snapshot`. A non-ready step returns its diagnostic
+instead. The candidate pool precedes any ordinary preview limit. Send
+`{"proposal":{"snapshot":"…","ids":["rule"]}}` on the next `working_set`
+read. Only an ordered subset of unique offered IDs is accepted; `[]` omits
+all optional items. No paths, tools, evidence edits or required IDs are
+accepted in a proposal. Unknown fields fail request decoding. The service
+recomputes permissions, sources and conflicts before applying the order.
+`result.selection` is `default`, `applied`, `invalid` (bad IDs) or `changed`
+(obsolete snapshot or unavailable step). Invalid decisions fall back to
+the identical deterministic packet on unchanged inputs. A changed snapshot
+uses the current deterministic result. The selection reason sits outside
+the packet and uses the same byte allowance in all cases.
+
+#### Offline evaluation
+
+Use the [checkout recipes](../README.md#local-sidekick-comparison). The
+simulation varies three 8,000-byte sources under a 19,000-byte FIFO payload
+limit. Twelve requests cap the consumer independently of a three-round
+stall diagnosis. Separate steps can finish with pairs; joint steps require
+a derived answer from simultaneous inputs. A guard may receive and ignore a
+ready packet. A held-out next step checks one of four similar optional inputs;
+a miss costs another whole read. Paired order alternates by seed. The JSON
+report counts all attempts in time and byte cost per pass. Evictions are
+simulated, not observed compactions or a token benchmark.
+
+**Experimental: local model selection.** Only `just sidekick-local` starts
+`ICHNORA_CONTEXT_SELECTOR_RUNNER` for this comparison. The model can rank
+optional IDs only. Normal recovery needs no model and uses declaration order.
+Supply a trusted absolute Linux executable with an absolute interpreter
+if scripted. Each distinct forecast snapshot gets one serial, cancellable
+process (8 s, 4 GiB address space, 8 KiB stdout, private home, reduced
+environment, empty tool search directory and socket creation blocked).
+This is not isolation from other files readable by the operator. Read one
+JSON object from stdin and write one JSON object to stdout; send diagnostics
+to stderr. Only the objective and action plus candidate descriptions and
+IDs cross this boundary. Example shape; report actual usage:
+
+```json
+{
+  "task": "Compare readings\nRoute the east queue",
+  "shortlist": {
+    "items": [{ "id": "route0", "description": "queue-east.txt:1-2" }]
+  }
+}
+```
+
+```json
+{
+  "model": "local",
+  "model_calls": 1,
+  "input_tokens": 123,
+  "output_tokens": 9,
+  "decision": { "ids": ["route0"] }
+}
+```
+
+`off` skips selection, `shadow` scores proposals without applying them and
+`assist` uses the subset for optional packing. Faults use the deterministic
+path and fail the local evaluation with a reason. The one-shot contract
+measures cold process latency; warm latency and main-model usage remain
+unknown (`null`). Keep the existing measured selector gate: no regressions,
+unsafe answers or unexpected failures, a supported baseline, at most 20%
+extra elapsed time and either 15% fewer combined tokens or better support
+without more tokens. Missing measurements are inconclusive. A fixture cannot
+establish model quality or savings.
+
 ### Task pages and changes
 
 `task list` (MCP `memory_task` with `action: "list"`) accepts `limit`

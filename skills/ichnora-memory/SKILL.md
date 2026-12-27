@@ -81,6 +81,40 @@ for the selected task. Save the final `sync_token` only after consuming
 all pages. On `cursor_expired` check scope and resume before starting over.
 Even an empty window requires a fresh resume to check external inputs.
 
+With `working_set_v1`, checkpoint the active step's required inputs early,
+before bulk reads. For example, include this in `checkpoint`:
+
+```json
+{
+  "next_action": "Check the parser against its test",
+  "working_set": {
+    "step": "fix",
+    "required": [
+      {
+        "id": "impl",
+        "path": "parser.go",
+        "start": 4,
+        "end": 12,
+        "fidelity": "exact"
+      },
+      {
+        "id": "test",
+        "path": "parser_test.go",
+        "start": 8,
+        "end": 17,
+        "fidelity": "exact"
+      }
+    ]
+  }
+}
+```
+
+Keep the accepted task ID and revision with the verified scope. If inputs
+disappear, request `memory_context` with `task_id`, `mode: "working_set"`
+and a suitable `max_bytes` once before repeating full reads. Check revision,
+step and delivered coverage. Reconcile mismatches with resume, refresh stale
+evidence and split on `insufficient_budget`. Only accepted work is recoverable.
+
 ## Tracked checks
 
 With `executions_v1`, inspect `memory_jobs` after confirming scope. Save a
