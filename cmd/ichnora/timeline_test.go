@@ -480,3 +480,59 @@ func TestLocalConflictWithSharedPremise(t *testing.T) {
 		t.Fatalf("owner journal changed: %+v", owner)
 	}
 }
+
+// No checkpoint, stored turn or structured link preserves the source ID.
+func TestClaimIDInRationaleAfterErasure(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	beta := e.enroll(e.beta)
+	source := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Original"})[0]
+	var grant struct{ ID string }
+	e.must(e.root, "", "share", source, "--to", beta).into(t, &grant)
+	local := e.captureIDs(e.beta, contract.ClaimInput{Kind: "decision", Title: "Survivor", Rationale: "Based on " + source})[0]
+	check := func(stage string, visible bool) {
+		t.Helper()
+		for _, args := range [][]string{{"read", local}, {"timeline", local}} {
+			got := e.must(e.beta, "", args...).Raw
+			if strings.Contains(got, source) != visible || !visible && !strings.Contains(got, "[unavailable]") {
+				t.Errorf("%s: wrong ID visibility in %s", stage, args[0])
+			}
+		}
+		for _, term := range []string{source, strings.TrimPrefix(source, "clm_")} {
+			got := e.search(e.beta, term, "--view", "all")
+			if (find(got.Items, local) != nil) != visible {
+				t.Errorf("%s: wrong search visibility for %q", stage, term)
+			}
+		}
+		mixed := e.search(e.beta, "Survivor "+source, "--view", "all")
+		if find(mixed.Items, local) == nil {
+			t.Errorf("%s: lost visible match", stage)
+		}
+	}
+	check("shared", true)
+	e.must(e.root, "", "revoke", grant.ID)
+	check("revoked", false)
+	deleteClaim(t, e, source)
+	check("deleted", false)
+}
+
+func TestForeignTextCannotChangeClaimProjection(t *testing.T) {
+	e := newEnv(t, nil)
+	alpha := e.enroll(e.alpha)
+	e.enroll(e.beta)
+	const token = "clm_1234567890abcdef12345678"
+	local := e.captureIDs(e.beta, contract.ClaimInput{Kind: "note", Title: "Example", Body: "Compare clm_example with " + token})[0]
+	check := func(stage string) {
+		t.Helper()
+		got := e.must(e.beta, "", "read", local).Raw
+		if !strings.Contains(got, "Compare clm_example with [unavailable]") || strings.Contains(got, token) {
+			t.Errorf("%s: incorrect placeholder or token visibility", stage)
+		}
+		if len(e.search(e.beta, token, "--view", "all").Items) != 0 {
+			t.Errorf("%s: unexpected token match", stage)
+		}
+	}
+	check("before")
+	e.seedStoredTurn(alpha, "private", "", "Example "+token)
+	check("after")
+}

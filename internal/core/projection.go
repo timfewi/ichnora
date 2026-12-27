@@ -12,48 +12,50 @@ import (
 // user-supplied rationale. Protect these indirect references like links.
 var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 
-func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {
+// Use the same rule for output and FTS matches. Erasure can remove every
+// other trace of a claim, so only a current grant or ownership permits display.
+// Keep the visibility cache local to this field and its read snapshot.
+func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][]int, error) {
 	if !strings.Contains(text, "clm_") {
-		return text, nil
+		return nil, nil
 	}
-	var failure error
-	projected := embeddedClaim.ReplaceAllStringFunc(text, func(id string) string {
-		_, ok, err := inScopeClaim(ctx, q, s, id)
-		if err != nil {
-			failure = err
+	visible := make(map[string]bool)
+	var hidden [][]int
+	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
+		id := text[span[0]:span[1]]
+		ok, checked := visible[id]
+		if !checked {
+			var err error
+			_, ok, err = inScopeClaim(ctx, q, s, id)
+			if err != nil {
+				return nil, err
+			}
+			visible[id] = ok
 		}
-		if ok {
-			return id
+		if !ok {
+			hidden = append(hidden, span)
 		}
-		if !claimIDKnown(ctx, q, id) {
-			// ID-shaped text that no record ever referenced is ordinary
-			// content, not a hidden identifier.
-			return id
-		}
-		return "[unavailable]"
-	})
-	return projected, failure
+	}
+	return hidden, nil
 }
 
-// claimIDKnown reports whether id ever named a claim in any project, even
-// after retention removed its row, so projection hides real identifiers
-// while leaving coincidental ID-shaped text untouched.
-func claimIDKnown(ctx context.Context, q querier, id string) bool {
-	var known bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(
-	  SELECT 1 FROM claims WHERE id = ?
-	  UNION ALL SELECT 1 FROM claim_changes WHERE claim_id = ? OR related_id = ?
-	  UNION ALL SELECT 1 FROM links WHERE from_id = ? OR to_id = ?
-	  UNION ALL SELECT 1 FROM refs WHERE ref = ?
-	  UNION ALL SELECT 1 FROM shares WHERE claim_id = ?
-	  UNION ALL SELECT 1 FROM receipt_subjects WHERE subject_id = ?
-	  UNION ALL SELECT 1 FROM checkpoints WHERE instr(body, ?) > 0
-	  UNION ALL SELECT 1 FROM transitions WHERE instr(reason, ?) > 0
-	  UNION ALL SELECT 1 FROM turns_fts WHERE turns_fts MATCH ?)`, id, id, id, id, id, id, id, id, id, id, `"`+id+`"`).Scan(&known)
+func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {
+	hidden, err := hiddenClaimSpans(ctx, q, s, text)
 	if err != nil {
-		return true
+		return "", err
 	}
-	return known
+	if len(hidden) == 0 {
+		return text, nil
+	}
+	var out strings.Builder
+	start := 0
+	for _, span := range hidden {
+		out.WriteString(text[start:span[0]])
+		out.WriteString("[unavailable]")
+		start = span[1]
+	}
+	out.WriteString(text[start:])
+	return out.String(), nil
 }
 
 func projectClaim(ctx context.Context, q querier, s Scope, cl *claimRow) error {
@@ -95,16 +97,9 @@ const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
 // inaccessible. Consult SQLite's own match spans for affected rows so that
 // accent folding, token boundaries and OR queries retain their exact meaning.
 func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
-	var hidden [][]int
-	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
-		id := text[span[0]:span[1]]
-		_, ok, err := inScopeClaim(ctx, q, s, id)
-		if err != nil {
-			return false, err
-		}
-		if !ok && claimIDKnown(ctx, q, id) {
-			hidden = append(hidden, span)
-		}
+	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+	if err != nil {
+		return false, err
 	}
 	if len(hidden) == 0 {
 		return true, nil
@@ -115,7 +110,7 @@ func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, r
 		marker += "|"
 	}
 	var marked string
-	err := q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
+	err = q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
 	if err != nil {
 		return false, err
 	}

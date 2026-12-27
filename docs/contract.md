@@ -98,8 +98,11 @@ the remaining grant.
   `followup` on the first working page. It shares the response budget.
   Primary totals and cursors exclude it. Request history explicitly when needed.
 - `read` takes up to 20 IDs. `evidence` takes one claim ID with optional
-  `excerpt_lines` up to 40. Recheck permissions on every read. Revoked or
-  deleted identifiers embedded in projected text appear as `[unavailable]`.
+  `excerpt_lines` up to 40. Recheck permissions on every read. In projected
+  text, `clm_` followed by 24 lowercase hexadecimal digits is reserved for
+  claim IDs. Only currently visible IDs appear verbatim or count as search
+  matches. Unknown, revoked and deleted IDs appear as `[unavailable]`.
+  Use `clm_example` for a literal placeholder.
 
 ### Budgets and cursors
 
