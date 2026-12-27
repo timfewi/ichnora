@@ -328,6 +328,7 @@ func compactItems(items []contract.Item) {
 }
 
 type contextSearch struct {
+	goalTerms     []string
 	checkpointIDs []string
 	taskIndex     bool
 }
@@ -377,6 +378,9 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	var checkpointIDs []string
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
+		if len(compact.goalTerms) > 0 {
+			terms = compact.goalTerms
+		}
 		if compact.taskIndex {
 			match = ""
 		}

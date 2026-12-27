@@ -231,6 +231,10 @@ when two agents might edit the same record. To continue after an interruption,
 `sync_token` and resume to recheck external dependencies. A quiet journal
 cannot establish that files are unchanged.
 
+With `context_objective`, try `ichnora context --objective "Remove local Qwen4 model"`
+or `memory_context` with `{"objective":"Remove local Qwen4 model"}`.
+Use `query` for direct control over the search terms.
+
 Preview a known task with `ichnora context --task TASK_ID` or
 `memory_context` with `task_id`. The preview does not bind or resume the task.
 With `context_explain`, repeat the same request using `--explain` or

@@ -78,6 +78,17 @@ the remaining grant.
 - `context` previews up to three claims for a focused query (512 bytes) or
   one explicit `task_id` in the calling worktree. An absent context means
   no useful preview. Consult the progress file if marked authoritative.
+- With `context_objective`, use `memory_context` with
+  `{"objective":"Remove local Qwen4 model completely"}` or
+  `ichnora context --objective "Remove local Qwen4 model completely"`.
+  A nonempty goal (up to 2,048 UTF-8 bytes) replaces `query` and `question`
+  for previews only. It accepts `files`, `task_id`, `max_bytes` and `explain`.
+  It never selects or creates a task implicitly. The service looks for up to
+  eight identifiers such as `Qwen4`, `cache_key` or `loadConfig` and uses
+  other goal words to rank matches. Without identifiers it searches up to
+  eight words after skipping common English filler words. The full goal
+  can trigger the same bounded follow-up as `question`. Use a focused
+  `query` when an incidental identifier would distract from the goal.
 - With `context_explain`, `context --explain` or `memory_context` with
   `explain: true` returns `explanation` in place of the preview. It fits the
   same preview to the same budget once and reports its envelope size in

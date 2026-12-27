@@ -5,13 +5,14 @@ const DefaultContextBudget = 2048
 // ContextRequest asks for a small, read-only view of claims and an explicit task.
 type ContextRequest struct {
 	PacketInputs
-	Mode     string   `json:"mode,omitempty" jsonschema:"omit for preview; working_set restores one step; shortlist lists optional candidates"`
-	Query    string   `json:"query,omitempty" jsonschema:"focused words or short question (at most 512 UTF-8 bytes); may be omitted with a task ID"`
-	Question string   `json:"question,omitempty" jsonschema:"optional fuller question for one local lookup (at most 2048 UTF-8 bytes)"`
-	TaskID   string   `json:"task_id,omitempty" jsonschema:"explicit task ID in this worktree; required for working_set or shortlist"`
-	Files    []string `json:"files,omitempty" jsonschema:"up to 20 project-relative paths to prioritize among candidate claims"`
-	Explain  bool     `json:"explain,omitempty" jsonschema:"show which candidates fit this preview and why others were omitted, without returning their text"`
-	MaxBytes int      `json:"max_bytes,omitempty"`
+	Mode      string   `json:"mode,omitempty" jsonschema:"omit for preview; working_set restores one step; shortlist lists optional candidates"`
+	Query     string   `json:"query,omitempty" jsonschema:"focused words or short question (at most 512 UTF-8 bytes); optional with objective or task_id"`
+	Objective string   `json:"objective,omitempty" jsonschema:"preview goal instead of query and question (at most 2048 UTF-8 bytes); derives focused terms locally"`
+	Question  string   `json:"question,omitempty" jsonschema:"optional fuller question for one local lookup (at most 2048 UTF-8 bytes)"`
+	TaskID    string   `json:"task_id,omitempty" jsonschema:"explicit task ID in this worktree; required for working_set or shortlist"`
+	Files     []string `json:"files,omitempty" jsonschema:"up to 20 project-relative paths to prioritize among candidate claims"`
+	Explain   bool     `json:"explain,omitempty" jsonschema:"show which candidates fit this preview and why others were omitted, without returning their text"`
+	MaxBytes  int      `json:"max_bytes,omitempty"`
 }
 
 // ContextResult returns a preview or an opt-in explanation of its selection.

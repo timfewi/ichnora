@@ -191,7 +191,7 @@ func Server(version string, client server.Client) *mcp.Server {
 	contextSchema := withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget)
 	enum(contextSchema, "mode", "working_set", "shortlist")
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: contextSchema,
-		Description: "Preview claims or an explicit task. With working_set_v1, use mode working_set and task_id for one verified step packet or shortlist for optional candidates. Check memory_status({}) if scope is unknown."},
+		Description: "Preview claims with query or an explicit task with task_id. With context_objective, pass objective instead of query and question for a free-form goal. With working_set_v1, use mode working_set and task_id for one verified step packet or shortlist for optional candidates. Check memory_status({}) if scope is unknown."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ContextRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "context", in)
 		})

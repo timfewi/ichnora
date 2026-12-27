@@ -35,6 +35,9 @@ Historical validity cannot establish historical file contents. Check status,
 applicability, `reason_code` and individual check outcomes separately.
 Follow `next_cursor`. If no item fits, retry the same input cursor at
 `min_bytes`. Read omitted constraints before acting.
+With `context_objective`, pass a free-form goal as `objective` to
+`memory_context` instead of `query` and `question`. Otherwise summarize
+the goal in `query`. Neither form creates a task.
 With `context_explain`, repeat a compact `memory_context` request with
 `explain: true` to inspect selection reasons at the same byte budget.
 

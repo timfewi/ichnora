@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
@@ -34,6 +35,7 @@ func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *e
 		if compact != nil {
 			selection := *compact
 			selection.taskIndex = false
+			selection.goalTerms = nil
 			compact = &selection
 		}
 		extra, err = c.searchPage(probeCtx, db, s, ev, req, budget, since, until, compact)
@@ -60,6 +62,51 @@ func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *e
 
 var pastQuestion = regexp.MustCompile(`(?i)\b(previously|formerly|used to be|before (the |this )?(change|migration|update)|previous (value|setting|version))\b`)
 var namedTarget = regexp.MustCompile(`(?i)\b(?:recorded under|defined in|specified in|documented in) ["']?([\pL\pN][\pL\pN _-]{1,79})["']?(?:[.!?;]|$)`)
+
+// Prefer identifiers across the entire goal, even beyond the FTS token limit.
+// Keep original spelling for symbol ranking. The full goal remains available
+// to planRecall when these terms miss.
+var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{Lu}`)
+
+func objectiveQuery(goal string) (string, []string) {
+	var identifiers, words []string
+	seen := make(map[string]bool)
+	for _, word := range wordRE.FindAllString(goal, -1) {
+		key := strings.ToLower(word)
+		if seen[key] || utf8.RuneCountInString(word) > 64 {
+			continue
+		}
+		seen[key] = true
+		switch key {
+		case "a", "an", "and", "can", "for", "from", "how", "i", "in", "is", "it", "my", "of", "on", "please", "the", "this", "to", "we", "with", "you":
+			continue
+		}
+		if objectiveIdentifier.MatchString(word) {
+			identifiers = append(identifiers, word)
+		} else {
+			words = append(words, word)
+		}
+	}
+	if len(identifiers) == 0 {
+		return boundedTerms(words), nil
+	}
+	// Rank matching identifiers by the rest of the goal without widening
+	// the candidate set to every claim mentioning a common action.
+	query := boundedTerms(identifiers)
+	terms, _ := ftsQuery(query + " " + boundedTerms(words))
+	return query, terms
+}
+
+func boundedTerms(words []string) string {
+	size := 0
+	for i, word := range words {
+		if i == 8 || size+len(word) > 512 {
+			return strings.Join(words[:i], " ")
+		}
+		size += len(word) + 1
+	}
+	return strings.Join(words, " ")
+}
 
 // planRecall uses only the question, initial query and items actually returned by MCP.
 func planRecall(question, initial string, visible []contract.Item) (lookup contract.SearchRequest, referringID string) {

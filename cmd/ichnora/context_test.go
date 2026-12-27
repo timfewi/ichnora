@@ -325,3 +325,96 @@ func TestMemoryContextStartupCost(t *testing.T) {
 		t.Fatalf("expected a smaller response sum on this fixture: %+v vs %+v", preview, legacy)
 	}
 }
+
+func TestMemoryContextObjective(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	dep := []contract.Ref{{Kind: "file", Path: "parser/cache.go"}}
+	seed := func(title string) string {
+		return e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: title, Support: dep, Depends: dep})[0]
+	}
+	target := seed("Qwen4 storage cleanup")
+	for _, name := range []string{"weights", "indexes", "snapshots"} {
+		seed("Remove local model completely including " + name)
+	}
+	cs := contextMCP(t, e, e.alpha)
+	var status struct {
+		Features []string `json:"features"`
+	}
+	e.must(e.alpha, "", "status").into(t, &status)
+	if !slices.Contains(status.Features, "context_objective") {
+		t.Fatal("objective preview missing from status")
+	}
+	const goal = "Remove local Qwen4 model completely"
+	preview := func(req contract.ContextRequest) ([]string, string) {
+		t.Helper()
+		var got contract.ContextResult
+		raw := recallMCP(t, t.Context(), cs, "memory_context", req, &got)
+		var ids []string
+		if got.Context != nil {
+			for _, item := range got.Context.Items {
+				ids = append(ids, item.ID)
+			}
+		}
+		return ids, raw
+	}
+	before := e.must(e.alpha, "", "task", "list").Raw
+	base, _ := preview(contract.ContextRequest{Query: goal})
+	ids, raw := preview(contract.ContextRequest{Objective: goal})
+	if len(base) != 3 || slices.Contains(base, target) || !slices.Equal(ids, []string{target}) {
+		t.Fatalf("expected focused top-three retrieval, query %v objective %v target %s", base, ids, target)
+	}
+	if cli := e.must(e.alpha, "", "context", "--objective", goal); cli.Raw != raw {
+		t.Fatalf("CLI %s differs from MCP %s", cli.Raw, raw)
+	}
+	for _, pair := range [][2]string{
+		{goal, "Qwen4"},
+		{strings.Repeat("please ", 40) + goal, "Qwen4"},
+		{"Please remove the local model", "remove local model"},
+		{"Check missing_key storage cleanup", "missing_key"},
+	} {
+		_, auto := preview(contract.ContextRequest{Objective: pair[0], MaxBytes: 1024, Files: []string{"parser/cache.go"}})
+		_, manual := preview(contract.ContextRequest{Query: pair[1], Question: pair[0], MaxBytes: 1024, Files: []string{"parser/cache.go"}})
+		if auto != manual || len(auto) > 1024 || !strings.Contains(auto, "\"context\":") {
+			t.Fatalf("goal %q: auto %s manual %s", pair[0], auto, manual)
+		}
+	}
+	for _, name := range []string{"network", "tokens", "limits"} {
+		seed("Qwen4 configuration " + name)
+	}
+	focused, _ := preview(contract.ContextRequest{Objective: "Qwen4 storage cleanup"})
+	if len(focused) != 3 || focused[0] != target {
+		t.Fatalf("goal failed to disambiguate a shared identifier: %v", focused)
+	}
+	_, explained := preview(contract.ContextRequest{Objective: "Qwen4 storage cleanup", Explain: true})
+	if !strings.Contains(explained, target) || strings.Contains(explained, "Qwen4") {
+		t.Fatalf("unexpected explanation: %s", explained)
+	}
+	// An incidental identifier can dominate a goal. Keep direct queries available
+	// and report the comparison without requiring a future selector to miss.
+	backup := seed("Snapshot retention policy")
+	incidental, _ := preview(contract.ContextRequest{Objective: "Check snapshot retention before removing Qwen4"})
+	direct, _ := preview(contract.ContextRequest{Query: "snapshot retention"})
+	if len(direct) == 0 || direct[0] != backup {
+		t.Fatal("direct query lost the retention policy")
+	}
+	t.Logf("Incidental identifier: policy in top three with objective=%t, focused query=true", slices.Contains(incidental, backup))
+	if after := e.must(e.alpha, "", "task", "list").Raw; after != before {
+		t.Fatal("objective preview changed tasks")
+	}
+	for _, req := range []contract.ContextRequest{
+		{Objective: "   "}, {Objective: "!!!"}, {Objective: strings.Repeat("é", 1025)},
+		{Objective: goal, Query: "model"}, {Objective: goal, Question: "which model"},
+		{Objective: goal, Mode: "shortlist", TaskID: "tsk_example"},
+		{Objective: goal, Mode: "working_set", TaskID: "tsk_example"},
+	} {
+		reply, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "memory_context", Arguments: req})
+		if err != nil || !reply.IsError {
+			t.Fatalf("invalid objective request %v: %v %v", req, reply, err)
+		}
+	}
+	writeFile(t, filepath.Join(e.alpha, "parser/cache.go"), "package parser // changed")
+	if ids, _ := preview(contract.ContextRequest{Objective: goal}); slices.Contains(ids, target) {
+		t.Fatal("stale claim in objective preview")
+	}
+}

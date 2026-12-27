@@ -70,7 +70,9 @@ share `internal/core/task_evidence.go`. Only explicit references in
 `internal/core/working_sources.go`. Required material
 fits before optional ranking. [Context](../internal/core/context.go) defaults
 to search previews with conflict partners and optional explanations under
-one [preview budget](../internal/contract/context.go). Attempts keep their
+one [preview budget](../internal/contract/context.go). The
+objective lookup in `internal/core/search_route.go` selects search terms
+locally and keeps the full goal for one possible follow-up. Attempts keep their
 [SIM history](../internal/core/sim.go).
 
 ## Follow an execution

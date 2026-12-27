@@ -22,6 +22,20 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	if err != nil {
 		return nil, 0, err
 	}
+	selection := contextSearch{}
+	if req.Objective != "" {
+		if req.Mode != "" || req.Query != "" || req.Question != "" {
+			return nil, 0, contract.Errf(contract.CodeInvalid, "objective is for previews only and replaces query and question")
+		}
+		if len(req.Objective) > 2048 {
+			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
+		}
+		req.Query, selection.goalTerms = objectiveQuery(req.Objective)
+		if req.Query == "" {
+			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
+		}
+		req.Question = req.Objective
+	}
 	if err := validateContextRequest(req); err != nil {
 		return nil, 0, err
 	}
@@ -51,7 +65,6 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	}
 	res := &contract.ContextResult{Scope: s.info()}
 	block := &contract.ContextBlock{Notice: Notice}
-	selection := contextSearch{}
 	limit := 3
 	if req.TaskID != "" {
 		block.Task, selection.checkpointIDs, err = c.contextTask(ctx, db, s, req.TaskID)
@@ -159,7 +172,7 @@ func validateContextRequest(req contract.ContextRequest) error {
 		return contract.Errf(contract.CodeInvalid, "query, question, task_id and files are bounded")
 	}
 	if req.Query == "" && req.TaskID == "" {
-		return contract.Errf(contract.CodeInvalid, "provide a focused query or explicit task ID")
+		return contract.Errf(contract.CodeInvalid, "provide a focused query, objective or explicit task ID")
 	}
 	for _, path := range req.Files {
 		if len(path) > 1024 || !filepath.IsLocal(path) || path == "." || filepath.Clean(path) != path || strings.ContainsRune(path, 0) {

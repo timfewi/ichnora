@@ -32,6 +32,7 @@ Agent commands (agent socket):
   jobs [NAME]             snapshot, delta (--cursor), or evidence (--id, --task, --running)
   wait NAME               wait up to 15 seconds (--id ID instead of NAME, --next, --cursor, --timeout)
   context QUERY           compact read-only context (--task, --file, --question, --max-bytes, --explain)
+  context --objective GOAL  derive a focused preview query locally
   context --task ID --mode working_set|shortlist [--inputs-stdin] [--max-bytes N]
   search QUERY            scoped retrieval (--view, --derived-from, --task, --session, --kind, --file, --file-filter, --projection, --since, --until, --limit, --cursor)
   read ID...              batch details or one record (--chunked, --cursor)
@@ -266,6 +267,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runTracked(ctx, cl, contract.TrackRequest{Action: "start", Name: pos[0], TaskID: *task, On: on}, argv, stdin, stdout, stderr)
 	case "context":
 		var req contract.ContextRequest
+		fs.StringVar(&req.Objective, "objective", "", "preview goal instead of query and question")
 		var files list
 		fs.StringVar(&req.Mode, "mode", "", "working_set or shortlist (default preview)")
 		inputs := fs.Bool("inputs-stdin", false, "read working_set observations and proposal as JSON")
