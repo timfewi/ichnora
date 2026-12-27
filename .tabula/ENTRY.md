@@ -62,7 +62,7 @@ Shared claims require an active grant and owner. Repeat grants reuse
 the active ID. Revocation reports any remaining grant.
 The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
 uses only owner grants, and its [synthetic MCP check](../cmd/ichnora/sharing_pilot_test.go)
-covers ordinary lookup and revocation without measuring live adoption.
+checks lookup, withdrawal, revocation, erasure and restart in CLI and MCP.
 [Applicability checks](../internal/core/applicability.go) revalidate declared dependencies.
 The optional adapters in `internal/evidence/evidence.go` require explicit
 configuration. A partial Tabula selection cannot establish section absence.
