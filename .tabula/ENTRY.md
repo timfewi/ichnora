@@ -17,7 +17,8 @@ It checks the operation, contract and result before reporting success.
 The [service startup](../cmd/ichnora/serve.go) owns database access and the
 agent and admin listeners. It drains handlers before closing storage.
 The [server](../internal/server/server.go) derives
-scope from the peer's working directory. A payload cannot choose its project.
+scope from the peer's working directory. Linux checks peer identity before
+and after reading the path. A payload cannot choose its project.
 The server limits job requests separately to leave capacity for completions.
 Only those bounded job requests can queue briefly when all slots are busy.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
@@ -53,7 +54,7 @@ reference keys before writing the batch. The [source cache](../internal/core/jso
 keeps whole-file and JSON checks on the same bytes across document eviction.
 Git revision checks in `internal/policy/git.go` fall back to packed values
 only for missing loose references. [Projection](../internal/core/projection.go)
-hides unavailable claim IDs in text and suppresses matching hidden IDs.
+uses the same visibility check for ID text and search matches.
 Read and resume omit checkpoint decision IDs outside the current scope.
 A checkpoint patch drops inaccessible inherited decisions and rejects
 explicit out-of-scope IDs.

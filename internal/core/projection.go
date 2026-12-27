@@ -12,22 +12,50 @@ import (
 // user-supplied rationale. Protect these indirect references like links.
 var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 
-func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {
+// Use the same rule for output and FTS matches. Erasure can remove every
+// other trace of a claim, so only a current grant or ownership permits display.
+// Keep the visibility cache local to this field and its read snapshot.
+func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][]int, error) {
 	if !strings.Contains(text, "clm_") {
+		return nil, nil
+	}
+	visible := make(map[string]bool)
+	var hidden [][]int
+	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
+		id := text[span[0]:span[1]]
+		ok, checked := visible[id]
+		if !checked {
+			var err error
+			_, ok, err = inScopeClaim(ctx, q, s, id)
+			if err != nil {
+				return nil, err
+			}
+			visible[id] = ok
+		}
+		if !ok {
+			hidden = append(hidden, span)
+		}
+	}
+	return hidden, nil
+}
+
+func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {
+	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+	if err != nil {
+		return "", err
+	}
+	if len(hidden) == 0 {
 		return text, nil
 	}
-	var failure error
-	projected := embeddedClaim.ReplaceAllStringFunc(text, func(id string) string {
-		_, ok, err := inScopeClaim(ctx, q, s, id)
-		if err != nil {
-			failure = err
-		}
-		if ok {
-			return id
-		}
-		return "[unavailable]"
-	})
-	return projected, failure
+	var out strings.Builder
+	start := 0
+	for _, span := range hidden {
+		out.WriteString(text[start:span[0]])
+		out.WriteString("[unavailable]")
+		start = span[1]
+	}
+	out.WriteString(text[start:])
+	return out.String(), nil
 }
 
 func projectClaim(ctx context.Context, q querier, s Scope, cl *claimRow) error {
@@ -69,15 +97,9 @@ const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
 // inaccessible. Consult SQLite's own match spans for affected rows so that
 // accent folding, token boundaries and OR queries retain their exact meaning.
 func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
-	var hidden [][]int
-	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
-		_, ok, err := inScopeClaim(ctx, q, s, text[span[0]:span[1]])
-		if err != nil {
-			return false, err
-		}
-		if !ok {
-			hidden = append(hidden, span)
-		}
+	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+	if err != nil {
+		return false, err
 	}
 	if len(hidden) == 0 {
 		return true, nil
@@ -88,7 +110,7 @@ func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, r
 		marker += "|"
 	}
 	var marked string
-	err := q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
+	err = q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
 	if err != nil {
 		return false, err
 	}

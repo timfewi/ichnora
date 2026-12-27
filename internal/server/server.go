@@ -99,7 +99,9 @@ func Listen(path string, privateDir bool) (net.Listener, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	mask := syscall.Umask(0o077)
 	ln, err := net.Listen("unix", path)
+	syscall.Umask(mask)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +362,7 @@ func dispatchUnbounded[Request, Response any](ctx context.Context, c *core.Core,
 ) ([]byte, *contract.Error) {
 	return dispatchBounded(ctx, c, caller, op, body, func(ctx context.Context, caller core.Caller, req Request) (Response, int, error) {
 		res, err := run(ctx, caller, req)
-		return res, 0, err
+		return res, contract.MaxSocketResponse, err
 	})
 }
 

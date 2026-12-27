@@ -7,7 +7,7 @@ dependencies still match, and lets an agent resume a task from its last accepted
 checkpoint. Agents connect through the `ichnora` CLI or a local Model Context
 Protocol (MCP) server over stdio.
 
-![Ichnora: Local memory for coding agents.](docs/assets/ichnora-repo-banner-tintenblau.gif)
+![Ichnora: Local memory for coding agents.](docs/assets/ichnora-repo-banner.gif)
 
 **For agents:** Start with [`ichnora --instructions`](#agent-workflow) for the
 offline guide. The MCP server sends the same guide at startup. See

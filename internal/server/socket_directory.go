@@ -12,8 +12,10 @@ func checkSocketDir(path string) error {
 		return err
 	}
 	stat, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || st.Mode().Perm() != 0o700 || !ok || stat.Uid != uint32(os.Getuid()) {
-		return errors.New("socket directory must be owned by this user with mode 0700")
+	// Group or other write access would let another local user replace
+	// the socket; read/traverse bits alone cannot reach a 0600 socket.
+	if !st.IsDir() || st.Mode().Perm()&0o022 != 0 || !ok || stat.Uid != uint32(os.Getuid()) {
+		return errors.New("socket directory must be owned by this user without group or other write access")
 	}
 	return nil
 }

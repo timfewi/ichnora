@@ -100,9 +100,15 @@ The NixOS module defaults to `/run/ichnora/{agent,admin}.sock`.
 Clear stale socket variables when switching services.
 
 Run `ichnora status` in the intended checkout. Linux uses the connecting
-process's working directory. The nearest Git checkout below a configured
-root enrolls on first use. Linked worktrees share the allowed main checkout's
-project but have distinct worktree IDs. Nested repositories enroll separately.
+process's working directory. The service checks the socket peer's process
+handle before and after reading the path. Only kernels without `SO_PEERPIDFD`
+use a start-time comparison alone. That fallback cannot detect PID reuse
+before the first sample at accept. Failed identity checks yield no project
+scope.
+
+The nearest Git checkout below a configured root enrolls on first use.
+Linked worktrees share the allowed main checkout's project but have
+distinct worktree IDs. Nested repositories enroll separately.
 Use `ichnora discover` for inventory and `ichnora enroll PATH` for manual mapping.
 
 - `excluded_projects` blocks a path and descendants, including linked worktrees
