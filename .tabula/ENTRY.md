@@ -54,7 +54,7 @@ reference keys before writing the batch. The [source cache](../internal/core/jso
 keeps whole-file and JSON checks on the same bytes across document eviction.
 Git revision checks in `internal/policy/git.go` fall back to packed values
 only for missing loose references. [Projection](../internal/core/projection.go)
-uses the same visibility check for ID text and search matches.
+checks visibility in batches of up to 256 distinct IDs for both text and search matches.
 Read and resume omit checkpoint decision IDs outside the current scope.
 A checkpoint patch drops inaccessible inherited decisions and rejects
 explicit out-of-scope IDs.

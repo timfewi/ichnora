@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -19,24 +20,56 @@ func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][
 	if !strings.Contains(text, "clm_") {
 		return nil, nil
 	}
+	spans := embeddedClaim.FindAllStringIndex(text, -1)
+	if len(spans) == 0 {
+		return nil, nil
+	}
 	visible := make(map[string]bool)
-	var hidden [][]int
-	for _, span := range embeddedClaim.FindAllStringIndex(text, -1) {
+	ids := make([]string, 0, 8)
+	for _, span := range spans {
 		id := text[span[0]:span[1]]
-		ok, checked := visible[id]
-		if !checked {
-			var err error
-			_, ok, err = inScopeClaim(ctx, q, s, id)
-			if err != nil {
-				return nil, err
-			}
-			visible[id] = ok
+		if _, seen := visible[id]; !seen {
+			visible[id] = false // Missing rows stay hidden.
+			ids = append(ids, id)
 		}
-		if !ok {
+	}
+	if len(ids) == 1 {
+		_, ok, err := inScopeClaim(ctx, q, s, ids[0])
+		if err != nil || ok {
+			return nil, err
+		}
+		return spans, nil
+	}
+	for chunk := range slices.Chunk(ids, 256) {
+		if err := markVisibleClaims(ctx, q, s, chunk, visible); err != nil {
+			return nil, err
+		}
+	}
+	hidden := spans[:0]
+	for _, span := range spans {
+		if !visible[text[span[0]:span[1]]] {
 			hidden = append(hidden, span)
 		}
 	}
 	return hidden, nil
+}
+
+func markVisibleClaims(ctx context.Context, q querier, s Scope, ids []string, visible map[string]bool) error {
+	rows, err := q.QueryContext(ctx, `SELECT c.id FROM claims c
+		WHERE c.id IN (SELECT value FROM json_each(?)) AND `+visibleClaimSQL,
+		mustJSON(ids), s.ProjectID, s.ProjectID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		visible[id] = true
+	}
+	return rows.Err()
 }
 
 func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {
