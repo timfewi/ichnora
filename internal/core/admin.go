@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/policy"
@@ -21,13 +22,23 @@ type Project struct {
 	Name     string `json:"name"`
 	Enrolled bool   `json:"enrolled"`
 	Roots    []Root `json:"roots"`
+	// Quarantine is temporary and independent of withdrawal.
+	Quarantined      bool   `json:"quarantined,omitempty"`
+	QuarantinedSince string `json:"quarantined_since,omitempty"`
+	ReviewAt         string `json:"review_at,omitempty"`
+	ReviewDue        bool   `json:"review_due,omitempty"`
 }
 
 // Root maps a path to a project worktree.
 type Root struct {
-	Path     string `json:"path"`
-	Worktree string `json:"worktree"`
-	Kind     string `json:"kind"`
+	Path         string `json:"path"`
+	Worktree     string `json:"worktree"`
+	Kind         string `json:"kind"`
+	MissingSince string `json:"missing_since,omitempty"`
+	// Condition is sampled for this response. A present root omits it.
+	Condition string `json:"condition,omitempty"`
+
+	identity string
 }
 
 func (c *Core) admin(caller Caller) error {
@@ -54,25 +65,14 @@ func (c *Core) projectByRef(ctx context.Context, q querier, ref string) (string,
 }
 
 func (c *Core) loadProject(ctx context.Context, q querier, id string) (Project, error) {
-	var p Project
-	if err := q.QueryRowContext(ctx, `SELECT id, name, enrolled FROM projects WHERE id = ?`, id).
-		Scan(&p.ID, &p.Name, &p.Enrolled); err != nil {
-		return p, err
-	}
-	rows, err := q.QueryContext(ctx, `SELECT path, worktree_id, kind FROM roots WHERE project_id = ? ORDER BY kind, path`, id)
+	found, err := c.listProjects(ctx, q, `WHERE p.id = ?`, id)
 	if err != nil {
-		return p, err
+		return Project{}, err
 	}
-	defer rows.Close()
-	p.Roots = []Root{}
-	for rows.Next() {
-		var r Root
-		if err := rows.Scan(&r.Path, &r.Worktree, &r.Kind); err != nil {
-			return p, err
-		}
-		p.Roots = append(p.Roots, r)
+	if len(found) != 1 {
+		return Project{}, sql.ErrNoRows
 	}
-	return p, rows.Err()
+	return found[0], nil
 }
 
 // Read the result before committing the policy change. A later write or an
@@ -98,6 +98,13 @@ func (c *Core) editProject(ctx context.Context, edit func(*sql.Tx) (id string, c
 	return project, nil
 }
 
+func validName(name string) error {
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, "/\x00") {
+		return contract.Errf(contract.CodeInvalid, "project name must be at most 64 bytes without slashes")
+	}
+	return nil
+}
+
 // Enroll adds a project root or a worktree mapping.
 func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequest) (Project, error) {
 	if err := c.admin(caller); err != nil {
@@ -111,8 +118,8 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 	if name == "" {
 		name = filepath.Base(root)
 	}
-	if len(name) > 64 || strings.ContainsAny(name, "/\x00") {
-		return Project{}, contract.Errf(contract.CodeInvalid, "project name must be at most 64 bytes without slashes")
+	if err := validName(name); err != nil {
+		return Project{}, err
 	}
 	return c.editProject(ctx, func(tx *sql.Tx) (string, bool, error) {
 		if outer, _, err := c.enclosingRoot(ctx, tx, root); err != nil {
@@ -127,6 +134,15 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 			// Re-enrollment keeps identity and history.
 			if req.WorktreeOf != "" {
 				return "", false, contract.Errf(contract.CodeInvalid, "path is already mapped")
+			}
+			var suspended bool
+			var identity string
+			if err := tx.QueryRowContext(ctx, `SELECT s.missing_since IS NOT NULL OR EXISTS (SELECT 1 FROM quarantines WHERE project_id = r.project_id),
+				coalesce(s.identity, '') FROM roots r LEFT JOIN root_state s USING (worktree_id) WHERE r.path = ?`, root).Scan(&suspended, &identity); err != nil {
+				return "", false, err
+			}
+			if suspended || !c.sameRoot(root, identity) {
+				return "", false, contract.Errf(contract.CodeConflict, "the registered checkout is quarantined or was replaced; review it with relocate preview")
 			}
 			res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=1,withdrawn_at=NULL WHERE id=? AND enrolled=0`, id)
 			if err != nil {
@@ -185,11 +201,17 @@ func (c *Core) Projects(ctx context.Context, caller Caller) ([]Project, error) {
 	if err := c.admin(caller); err != nil {
 		return nil, err
 	}
+	return c.listProjects(ctx, c.store.Read(), "")
+}
+
+func (c *Core) listProjects(ctx context.Context, q querier, where string, args ...any) ([]Project, error) {
 	// Read all mappings in a single SQLite snapshot. An unmarked prefix
 	// would make an existing project appear absent.
-	rows, err := c.store.Read().QueryContext(ctx, `SELECT p.id, p.name, p.enrolled, r.path, r.worktree_id, r.kind
+	rows, err := q.QueryContext(ctx, `SELECT p.id, p.name, p.enrolled, coalesce(x.since, ''),
+		r.path, r.worktree_id, r.kind, coalesce(s.missing_since, ''), coalesce(s.identity, '')
 		FROM projects p LEFT JOIN roots r ON r.project_id=p.id
-		ORDER BY p.name, r.kind, r.path`)
+		LEFT JOIN root_state s ON s.worktree_id=r.worktree_id LEFT JOIN quarantines x ON x.project_id=p.id `+where+`
+		ORDER BY p.name, r.kind, r.path`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -199,27 +221,50 @@ func (c *Core) Projects(ctx context.Context, caller Caller) ([]Project, error) {
 	for rows.Next() {
 		var p Project
 		var path, worktree, kind sql.NullString
-		if err := rows.Scan(&p.ID, &p.Name, &p.Enrolled, &path, &worktree, &kind); err != nil {
+		var missing, identity string
+		if err := rows.Scan(&p.ID, &p.Name, &p.Enrolled, &p.QuarantinedSince, &path, &worktree, &kind, &missing, &identity); err != nil {
 			return nil, err
 		}
 		// Stop once the raw fields alone exceed the transport limit.
 		// The encoder checks the exact envelope including escapes.
 		if len(out) == 0 || out[len(out)-1].ID != p.ID {
-			remaining -= len(p.ID) + len(p.Name)
+			if p.QuarantinedSince != "" {
+				since, err := time.Parse(contract.TimeFormat, p.QuarantinedSince)
+				if err != nil {
+					return nil, contract.InvalidStoredData()
+				}
+				review := since.Add(ReviewAfter)
+				p.Quarantined, p.ReviewAt = true, review.UTC().Format(contract.TimeFormat)
+				p.ReviewDue = p.Enrolled && !c.Now().Before(review)
+			}
+			remaining -= len(p.ID) + len(p.Name) + len(p.QuarantinedSince) + len(p.ReviewAt)
 			p.Roots = []Root{}
 			out = append(out, p)
 		}
 		if path.Valid {
-			remaining -= len(path.String) + len(worktree.String) + len(kind.String)
+			root := Root{Path: path.String, Worktree: worktree.String, Kind: kind.String, MissingSince: missing, identity: identity}
+			remaining -= len(root.Path) + len(root.Worktree) + len(root.Kind) + len(root.MissingSince)
 			last := &out[len(out)-1]
-			last.Roots = append(last.Roots, Root{Path: path.String, Worktree: worktree.String, Kind: kind.String})
+			last.Roots = append(last.Roots, root)
 		}
 		if remaining < 0 {
 			return nil, contract.Errf(contract.CodeInsufficientBudget, "project inventory exceeds the socket response limit")
 		}
 	}
-	if err := rows.Err(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
+	}
+	// A slow filesystem must not hold the cursor's connection.
+	for i := range out {
+		for j := range out[i].Roots {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			root := &out[i].Roots[j]
+			if condition := c.rootCondition(root.Path, root.identity); condition != rootPresent {
+				root.Condition = condition
+			}
+		}
 	}
 	return out, nil
 }

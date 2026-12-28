@@ -81,7 +81,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		return nil, 0, err
 	}
 	res := &StatusResult{
-		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes", "executions_v1", "context_explain"},
+		Features: []string{"evidence_codes", "checkpoint_patch", "chunked_read", "search_retry", "request_id", "claim_preconditions", "timeline", "effective_dates", "file_filter", "compact_search", "task_pages", "task_changes", "executions_v1", "context_explain", "cleanup_control_v1", "relocation_v1"},
 		Service: map[string]any{"version": contract.ReleaseVersion, "contract": contract.Version, "sqlite": sqlite,
 			"schema": schema, "generation": gen, "restore_epoch": epoch, "model_calls": "none"},
 		Storage:  map[string]any{"bytes": c.store.Size(), "write_limit_bytes": c.cfg.Limits.MaxDBBytes + c.cfg.Limits.CaptureReserve},
@@ -104,7 +104,9 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		}
 	}
 	if scopeErr == errNoScope {
-		res.ScopeGap = "working directory is not inside an enrolled project"
+		if res.ScopeGap, err = c.scopeGap(ctx, db, caller.Cwd); err != nil {
+			return nil, 0, err
+		}
 	} else {
 		info := s.info()
 		res.Scope = &info

@@ -515,4 +515,13 @@ type AdminRequest struct {
 	Target     string `json:"target,omitempty"`
 	Confirm    string `json:"confirm,omitempty"`
 	Out        string `json:"out,omitempty"`
+	// Map assigns existing worktree IDs to canonical checkout paths.
+	Map                  []RootMapping `json:"map,omitempty"`
+	AcceptIdentityChange bool          `json:"accept_identity_change,omitempty"`
+}
+
+// RootMapping is one proposed location of a registered worktree.
+type RootMapping struct {
+	Worktree string `json:"worktree"`
+	Path     string `json:"path"`
 }

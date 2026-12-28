@@ -138,13 +138,13 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 	}
 	c := core.New(st, cfg, secret, log)
 	defer c.CloseWrappers()
-	cleanup := func() {
-		removed, err := c.PruneMissingProjects(ctx)
+	scan := func(ctx context.Context) {
+		quarantined, err := c.QuarantineMissing(ctx)
 		if err != nil {
-			log.Warn("missing-project cleanup failed", "error_type", fmt.Sprintf("%T", err))
+			log.Warn("missing-root scan failed", "error_type", fmt.Sprintf("%T", err))
 		}
-		if removed > 0 {
-			log.Info("removed missing projects", "count", removed)
+		if quarantined > 0 {
+			log.Info("quarantined missing projects", "count", quarantined)
 		}
 	}
 	srv := server.New(c, log)
@@ -159,7 +159,13 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 		return fmt.Errorf("admin socket unavailable: %w", err)
 	}
 	defer admin.Close()
-	cleanup()
+	if err := c.ObserveRoots(ctx); err != nil {
+		log.Warn("checkout identities not recorded", "error_type", fmt.Sprintf("%T", err))
+	}
+	scan(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
 	go func() { errs <- srv.Serve(agent, agentRoles, binding, prototype) }()
 	go func() {
 		roles := []contract.Role{contract.RoleReader, contract.RoleCapture, contract.RoleAdmin}
@@ -171,20 +177,19 @@ func runService(ctx context.Context, cfg config.Config, log *slog.Logger, ready 
 		close(ready)
 	}
 	remaining := 2
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-loop:
-	for {
-		select {
-		case <-ctx.Done():
-			break loop
-		case err := <-errs:
-			result = err
-			remaining--
-			break loop
-		case <-ticker.C:
-			cleanup()
-		}
+	maintenance, stopMaintenance := context.WithCancel(ctx)
+	maintained := make(chan struct{})
+	go func() {
+		defer close(maintained)
+		c.MaintainRoots(maintenance, time.Minute, scan)
+	}()
+	// The scan uses the store, which closes after this function returns.
+	defer func() { stopMaintenance(); <-maintained }()
+	select {
+	case <-ctx.Done():
+	case err := <-errs:
+		result = err
+		remaining--
 	}
 	// Allow bounded long polls and writes to finish before forced closure.
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)

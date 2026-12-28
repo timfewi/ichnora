@@ -34,7 +34,7 @@ type evaluator struct {
 	at           time.Time
 	env          *Environment
 	envGap       string
-	roots        map[string]string
+	roots        map[string]mappedRoot
 	heads        map[string]headCheck
 	tabula       map[documentKey]sectionSelection
 	toolUsed     int
@@ -54,21 +54,42 @@ func (c *Core) evaluator(ctx context.Context, q querier) (*evaluator, error) {
 
 func (c *Core) evaluatorAt(ctx context.Context, q querier, at time.Time) (*evaluator, error) {
 	env, gap := c.environment()
-	e := &evaluator{sources: make(map[sourceKey]verdict), c: c, ctx: ctx, at: at, now: at.Format(contract.TimeFormat), env: env, envGap: gap, roots: map[string]string{},
+	e := &evaluator{sources: make(map[sourceKey]verdict), c: c, ctx: ctx, at: at, now: at.Format(contract.TimeFormat), env: env, envGap: gap, roots: map[string]mappedRoot{},
 		heads: map[string]headCheck{}, tabula: map[documentKey]sectionSelection{}}
-	rows, err := q.QueryContext(ctx, `SELECT worktree_id, path FROM roots`)
+	rows, err := q.QueryContext(ctx, `SELECT worktree_id, path, coalesce(s.identity, '')
+		FROM roots LEFT JOIN root_state s USING (worktree_id) WHERE s.missing_since IS NULL`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var wt, path string
-		if err := rows.Scan(&wt, &path); err != nil {
+		var wt string
+		var r mappedRoot
+		if err := rows.Scan(&wt, &r.path, &r.identity); err != nil {
 			return nil, err
 		}
-		e.roots[wt] = path
+		e.roots[wt] = r
 	}
 	return e, rows.Err()
+}
+
+type mappedRoot struct {
+	path, identity string
+	checked        bool
+}
+
+// root returns a mapped path only while it holds the observed checkout.
+// Files in a replacement are not evidence about the previous one.
+func (e *evaluator) root(worktree string) string {
+	r, ok := e.roots[worktree]
+	if ok && !r.checked {
+		if !e.c.sameRoot(r.path, r.identity) {
+			r.path = ""
+		}
+		r.checked = true
+		e.roots[worktree] = r
+	}
+	return r.path
 }
 
 func (e *evaluator) file(root, rel string) fileCheck {
@@ -277,7 +298,7 @@ func (e *evaluator) claim(kind, worktree, expires string, deps []contract.Ref) v
 		}
 		return assessed(ApUnchecked, "no_dependencies", "no dependencies declared; not validated")
 	}
-	root := e.roots[worktree]
+	root := e.root(worktree)
 	for _, d := range deps {
 		e.dep(&v, root, d)
 	}
@@ -319,7 +340,7 @@ func (e *evaluator) unconfirmedLegacySupport(worktree string, r refRow) bool {
 	if !r.legacyFileSupport() || r.State != "ok" {
 		return false
 	}
-	root := e.roots[worktree]
+	root := e.root(worktree)
 	if root == "" {
 		return true
 	}
@@ -373,7 +394,7 @@ func (e *evaluator) premise(q querier, caller Scope, derivative claimRow, id str
 	if derivative.Project != caller.ProjectID && target.state == ApUnknown {
 		return target, nil
 	}
-	origin := Scope{ProjectID: derivative.Project, Worktree: derivative.Worktree, Root: e.roots[derivative.Worktree]}
+	origin := Scope{ProjectID: derivative.Project, Worktree: derivative.Worktree, Root: e.root(derivative.Worktree)}
 	atOrigin, err := e.source(q, origin, id, depth)
 	if err != nil {
 		return verdict{}, err

@@ -92,7 +92,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if cl.Project == s.ProjectID && cl.Worktree != s.Worktree {
 		res.SourceWorktree = cl.Worktree
 	}
-	root := ev.roots[cl.Worktree]
+	root := ev.root(cl.Worktree)
 	// Sharing a claim shares its statement and validation, not the origin
 	// project's source text.
 	shared := cl.Project != s.ProjectID

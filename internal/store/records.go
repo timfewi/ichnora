@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
+	"github.com/timfewi/ichnora/internal/policy"
 )
 
 // CheckReferences checks the already decoded links in a scoped batch. A
@@ -154,6 +155,32 @@ func verifyRecords(ctx context.Context, db schemaReader) error {
 		return errors.New("task revision or state history is inconsistent")
 	}
 	return verifyJournal(ctx, db)
+}
+
+// verifyRootState checks the owner pause, identities and quarantine times.
+func verifyRootState(ctx context.Context, db schemaReader) error {
+	var paused bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM meta WHERE key = 'cleanup_paused' AND value IN ('0', '1'))`).Scan(&paused); err != nil {
+		return err
+	}
+	if !paused {
+		return errors.New("invalid cleanup policy")
+	}
+	rows, err := db.QueryContext(ctx, `SELECT identity, coalesce(missing_since, '') FROM root_state UNION ALL SELECT '', since FROM quarantines`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var identity, at string
+		if err := rows.Scan(&identity, &at); err != nil {
+			return err
+		}
+		if !policy.ValidIdentity(identity) || at != "" && contract.StoredTime(at) != nil {
+			return errors.New("invalid checkout state")
+		}
+	}
+	return rows.Err()
 }
 
 func verifyJournal(ctx context.Context, db schemaReader) error {

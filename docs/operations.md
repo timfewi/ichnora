@@ -111,6 +111,11 @@ Linked worktrees share the allowed main checkout's project but have
 distinct worktree IDs. Nested repositories enroll separately.
 Use `ichnora discover` for inventory and `ichnora enroll PATH` for manual mapping.
 
+A path is only a mapping. The service also records the inode and creation time
+of the checkout and its Git directory. A directory that replaces a registered
+checkout gets no access to the earlier memory. A renamed checkout stays without
+scope until the owner relocates it. See [Move a checkout](#move-a-checkout).
+
 - `excluded_projects` blocks a path and descendants, including linked worktrees
   of an excluded main checkout. Restart after config changes.
 - `ichnora withdraw PROJECT_ID` suspends access until explicit re-enrollment.
@@ -243,12 +248,120 @@ multi-source summaries). Surviving derivatives may lose support. Check free
 text, checkpoints, copies and backups separately. A failed WAL checkpoint
 can leave deleted bytes after logical deletion commits.
 
-Leave `prune_missing_projects` off unless missing checkouts should delete their
-memory. When enabled the service checks at startup and every minute. It removes
-an active project when all registered roots are absent under available canonical
-workspaces. Moving a project can trigger deletion. Before upgrading with
-pruning enabled, review missing roots. Version 0.16.0 also checks inventories
-with 256 or more projects. An inventory over the socket limit stops pruning.
+No background task deletes memory. Entries of missing checkouts stay until you
+apply retention to them, so plan storage accordingly. Project retention erases
+memory but keeps the registered ID and path.
+
+## Missing checkouts
+
+`prune_missing_projects` enables a scan at startup and every minute. Since
+0.22.0 it only quarantines. A project is suspended when every registered root
+is absent under an available canonical workspace. A surviving linked worktree
+prevents that. Unavailable workspaces, denied directories, symlinks and other
+files at the path are inconclusive and change nothing. Withdrawn and excluded
+projects are skipped.
+
+```sh
+ichnora cleanup status   # policy, affected projects and first-missing times
+ichnora cleanup pause    # effective immediately, survives restarts
+ichnora cleanup resume
+ichnora projects         # complete inventory with the condition of each root
+```
+
+`configured` is the host setting and an upper limit. `resume` cannot enable a
+disabled host setting. `effective` is `off`, `paused` or `quarantine`. A pause
+stops new quarantine entries, including a scan that is waiting to commit.
+Scope and identity checks stay active, and existing entries stay suspended.
+
+A path that reappears does not restore access. Restore or relocate the project
+explicitly. After 30 days `review_due` marks an entry for review. It never
+approves deletion. To discard an entry, preview and apply `project` retention,
+then withdraw the project so that it no longer asks for review.
+
+### Upgrade with `prune_missing_projects=true`
+
+Through 0.21.0 this setting deleted the memory of missing projects. The setting
+keeps its name and now quarantines. The first start of 0.22.0 migrates the
+database before any scan. A project that is already missing is quarantined with
+its original IDs. Missing projects remain in storage from then on.
+
+Before you start an older binary again, set `prune_missing_projects=false`. The
+older version would delete projects that are missing at that time. It also
+needs the matching backup from before the upgrade.
+
+## Move a checkout
+
+Ichnora does not move files and does not repair Git links. Run these commands
+as the owner from a directory outside the affected checkouts.
+
+1. Run `ichnora cleanup pause`. This is optional but keeps the inventory quiet.
+2. Stop tracked runs and close clients in the checkouts.
+3. Note the project and worktree IDs from `ichnora projects`.
+4. Move the directories. Run `git worktree repair` for linked worktrees.
+5. Preview all moved roots in one request. Do this before you open a client at
+   the new path.
+6. Review the result and apply it with the returned token.
+7. Start new clients, check `ichnora status`, then run `ichnora cleanup resume`.
+
+```sh
+ichnora relocate preview PROJECT_ID --map WORKTREE_ID=/home/alice/code/new \
+  --map LINKED_ID=/home/alice/code/new-linked
+ichnora relocate apply PROJECT_ID --map WORKTREE_ID=/home/alice/code/new \
+  --map LINKED_ID=/home/alice/code/new-linked --confirm TOKEN
+```
+
+The preview changes nothing and registers nothing. The token is valid for ten
+minutes and only for the reviewed state. Apply changes all mappings or none.
+IDs, history, revisions, grants and withdrawal stay as they were. `--name NAME`
+also changes the display name.
+
+After an unplanned move, start with step 3. To restore a quarantined project at
+its original path, map the worktree ID to that same path. The same request is
+needed after `git worktree remove` and `git worktree add` at one path.
+
+Check `identity` for each move:
+
+- `verified`: the directory is the one observed earlier.
+- `unobserved`: a root from an older release disappeared before 0.22.0 saw it.
+  Nothing but your confirmation connects it to the old project. If the old
+  workspace itself is gone, add `--accept-identity-change`.
+- `changed`: the directory is a copy, a new clone or came from a different
+  filesystem. The request is blocked. If you have reviewed the copy, repeat
+  preview and apply with `--accept-identity-change`.
+
+Matching names, commits or remotes are not accepted as evidence. A filesystem
+without creation times offers only the inode number, which can be reused. Such
+roots are reported as `unobserved`, and a replacement that reuses the number at
+the same path cannot be detected. A
+snapshot of a Btrfs subvolume can carry the same values as its origin. After a
+restore on another machine, every checkout needs a confirmed relocation.
+
+### Resolve conflicts
+
+`conflicts` lists what blocks a request. No confirmation token is issued.
+
+- `source_present`: move the directory at the registered path aside.
+- `source_uncertain`: make the workspace available or remove the symlink left
+  at the old path.
+- `git_relationship`: repair the Git links and include the primary checkout.
+- `active_execution`: stop the tracked run or wait up to 45 seconds.
+- `destination_registered`: a client already registered the new path. Both
+  projects keep their history. Park the newer project on an empty checkout,
+  then relocate the original one:
+
+```sh
+mv /home/alice/code/new /home/alice/code/aside
+git init /home/alice/code/parked
+ichnora relocate preview NEW_PROJECT --map NEW_WORKTREE=/home/alice/code/parked \
+  --accept-identity-change
+# Apply with the token, move the directory back and relocate the original.
+mv /home/alice/code/aside /home/alice/code/new
+ichnora relocate preview OLD_PROJECT --map OLD_WORKTREE=/home/alice/code/new
+```
+
+One request cannot move a root to a path that another registered root still
+holds, so swaps need a temporary directory and two requests. Repairing one project never requires a rollback of
+the shared database.
 
 ## Backup and restore
 
@@ -265,7 +378,12 @@ in a separate state directory with private sockets. Older binaries reject
 new schemas. Only legacy snapshots through schema 3 can omit the manifest.
 Never copy the live database as a backup.
 
-Ichnora 0.16.0 upgrades the database to schema 9 at startup. It records
+Ichnora 0.22.0 upgrades the database to schema 10 at startup. It adds the owner
+pause, checkout identities and quarantine entries. It changes no existing
+record. A backup contains them, so check `ichnora cleanup status` after a
+restore. A backup from an older schema restores with the pause off.
+
+Ichnora 0.16.0 upgraded the database to schema 9. It records
 which new file digests were measured during capture. It preserves historical
 references without upgrading a supplied digest to a measurement. An older
 binary cannot reopen the upgraded database. For rollback, use the matching

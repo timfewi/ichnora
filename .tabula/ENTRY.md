@@ -21,6 +21,7 @@ Only bounded job requests can queue briefly, reserving slots for completions.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
 and linked worktrees on first use, honoring exclusions and withdrawals.
 Manual enrollment and withdrawal return their own transaction's result.
+[Moves and missing checkouts](continuity.md) keep their own card.
 The macOS prototype requires `read_only_worktree`, pins one checkout and
 grants only reader access to agents.
 Check [status](../internal/core/status.go) before using optional fields.
@@ -134,19 +135,18 @@ reference permutations and verdict transitions.
 `internal/evidence/evidence_test.go` checks tool availability and inherited
 output pipes. `internal/server/transport_test.go` checks shutdown and replies.
 [Execution tests](../cmd/ichnora/execution_test.go) cover concurrency,
-recovery, invalidation and task handoffs. [Scheduling tests](../internal/core/executions_test.go)
-and [admission tests](../internal/server/execution_test.go) use a simulated
-clock. [File tests](../internal/policy/observe_linux_test.go)
-check digest compatibility and replacement during a scan. The [offline
-comparison](../tests/execution_benchmark.py) uses temporary projects and
+recovery, invalidation and task handoffs. `internal/core/executions_test.go`
+and `internal/server/execution_test.go` use a simulated
+clock. `internal/policy/observe_linux_test.go`
+checks digest compatibility and replacement during a scan. `tests/execution_benchmark.py` uses temporary projects and
 isolated services.
-[Timeline tests](../cmd/ichnora/timeline_test.go) cover backup consistency,
+`cmd/ichnora/timeline_test.go` covers backup consistency,
 checkpoint inheritance, local conflict notifications and deletion across
 historical cutoffs and SIM projections.
-[Recall fixtures](../cmd/ichnora/recall_eval_test.go) exercise scoped retrieval.
+`cmd/ichnora/recall_eval_test.go` exercises scoped retrieval.
 `cmd/ichnora/sidekick_replay_test.go` grades simultaneous coverage.
 `cmd/ichnora/working_set_test.go` checks fresh clients.
-The [offline study](../cmd/ichnora/study_test.go) compares synthetic handoffs.
-Its corrected control uses the [P0 patch](../cmd/ichnora/testdata/p0.patch)
+`cmd/ichnora/study_test.go` compares synthetic handoffs.
+Its corrected control uses `cmd/ichnora/testdata/p0.patch`
 on commit `b6de983` via `ICHNORA_STUDY_P0`. The [VM handoff](../tests/e2e/run.py)
 checks an interrupted service migration. External model runs require separate opt-in.

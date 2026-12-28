@@ -141,7 +141,7 @@ in
       description = "Checkout paths or directory trees to exclude from project scope and prompt recall.";
     };
 
-    pruneMissingProjects = lib.mkEnableOption "delete memory and enrollment when all roots of an active project are missing beneath an available workspace";
+    pruneMissingProjects = lib.mkEnableOption "reversible quarantine of active projects whose registered roots are all missing beneath an available workspace. It never deletes memory. The owner can suspend it at runtime with `ichnora cleanup pause`";
 
     tools = {
       tabula = lib.mkOption {

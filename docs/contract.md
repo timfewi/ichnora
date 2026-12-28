@@ -55,6 +55,9 @@ allows only status, context, search, read, evidence and resume on its agent sock
 | `discover`                              | —                                                                             | candidate repositories (not read)         |
 | `enroll`                                | `path`, `name`, `worktree_of`                                                 | project                                   |
 | `withdraw`                              | `project`                                                                     | project                                   |
+| `cleanup_status`                        | —                                                                             | policy, pause and affected projects       |
+| `cleanup_pause` / `cleanup_resume`      | —                                                                             | policy and pause                          |
+| `relocate_preview` / `relocate_apply`   | `project`, `map`, `name`, `accept_identity_change`, `confirm`                 | moves, conflicts, `confirm` token         |
 | `policy`                                | `path`                                                                        | project evidence-path decision and reason |
 | `share` / `revoke`                      | `claim_id`, `to_project` / `share_id`                                         | share                                     |
 | `retention_preview` / `retention_apply` | `selector` (`claim`, `claim-tree`, `session`, `project`), `target`, `confirm` | affected counts, `confirm` token          |
@@ -66,6 +69,30 @@ socket limit, the service returns `insufficient_budget` without a partial list.
 A project reference must identify exactly one project by ID or name.
 Enrollment and withdrawal return the project as recorded in their transaction.
 Repeating an unchanged enrollment or withdrawal leaves the generation intact.
+
+The status features `cleanup_control_v1` and `relocation_v1` announce the
+following owner operations. The agent socket and the MCP bridge reject them.
+
+Cleanup results contain `configured` (host setting), `paused` (stored owner
+choice) and `effective` (`off`, `paused` or `quarantine`). In `cleanup_status`,
+`affected` lists suspended projects with their roots and `omitted` counts
+entries left out. Both writes are idempotent and commit before they are acknowledged. No scan
+commits a quarantine after an acknowledged pause.
+
+Projects can contain `quarantined`, `quarantined_since`, `review_at` and
+`review_due`. Quarantine is independent of `enrolled`. Roots can contain
+`missing_since` and a sampled `condition`: `missing`, `replaced`, `alias`,
+`not_directory`, `inaccessible`, `workspace_unavailable` or `uncertain`. A
+present root omits it. A quarantined, missing or replaced root yields
+`out_of_scope`. Active grants on its claims stay valid for recipients.
+
+`map` is a list of `{ "worktree", "path" }` with 1 to 64 entries. `project` must
+be an ID. Paths must be canonical. The preview returns `moves`, `unchanged`,
+`conflicts` and `consequences`. Without conflicts it adds `confirm` and
+`expires_at`. The token binds the reviewed plan, the directory identities and
+the policy generation. Apply repeats all checks in the writer transaction and
+returns `conflict` for a stale, altered or expired token. A successful apply
+advances the generation, so earlier cursors and previews expire.
 
 Repeating `share` for the same claim and recipient returns the active grant.
 After revocation, a new grant has a new ID. Repeating `revoke` only confirms

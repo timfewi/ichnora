@@ -24,7 +24,7 @@ func (ev *evaluator) progressState(db querier, t contract.Task) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	f := ev.file(ev.roots[t.Worktree], progress.Path)
+	f := ev.file(ev.root(t.Worktree), progress.Path)
 	if f.err != nil {
 		return "unavailable", nil
 	}

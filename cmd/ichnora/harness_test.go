@@ -311,3 +311,12 @@ func (e *testEnv) seedStoredTurn(project, key, task, text string) (session, even
 		FROM sessions WHERE id = ?`, event, key, turn, key, text, session)
 	return session, event, turn
 }
+
+func (e *testEnv) openStored() *sql.DB {
+	e.t.Helper()
+	db, err := sql.Open("ichnora_sqlite3", "file:"+filepath.Join(e.state, dbName)+"?mode=ro")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return db
+}

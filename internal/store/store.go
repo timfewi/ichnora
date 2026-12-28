@@ -165,7 +165,7 @@ type migration struct {
 
 // Keep the required version independent of the embedded files. An incomplete
 // source export must never silently build a service with an older schema.
-const requiredSchema = 9
+const requiredSchema = 10
 
 func knownMigrations() ([]migration, error) {
 	entries, err := fs.ReadDir(migrations, "migrations")
@@ -306,6 +306,9 @@ func (s *Store) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	s.mu.RUnlock()
 	return <-j.result
 }
+
+// Queued reports writes waiting behind the current transaction.
+func (s *Store) Queued() int { return len(s.queue) }
 
 // Read returns the read-only pool.
 func (s *Store) Read() *sql.DB { return s.reader }

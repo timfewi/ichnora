@@ -50,6 +50,9 @@ Agent commands (agent socket):
 
 Owner commands (admin socket):
   projects | discover | enroll PATH | withdraw PROJECT | policy PATH
+  cleanup status|pause|resume   inspect or pause automatic quarantine of missing checkouts
+  relocate preview|apply PROJECT_ID --map WORKTREE_ID=ABSOLUTE_PATH ... [--name NAME]
+                          [--accept-identity-change] [--confirm TOKEN]   keep identity after a move
   share CLAIM_ID --to PROJECT | revoke SHARE_ID
   retention preview|apply --selector claim|claim-tree|session|project --target ID [--confirm TOKEN]
   backup OUT | environment
@@ -516,6 +519,32 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 			return 2
 		}
 		req.Out = pos[0]
+	case "cleanup":
+		pos, ok := parse()
+		if !ok || len(pos) != 1 || (pos[0] != "status" && pos[0] != "pause" && pos[0] != "resume") {
+			fmt.Fprintln(stderr, "usage: ichnora cleanup status|pause|resume")
+			return 2
+		}
+		return call(true, cmd+"_"+pos[0], req)
+	case "relocate":
+		fs.Func("map", "WORKTREE_ID=ABSOLUTE_PATH (repeatable)", func(v string) error {
+			worktree, path, ok := strings.Cut(v, "=")
+			if !ok || worktree == "" || path == "" {
+				return errors.New("expected WORKTREE_ID=ABSOLUTE_PATH")
+			}
+			req.Map = append(req.Map, contract.RootMapping{Worktree: worktree, Path: path})
+			return nil
+		})
+		fs.StringVar(&req.Name, "name", "", "new display name")
+		fs.BoolVar(&req.AcceptIdentityChange, "accept-identity-change", false, "assign the worktree to a reviewed copy")
+		fs.StringVar(&req.Confirm, "confirm", "", "token from the preview")
+		pos, ok := parse()
+		if !ok || len(pos) != 2 || (pos[0] != "preview" && pos[0] != "apply") || len(req.Map) == 0 {
+			fmt.Fprintln(stderr, "usage: ichnora relocate preview|apply PROJECT_ID --map WORKTREE_ID=ABSOLUTE_PATH ...")
+			return 2
+		}
+		req.Project = pos[1]
+		return call(true, cmd+"_"+pos[0], req)
 	case "retention":
 		fs.StringVar(&req.Selector, "selector", "", "claim|claim-tree|session|project")
 		fs.StringVar(&req.Target, "target", "", "selected ID")
