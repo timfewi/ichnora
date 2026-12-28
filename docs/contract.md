@@ -45,9 +45,9 @@ retry with the same request ID where supported.
 See the [request types](../internal/contract/types.go), [page types](../internal/contract/pages.go)
 and [change feed](../internal/contract/changes.go) for field definitions.
 Readers can use `status`, `context`, `search`, `read`, `evidence`, `timeline`,
-`changes`, `resume`, `jobs`, `task list` and `sim history`. Capture authority adds
+`changes`, `resume`, `recover`, `jobs`, `task list` and `sim history`. Capture authority adds
 `capture`, `update`, `track`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
-allows only status, context, search, read, evidence and resume on its agent socket.
+allows only status, context, search, read, evidence, resume and recover on its agent socket.
 
 | Admin operation                         | Request                                                                       | Result                                    |
 | --------------------------------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
@@ -617,6 +617,90 @@ warnings. Both show running instances and the most recently started finished
 instance per name. Older instances remain in jobs until eviction. Task
 revisions, checklists and the task change stream are independent.
 See [execution design](executions.md) for fingerprints, leases and limits.
+
+### Recorded runs
+
+Feature `recovery_v1` adds an opt-in marker to a task-bound start. Send
+`record: true` with `task_id` to `track`, or use the CLI:
+
+```sh
+ichnora run verify --task "$TASK_ID" --record --event session-7 --expected-revision "$REV" -- just check
+```
+
+The marker commits together with the job. It contains the run ID and name,
+the current task revision and the start time. The first observed end adds a
+finish time, an outcome and a reason. Command lines, output, environment and
+file contents are never stored, and the event key only as a digest.
+
+- `event` (`--event`) names one intended start with 1–128 ASCII letters,
+  digits or `._:-`. It may not begin with `run_`. A second start with the same
+  key for the task returns `conflict` and does not run the command, even if the
+  first response was lost. Choose a new key only after checking the first run.
+- `expected_revision` (`--expected-revision`) returns `conflict` when the task
+  has changed. Closed tasks reject recorded starts.
+- Recording never writes a checkpoint, changes a task revision or marks work
+  as done. Repeating an identical finish is safe.
+- Each task keeps 32 markers: running ones first, then the most recent. The key
+  of an evicted finished run can start again.
+  Explicit project retention deletes the markers.
+
+Runs without `record` are unchanged and leave no marker.
+
+## Recovery
+
+`recover` proposes the last accepted state after an interruption. It is a read
+operation. It never selects by guess, reopens a task, writes a checkpoint or
+runs a command. Like other job reads, it can record a lost wrapper it detects.
+
+| CLI                                         | MCP `memory_task` fields       |
+| ------------------------------------------- | ------------------------------ |
+| `recover --latest [--limit N] [--cursor C]` | `action: "recover"`            |
+| `recover --task ID`                         | `action: "recover"`, `task_id` |
+
+Both accept `max_bytes`. Only tasks of the calling worktree qualify. A task of
+another worktree returns `not_found`, a missing, replaced, quarantined or
+withdrawn scope `out_of_scope`.
+
+`selection` is `selected`, `ambiguous` or `none`. Without a task ID only a
+single unfinished task is selected. Otherwise `candidates` holds a page of
+unfinished tasks with `total`, `omitted_page`, `omitted_budget` and
+`next_cursor`. Two or more tasks always need an explicit choice, regardless of
+their timestamps.
+
+A selected task has all fields of `resume` and adds:
+
+- `checkpoint`: accepted checkpoint `id`, `revision`, `created_at` and
+  `decisions`. `task.revision` is the precondition for the next write.
+- `working_set`: `step`, `status` (`ready`, `incomplete` or `stale`), the
+  `required` and `covered` counts, and IDs in `missing` and `stale`. Request the
+  content with `context` and mode `working_set`.
+- `recorded_runs`: the newest marker per name and running ones. `outcome` is
+  `running`, `passed`, `failed`, `interrupted` or `unknown`. `job_retained: false`
+  means the job details are gone. A recorded pass is an old observation. The
+  read-only prototype has no access to runs and reports `runs_unavailable`.
+- `status` and `attention`: see below. They describe the state before trimming.
+
+| `status`      | Meaning                                    | `attention` codes                                                                                                                                                                                                                          |
+| ------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `verified`    | At least one current check, no doubt found | none of the following                                                                                                                                                                                                                      |
+| `conflict`    | Linked evidence contradicts itself         | `evidence_conflict`                                                                                                                                                                                                                        |
+| `stale`       | A declared input changed                   | `working_set_stale`, `progress_changed`, `decision_stale`, `check_stale`, `run_inputs_changed`                                                                                                                                             |
+| `interrupted` | A signal or a failed launch ended a run    | `run_interrupted`                                                                                                                                                                                                                          |
+| `unknown`     | Something cannot be confirmed              | `run_outcome_unknown`, `run_in_progress`, `run_record_missing`, `run_unverified`, `working_set_missing`, `progress_unavailable`, `decision_unverified`, `decision_unavailable`, `runs_unavailable`, `check_unverified`, `nothing_verified` |
+| `closed`      | The task is completed or cancelled         | none                                                                                                                                                                                                                                       |
+
+The first matching row from `conflict` down decides the status. `attention`
+lists every code. `run_failed`, `check_failed`, `check_skipped` and
+`run_after_checkpoint` are known facts and do not change the status. The last one means that a recorded
+run started after the accepted checkpoint, so later work may be missing from it.
+
+A lost wrapper yields `run_outcome_unknown`. The command may have finished or
+may still be running. A missing process never counts as completion.
+
+This [synthetic response](../cmd/ichnora/testdata/recovery.json) is compared
+with the CLI and MCP output in the test suite. Its wrapper was killed after the
+checkpoint. `budget` and `omitted_budget` report the byte limit and omissions.
+Generated IDs, names and times are replaced.
 
 ## Timeline
 

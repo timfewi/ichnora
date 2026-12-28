@@ -165,7 +165,7 @@ type migration struct {
 
 // Keep the required version independent of the embedded files. An incomplete
 // source export must never silently build a service with an older schema.
-const requiredSchema = 10
+const requiredSchema = 11
 
 func knownMigrations() ([]migration, error) {
 	entries, err := fs.ReadDir(migrations, "migrations")

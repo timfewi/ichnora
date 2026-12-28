@@ -18,7 +18,19 @@ none.
 pause, root identities and quarantine without changing existing records.
 [Record checks](../internal/store/records.go) validate them in backups.
 
-[Command tests](../cmd/ichnora/relocate_test.go) cover moves, rollback, copies
-and collisions. [Quarantine tests](../cmd/ichnora/missing_test.go) cover policy
-and inconclusive roots. [Core tests](../internal/core/missing_test.go) use fake
-time, queued writers and more than 256 projects.
+`cmd/ichnora/relocate_test.go` covers moves, rollback, copies and collisions.
+`cmd/ichnora/missing_test.go` covers policy and inconclusive roots.
+`internal/core/missing_test.go` uses fake time, queued writers and more than
+256 projects.
+
+## Recover interrupted work
+
+[Recovery](../internal/core/recover.go) selects only a single unfinished task
+of the worktree. It reads the accepted checkpoint, working-set evidence and
+resume lines in one snapshot and derives the status before the budget trims
+lines. Resume shares the same snapshot code.
+
+Opted-in runs add a [marker](../internal/store/migrations/0011_run_markers.sql)
+in the transaction that stores the job. Its event key prevents a second start.
+The first observed end closes it. Neither step writes a checkpoint.
+`cmd/ichnora/recover_test.go` uses real clients, lost wrappers and restores.

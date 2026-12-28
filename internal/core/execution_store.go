@@ -126,9 +126,17 @@ func (c *Core) saveBoard(ctx context.Context, caller Caller, s Scope, b *board) 
 					return err
 				}
 				if !ok {
-					return contract.Errf(contract.CodeNotFound, "no such task in this worktree")
+					return errTaskWorktree
+				}
+				if r.Record {
+					if err := recordRun(ctx, tx, *r, b.Runs[len(b.Runs)-1].Job); err != nil {
+						return err
+					}
 				}
 			}
+		}
+		if err := closeMarkers(ctx, tx, b.ended); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO execution_state VALUES(?,?) ON CONFLICT(worktree_id) DO UPDATE SET body=excluded.body", s.Worktree, body)
 		return err
@@ -169,8 +177,8 @@ func (c *Core) withBoard(ctx context.Context, caller Caller, s Scope, room *exec
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range b.ended {
-		c.wrappers.detach(id)
+	for _, j := range b.ended {
+		c.wrappers.detach(j.ID)
 	}
 	if r := b.accepted; r != nil && (r.Action == "start" || r.Action == "heartbeat") {
 		c.wrappers.attach(r.ID, caller.OpenWrapper)

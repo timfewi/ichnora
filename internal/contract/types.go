@@ -403,7 +403,7 @@ type TaskRequest struct {
 	MaxBytes         int         `json:"max_bytes,omitempty" jsonschema:"response byte budget for list or resume"`
 	RequestID        string      `json:"request_id,omitempty" jsonschema:"optional key for retries of one write, 1 to 128 ASCII letters, digits, dot, colon, dash or underscore"`
 	Action           string      `json:"action"`
-	TaskID           string      `json:"task_id,omitempty" jsonschema:"required except for create and list"`
+	TaskID           string      `json:"task_id,omitempty" jsonschema:"required except for create, list and recover"`
 	Title            string      `json:"title,omitempty" jsonschema:"create"`
 	ProgressRef      string      `json:"progress_ref,omitempty" jsonschema:"create: project-relative progress file that stays authoritative"`
 	ExpectedRevision int64       `json:"expected_revision,omitempty" jsonschema:"checkpoint and transition: the task's current revision"`

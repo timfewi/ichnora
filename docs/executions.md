@@ -109,6 +109,10 @@ After a lost start response the CLI cannot launch the child. Wrapper exit
 or lease expiry ends the reservation. A completion error prints a warning
 and preserves the child status.
 
+With `--record`, a [marker](contract.md#recorded-runs) for the task commits in
+the same transaction as the start and outlives eviction from this row. The end
+of the run updates only that marker.
+
 Only trusted local capture clients should submit execution metadata. It is
 self-reported. A passing exit can describe any command, even a no-op. Use
 safe names and paths. Names, paths, fingerprints, times, per-check summaries

@@ -218,6 +218,12 @@ func (c *Core) countSelection(ctx context.Context, q querier, sel selection) (ma
 			return nil, nil, err
 		}
 		counts["task_changes"] = n
+		if err := q.QueryRowContext(ctx, `SELECT count(*) FROM run_markers WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)`, sel.project).Scan(&n); err != nil {
+			return nil, nil, err
+		}
+		if n > 0 {
+			counts["run_markers"] = n
+		}
 	}
 	var dependants []string
 	if sel.project != "" {

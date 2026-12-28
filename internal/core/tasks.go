@@ -396,36 +396,46 @@ func (c *Core) listTasks(ctx context.Context, db querier, s Scope, req contract.
 	if req.Limit == 0 {
 		req.Limit = 50
 	}
-	page, limit, err := c.rankedPage(ctx, db, s, "task-list", nil, req.Cursor, req.Limit, budget)
+	page, tasks, err := c.pageTasks(ctx, db, s, "task-list", req.Cursor, req.Limit, budget, "")
 	if err != nil {
 		return out, err
 	}
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM tasks WHERE project_id=?", s.ProjectID).Scan(&page.Total); err != nil {
-		return out, err
+	return contract.TaskResult{Page: &page, Tasks: tasks, Durable: true}, nil
+}
+
+// pageTasks orders unfinished work first. The filter is a constant condition.
+func (c *Core) pageTasks(ctx context.Context, db querier, s Scope, kind, cursor string, limit, budget int, filter string, args ...any) (contract.Page, []contract.Task, error) {
+	page, limit, err := c.rankedPage(ctx, db, s, kind, nil, cursor, limit, budget)
+	if err != nil {
+		return page, nil, err
+	}
+	from := ` FROM tasks WHERE project_id = ?` + filter
+	args = append([]any{s.ProjectID}, args...)
+	if err := db.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&page.Total); err != nil {
+		return page, nil, err
 	}
 	if page.Start > page.Total {
-		return out, errCursor
+		return page, nil, errCursor
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE project_id = ? ORDER BY
-        CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT ? OFFSET ?`, s.ProjectID, limit, page.Start)
+	rows, err := db.QueryContext(ctx, `SELECT `+taskColumns+from+` ORDER BY
+        CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT ? OFFSET ?`, append(args, limit, page.Start)...)
 	if err != nil {
-		return out, err
+		return page, nil, err
 	}
 	defer rows.Close()
-	out = contract.TaskResult{Page: &page, Tasks: []contract.Task{}, Durable: true}
+	tasks := []contract.Task{}
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
-			return contract.TaskResult{}, err
+			return page, nil, err
 		}
-		t.Title, err = visibleText(ctx, db, s, t.Title)
-		if err != nil {
-			return contract.TaskResult{}, err
+		if t.Title, err = visibleText(ctx, db, s, t.Title); err != nil {
+			return page, nil, err
 		}
-		out.Tasks = append(out.Tasks, t)
+		tasks = append(tasks, t)
 	}
-	page.SetLength(len(out.Tasks))
-	return out, rows.Err()
+	page.SetLength(len(tasks))
+	return page, tasks, rows.Err()
 }
 
 // Resume builds the working context of one explicitly selected task afresh
@@ -447,19 +457,40 @@ func (c *Core) Resume(ctx context.Context, caller Caller, req contract.ResumeReq
 	if err != nil {
 		return nil, 0, err
 	}
-	res, err := c.buildResume(ctx, s, req.TaskID, budget, jobs)
+	v, err := c.viewTask(ctx, s, req.TaskID)
 	if err != nil {
 		return nil, 0, err
 	}
-	return res, budget, nil
+	defer v.db.Rollback()
+	res, err := v.resume(ctx, budget, jobs)
+	return res, budget, err
 }
 
-func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget int, jobs []contract.Line) (*contract.ResumeResult, error) {
+var errTaskWorktree = contract.Errf(contract.CodeNotFound, "no such task in this worktree")
+
+// taskView is one task with its accepted checkpoint in one read snapshot.
+// The caller ends the transaction.
+type taskView struct {
+	db         *sql.Tx
+	s          Scope
+	ev         *evaluator
+	task       contract.Task
+	checkpoint *contract.Checkpoint
+
+	checkpointID, checkpointAt string
+	revision                   int64
+}
+
+func (c *Core) viewTask(ctx context.Context, s Scope, id string) (_ *taskView, err error) {
 	db, err := c.store.Read().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	defer db.Rollback()
+	defer func() {
+		if err != nil {
+			db.Rollback()
+		}
+	}()
 	current, ok, err := c.resolvePath(ctx, db, s.Root)
 	if err != nil {
 		return nil, err
@@ -467,22 +498,29 @@ func (c *Core) buildResume(ctx context.Context, s Scope, taskID string, budget i
 	if !ok || current.ProjectID != s.ProjectID || current.Worktree != s.Worktree {
 		return nil, errNoScope
 	}
-	t, ok, err := c.loadTask(ctx, db, s, taskID)
+	v := &taskView{db: db, s: s}
+	v.task, ok, err = c.loadTask(ctx, db, s, id)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, contract.Errf(contract.CodeNotFound, "no such task in the caller's scope")
 	}
-	cp, err := latestCheckpoint(ctx, db, t.ID)
+	v.checkpoint, v.revision, err = acceptedCheckpoint(ctx, db, id)
 	if err != nil {
 		return nil, err
 	}
+	if err := db.QueryRowContext(ctx, "SELECT id, created_at FROM checkpoints WHERE task_id = ? AND accepted = 1 AND revision = ?",
+		id, v.revision).Scan(&v.checkpointID, &v.checkpointAt); err != nil {
+		return nil, err
+	}
+	v.ev, err = c.evaluator(ctx, db)
+	return v, err
+}
+
+func (v *taskView) resume(ctx context.Context, budget int, jobs []contract.Line) (*contract.ResumeResult, error) {
+	db, s, ev, t, cp := v.db, v.s, v.ev, v.task, v.checkpoint
 	if err := projectCheckpoint(ctx, db, s, cp); err != nil {
-		return nil, err
-	}
-	ev, err := c.evaluator(ctx, db)
-	if err != nil {
 		return nil, err
 	}
 	res := &contract.ResumeResult{Scope: s.info(), Task: t, NextAction: cp.NextAction, Lines: []contract.Line{},

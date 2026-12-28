@@ -49,6 +49,11 @@ func Verify(ctx context.Context, path string) (int, error) {
 			return 0, err
 		}
 	}
+	if v >= 11 {
+		if err := verifyRunMarkers(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	return v, nil
 }
 
@@ -83,7 +88,7 @@ func PrepareRestore(ctx context.Context, path string) (int, error) {
 	if err := verifySearchIndexes(ctx, db); err != nil {
 		return 0, err
 	}
-	if err := errors.Join(verifyRecords(ctx, db), verifyRootState(ctx, db)); err != nil {
+	if err := errors.Join(verifyRecords(ctx, db), verifyRootState(ctx, db), verifyRunMarkers(ctx, db)); err != nil {
 		return 0, err
 	}
 	// A restore is a new history boundary. No retry or synchronization

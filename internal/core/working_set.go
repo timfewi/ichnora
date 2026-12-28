@@ -38,19 +38,10 @@ func (c *Core) workingContext(ctx context.Context, caller Caller, req contract.C
 	if err := projectCheckpoint(ctx, db, s, cp); err != nil {
 		return nil, 0, err
 	}
-	p := &contract.Packet{
-		TaskID: t.ID, State: t.State, Revision: t.Revision, CheckpointRevision: rev,
-		Required: []string{}, Covered: []string{}, Status: "incomplete", Recommendation: "resume", Notice: Notice,
-	}
+	p := newPacket(t, rev, w)
 	res := &contract.ContextResult{Scope: s.info(), WorkingSet: p, Selection: "default"}
 	if req.Proposal != nil {
 		res.Selection = "changed"
-	}
-	if w != nil {
-		p.Step = w.Step
-		for _, r := range w.Required {
-			p.Required = append(p.Required, r.ID)
-		}
 	}
 	p.Diagnosis, err = diagnose(p, req.Observations)
 	if err != nil {
@@ -99,6 +90,20 @@ func (c *Core) workingContext(ctx context.Context, caller Caller, req contract.C
 		order, res.Selection = optionalOrder(w.Optional, list, req.Proposal)
 	}
 	return e.fitOptional(res, budget, w.Required, order)
+}
+
+func newPacket(t contract.Task, checkpoint int64, w *contract.WorkingSet) *contract.Packet {
+	p := &contract.Packet{
+		TaskID: t.ID, State: t.State, Revision: t.Revision, CheckpointRevision: checkpoint,
+		Required: []string{}, Covered: []string{}, Status: "incomplete", Recommendation: "resume", Notice: Notice,
+	}
+	if w != nil {
+		p.Step = w.Step
+		for _, r := range w.Required {
+			p.Required = append(p.Required, r.ID)
+		}
+	}
+	return p
 }
 
 func (e *workingEvidence) mandatory(p *contract.Packet, w *contract.WorkingSet) {

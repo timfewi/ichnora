@@ -279,7 +279,7 @@ func (s *Server) admit(ctx context.Context, op string) bool {
 
 func prototypeOperation(op string, admin bool) bool {
 	switch op {
-	case "status", "context", "search", "read", "evidence", "resume":
+	case "status", "context", "search", "read", "evidence", "resume", "recover":
 		return true
 	case "enroll", "withdraw", "projects", "capture":
 		return admin
@@ -312,6 +312,8 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 		return dispatchBounded(ctx, c, caller, op, body, c.Evidence)
 	case "resume":
 		return dispatchBounded(ctx, c, caller, op, body, c.Resume)
+	case "recover":
+		return dispatchBounded(ctx, c, caller, op, body, c.Recover)
 	case "status":
 		return dispatchBounded(ctx, c, caller, op, body, c.Status)
 	case "capture":

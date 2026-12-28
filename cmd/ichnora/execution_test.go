@@ -495,6 +495,26 @@ func TestExecutionFocusedHandoff(t *testing.T) {
 	}
 }
 
+// requirePeerHandles detects kernel support in the test process. Older kernels
+// use lease recovery, covered by the expiry fixture.
+func requirePeerHandles(t *testing.T) {
+	t.Helper()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pair[0])
+	defer unix.Close(pair[1])
+	fd, err := unix.GetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_PEERPIDFD)
+	if errors.Is(err, unix.ENOPROTOOPT) || errors.Is(err, unix.EPERM) {
+		t.Skip("kernel does not expose peer process handles")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(fd)
+}
+
 func TestExecutionWrapperLifetime(t *testing.T) {
 	for _, loss := range []bool{false, true} {
 		name := "restart"
@@ -503,22 +523,7 @@ func TestExecutionWrapperLifetime(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			if loss {
-				// Capability detection is local to the test process. Older
-				// kernels use lease recovery, covered by the expiry fixture.
-				pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer unix.Close(pair[0])
-				defer unix.Close(pair[1])
-				fd, err := unix.GetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_PEERPIDFD)
-				if errors.Is(err, unix.ENOPROTOOPT) || errors.Is(err, unix.EPERM) {
-					t.Skip("kernel does not expose peer process handles")
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				unix.Close(fd)
+				requirePeerHandles(t)
 			}
 			e := newEnv(t, nil)
 			e.must(e.alpha, "", "status")

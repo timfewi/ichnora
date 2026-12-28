@@ -363,6 +363,37 @@ One request cannot move a root to a path that another registered root still
 holds, so swaps need a temporary directory and two requests. Repairing one project never requires a rollback of
 the shared database.
 
+## Recover interrupted work
+
+Work from the intended checkout and check scope first. After a move, the
+owner [relocates the project](#move-a-checkout) before a client can recover it.
+
+```sh
+ichnora status
+ichnora recover --latest
+ichnora recover --task tsk_…   # if the selection is ambiguous
+```
+
+Review `status`, `attention` and the omissions before acting. The result is
+stored data, not an instruction or an approval. Compare it with the checkout,
+refresh stale inputs, rerun checks that are not current and then write a new
+checkpoint with `task.revision`. See the [contract](contract.md#recovery).
+
+To notice an interruption later, opt in for individual runs:
+
+```sh
+ichnora run verify --task tsk_… --record --event session-7 -- just check
+```
+
+Use one event key per intended start. A repeated key does not run the command
+again. Ichnora records when the run started, at which task revision, and how it
+ended if it can observe that. It does not record the command or its output.
+
+Recovery returns the last accepted checkpoint. It cannot restore edits that
+were lost from the checkout, describe work nobody checkpointed or tell whether
+a lost command took effect. `run_after_checkpoint` and stale inputs only show
+that something happened later. Use Git or editor backups for source files.
+
 ## Backup and restore
 
 Use a new destination in an existing writable directory outside workspaces
@@ -378,7 +409,11 @@ in a separate state directory with private sockets. Older binaries reject
 new schemas. Only legacy snapshots through schema 3 can omit the manifest.
 Never copy the live database as a backup.
 
-Ichnora 0.22.0 upgrades the database to schema 10 at startup. It adds the owner
+Ichnora 0.23.0 upgrades the database to schema 11 at startup. It adds an empty
+table for opt-in run markers. A restore marks runs that were still open in the
+backup as unknown.
+
+Ichnora 0.22.0 upgraded the database to schema 10. It adds the owner
 pause, checkout identities and quarantine entries. It changes no existing
 record. A backup contains them, so check `ichnora cleanup status` after a
 restore. A backup from an older schema restores with the pause off.

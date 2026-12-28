@@ -40,6 +40,11 @@ type TrackRequest struct {
 	Interrupted bool         `json:"interrupted,omitempty"`
 	Duration    int64        `json:"duration_ms,omitempty"`
 	Report      *CheckReport `json:"report,omitempty"`
+	// Record keeps a recovery marker for a task-bound start. Event names one
+	// intended start and is accepted once per task.
+	Record           bool   `json:"record,omitempty"`
+	Event            string `json:"event,omitempty"`
+	ExpectedRevision int64  `json:"expected_revision,omitempty"`
 }
 
 type TrackReceipt struct {

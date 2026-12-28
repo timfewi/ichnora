@@ -342,20 +342,39 @@ func (b *board) handoff(task string) []contract.Job {
 	return projectJobs(selected, 0, false)
 }
 
-func (c *Core) taskJobs(ctx context.Context, caller Caller, s Scope, task string) ([]contract.Line, error) {
+// taskRuns holds the runs that matter for a handoff and the state of every
+// retained run of the task. A bound reader has no access and gets no states.
+type taskRuns struct {
+	latest []contract.Job
+	states map[string]string
+	readAt string
+}
+
+func (c *Core) taskRuns(ctx context.Context, caller Caller, s Scope, task string) (taskRuns, error) {
 	if caller.BoundRoot != "" {
-		return nil, nil
+		return taskRuns{}, nil
 	}
+	runs := taskRuns{states: map[string]string{}, readAt: c.now()}
 	room, leave := c.executions.join(s.Worktree)
 	defer leave()
-	var jobs []contract.Job
 	_, err := c.withBoard(ctx, caller, s, room, func(b *board) error {
-		jobs = b.handoff(task)
+		runs.latest = b.handoff(task)
+		for _, x := range b.Runs {
+			if x.Job.TaskID == task {
+				runs.states[x.Job.ID] = x.Job.State
+			}
+		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
+	return runs, err
+}
+
+func (c *Core) taskJobs(ctx context.Context, caller Caller, s Scope, task string) ([]contract.Line, error) {
+	runs, err := c.taskRuns(ctx, caller, s, task)
+	return jobLines(runs.latest), err
+}
+
+func jobLines(jobs []contract.Job) []contract.Line {
 	var lines []contract.Line
 	for _, j := range jobs {
 		text := j.Name + " " + j.State
@@ -364,5 +383,5 @@ func (c *Core) taskJobs(ctx context.Context, caller Caller, s Scope, task string
 		}
 		lines = append(lines, contract.Line{Section: "execution", Ref: j.ID, Text: text, State: j.Applicability, Outcome: j.State, ReasonCode: j.Reason})
 	}
-	return lines, nil
+	return lines
 }

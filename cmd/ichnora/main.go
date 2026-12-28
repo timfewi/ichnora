@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/config"
@@ -29,6 +30,7 @@ const usage = `usage: ichnora <command> [flags] [args]
 Agent commands (agent socket):
   watch NAME PATH         register an input (--tree or --progress), unwatch NAME removes it
   run NAME [--task ID] [--on WATCH] -- COMMAND ...    preserve child streams and status
+      --record [--event KEY] [--expected-revision REV]   keep a recovery marker for the task
   jobs [NAME]             snapshot, delta (--cursor), or evidence (--id, --task, --running)
   wait NAME               wait up to 15 seconds (--id ID instead of NAME, --next, --cursor, --timeout)
   context QUERY           compact read-only context (--task, --file, --question, --max-bytes, --explain)
@@ -44,6 +46,7 @@ Agent commands (agent socket):
   update ID               --status disputed|invalidated --reason TEXT
   task list|create|checkpoint|transition   (see docs/contract.md)
   resume TASK_ID          working context of an explicitly selected task
+  recover --latest|--task ID   review the last accepted state after an interruption (--limit, --cursor)
   status                  health, scope, storage and historical boundaries (--detail includes zero counts)
   mcp                     stdio MCP bridge (--role reader|reader,capture)
   recall                  hook lookup in the caller's project (JSON on stdin; --format json|prompt-hook)
@@ -250,16 +253,36 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "run":
 		i := slices.Index(rest, "--")
 		if i < 1 || i+1 >= len(rest) {
-			fmt.Fprintln(stderr, "usage: ichnora run NAME [--task ID] [--on WATCH] -- COMMAND ...")
+			fmt.Fprintln(stderr, "usage: ichnora run NAME [--task ID [--record [--event KEY] [--expected-revision REV]]] [--on WATCH] -- COMMAND ...")
 			return 2
 		}
 		argv := rest[i+1:]
 		rest = rest[:i]
 		var on list
 		fs.Var(&on, "on", "content watch (repeatable, defaults to all)")
-		task := fs.String("task", "", "task ID")
+		start := contract.TrackRequest{Action: "start"}
+		fs.StringVar(&start.TaskID, "task", "", "task ID")
+		fs.BoolVar(&start.Record, "record", false, "keep a recovery marker for the task")
+		// An unset shell variable must not drop a requested precondition.
+		fs.Func("event", "start this recorded event at most once", func(v string) error {
+			if start.Event = v; v == "" {
+				return errors.New("empty event")
+			}
+			return nil
+		})
+		fs.Func("expected-revision", "task revision precondition", func(v string) (err error) {
+			if start.ExpectedRevision, err = strconv.ParseInt(v, 10, 64); err == nil && start.ExpectedRevision < 1 {
+				err = errors.New("revisions start at 1")
+			}
+			return err
+		})
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {
+			return 2
+		}
+		start.Name, start.On = pos[0], on
+		if start.Record && start.TaskID == "" || !start.Record && (start.Event != "" || start.ExpectedRevision != 0) {
+			fmt.Fprintln(stderr, "ichnora: --record requires --task, and --event or --expected-revision require --record")
 			return 2
 		}
 		cl, err := c.client(false)
@@ -267,7 +290,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		return runTracked(ctx, cl, contract.TrackRequest{Action: "start", Name: pos[0], TaskID: *task, On: on}, argv, stdin, stdout, stderr)
+		return runTracked(ctx, cl, start, argv, stdin, stdout, stderr)
 	case "context":
 		var req contract.ContextRequest
 		fs.StringVar(&req.Objective, "objective", "", "preview goal instead of query and question")
@@ -442,6 +465,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return call(false, "resume", contract.ResumeRequest{TaskID: pos[0], MaxBytes: c.maxBytes})
+	case "recover":
+		var req contract.RecoverRequest
+		fs.BoolVar(&req.Latest, "latest", false, "propose the only unfinished task of this worktree")
+		fs.StringVar(&req.TaskID, "task", "", "explicit task ID")
+		fs.IntVar(&req.Limit, "limit", 0, "candidates per page")
+		fs.StringVar(&req.Cursor, "cursor", "", "next_cursor of the candidates")
+		pos, ok := parse()
+		if !ok || len(pos) != 0 || req.Latest == (req.TaskID != "") {
+			fmt.Fprintln(stderr, "usage: ichnora recover --latest [--limit N] [--cursor CURSOR] | --task ID")
+			return 2
+		}
+		req.MaxBytes = c.maxBytes
+		return call(false, "recover", req)
 	case "status":
 		var detail bool
 		fs.BoolVar(&detail, "detail", false, "include zero counters")

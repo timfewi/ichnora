@@ -231,3 +231,26 @@ func RestoreEpoch(ctx context.Context, q interface {
 	err := q.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='restore_epoch'").Scan(&epoch)
 	return epoch, err
 }
+
+// Schema constraints cover the outcome, key and revision of a marker.
+func verifyRunMarkers(ctx context.Context, db schemaReader) error {
+	rows, err := db.QueryContext(ctx, `SELECT run_id, name, started_at, finished_at, reason, m.revision <= t.revision
+		FROM run_markers m JOIN tasks t ON t.id = m.task_id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, started, finished, reason string
+		var reached bool
+		if err := rows.Scan(&id, &name, &started, &finished, &reason, &reached); err != nil {
+			return err
+		}
+		if !reached || !strings.HasPrefix(id, "run_") || !contract.JobName.MatchString(id) || !contract.JobName.MatchString(name) ||
+			reason != "" && !contract.JobName.MatchString(reason) || contract.StoredTime(started) != nil ||
+			finished != "" && contract.StoredTime(finished) != nil {
+			return errors.New("invalid run marker")
+		}
+	}
+	return rows.Err()
+}

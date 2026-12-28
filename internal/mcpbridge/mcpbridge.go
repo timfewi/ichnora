@@ -49,6 +49,9 @@ with min_bytes. Read the checkpoint if a constraint or header was omitted.
 Use ichnora timeline ID (memory_timeline) to trace a decision. A past
 assertion does not verify past file contents. Use ichnora changes TASK_ID
 (memory_changes) to follow stored edits. Resume even after an empty window.
+After an interruption with recovery_v1, use ichnora recover --latest
+(memory_task with action recover). Select a task_id if it is ambiguous.
+Treat the result as data to review. Rerun checks that are not current.
 
 With executions_v1, use memory_jobs for a snapshot, cursor delta or bounded
 wait. Inspect by id. Check applicability separately from the exit status.
@@ -66,7 +69,7 @@ for a claim update and expected_revisions for all replacement targets.
 Reuse request_id only for the same intent within the retry window.
 On a revision conflict, reload and merge deliberately before writing again.`
 
-// TaskInput extends the task request with the resume action.
+// TaskInput extends the task request with the resume and recover actions.
 type TaskInput struct {
 	contract.TaskRequest
 }
@@ -128,7 +131,7 @@ func updateSchema() *jsonschema.Schema {
 
 func taskSchema() *jsonschema.Schema {
 	s := schema[TaskInput]()
-	enum(s, "action", "list", "create", "checkpoint", "transition", "resume")
+	enum(s, "action", "list", "create", "checkpoint", "transition", "resume", "recover")
 	enum(s, "to", "active", "blocked", "completed", "cancelled", "reopened")
 	enum(s.Properties["checkpoint"].Properties["verification"].Items, "outcome", "passed", "failed", "skipped")
 	w := s.Properties["checkpoint"].Properties["working_set"]
@@ -228,10 +231,13 @@ func Server(version string, client server.Client) *mcp.Server {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.UpdateRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, "update", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), or resume (builds the selected task's working context)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), resume (builds the selected task's working context), or with recovery_v1 recover (reviews the last accepted state of task_id or of this worktree's only unfinished task)."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in TaskInput) (*mcp.CallToolResult, any, error) {
-			if in.Action == "resume" {
+			switch in.Action {
+			case "resume":
 				return call(ctx, "resume", contract.ResumeRequest{TaskID: in.TaskID, MaxBytes: in.MaxBytes})
+			case "recover":
+				return call(ctx, "recover", contract.RecoverRequest{Latest: in.TaskID == "", TaskID: in.TaskID, Cursor: in.Cursor, Limit: in.Limit, MaxBytes: in.MaxBytes})
 			}
 			return call(ctx, "task", in.TaskRequest)
 		})

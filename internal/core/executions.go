@@ -16,7 +16,7 @@ var staleUpdate = contract.Errf(contract.CodeConflict, "execution is no longer r
 
 type board struct {
 	wrappers *wrapperSet
-	ended    []string
+	ended    []contract.Job
 	contract.ExecutionState
 	observations
 	epoch, history string
@@ -54,10 +54,10 @@ func (b *board) recover(now time.Time) {
 		default:
 			continue
 		}
-		b.ended = append(b.ended, j.ID)
 		j.State = "interrupted"
 		j.Finished = now.UTC().Format(contract.TimeFormat)
 		j.Seq = b.tick()
+		b.ended = append(b.ended, *j)
 	}
 }
 
@@ -66,7 +66,7 @@ func (c *Core) Track(ctx context.Context, caller Caller, r contract.TrackRequest
 	if !caller.Has(contract.RoleCapture) || caller.BoundRoot != "" {
 		return receipt, errForbidden
 	}
-	if len(r.TaskID) > 64 || (r.Action == "start" || r.Action == "watch") && !contract.JobName.MatchString(r.Name) {
+	if len(r.TaskID) > 64 || (r.Action == "start" || r.Action == "watch") && !contract.JobName.MatchString(r.Name) || !validRecording(r) {
 		return receipt, invalidTracking
 	}
 	s, err := c.scope(ctx, caller)
@@ -79,7 +79,7 @@ func (c *Core) Track(ctx context.Context, caller Caller, r contract.TrackRequest
 			return receipt, err
 		}
 		if !ok || task.Worktree != s.Worktree {
-			return receipt, contract.Errf(contract.CodeNotFound, "no such task in this worktree")
+			return receipt, errTaskWorktree
 		}
 	}
 	room, leave := c.executions.join(s.Worktree)
@@ -90,6 +90,12 @@ func (c *Core) Track(ctx context.Context, caller Caller, r contract.TrackRequest
 		case "watch", "unwatch":
 			err = b.editWatch(r, &receipt)
 		case "start":
+			if r.Record {
+				// Refuse before the start so that observed changes persist.
+				if _, _, err := checkRecording(ctx, c.store.Read(), r); err != nil {
+					return err
+				}
+			}
 			err = b.start(r, &receipt, caller.Cwd == s.Root, c.Now)
 		case "heartbeat", "finish":
 			err = b.update(r, c.Now)
@@ -253,10 +259,10 @@ func (b *board) update(r contract.TrackRequest, now func() time.Time) error {
 			j.Recovery = "launch_failed"
 		}
 	}
-	b.ended = append(b.ended, j.ID)
 	j.Finished = at.UTC().Format(contract.TimeFormat)
 	j.Duration = &r.Duration
 	j.State, j.Exit, j.Report = state, r.Exit, r.Report
 	j.Seq = b.tick()
+	b.ended = append(b.ended, *j)
 	return nil
 }

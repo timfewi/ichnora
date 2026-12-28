@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.22.0"
+	ReleaseVersion  = "0.23.0"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
@@ -146,8 +146,15 @@ func Encode(op string, result any, maxBytes int) ([]byte, error) {
 func FitResponse(op string, result any, maxBytes int) ([]byte, error) {
 	resp := Response{Contract: Version, OK: true, Op: op, Result: result}
 	const maxAttempts = 4096
-	if r, ok := result.(*ResumeResult); ok && maxBytes > 0 && len(r.Lines) > 0 {
-		if err := r.fitLines(op, maxBytes); err != nil {
+	var lines *ResumeResult
+	switch r := result.(type) {
+	case *ResumeResult:
+		lines = r
+	case *RecoverResult:
+		lines = r.ResumeResult
+	}
+	if lines != nil && maxBytes > 0 && len(lines.Lines) > 0 {
+		if err := lines.fitLines(resp, maxBytes); err != nil {
 			return nil, err
 		}
 	}
@@ -292,12 +299,12 @@ func Decode(r io.Reader, v any) error {
 // fitLines sizes an exact prefix without re-encoding a shrinking tail.
 // Count the same encoder's escapes and separators as the final envelope.
 // Only the omitted count and the literal true/false vary in the header.
-func (r *ResumeResult) fitLines(op string, budget int) error {
-	empty := *r
-	empty.Lines = r.Lines[:0]
-	empty.Complete = false
-	empty.Omitted = 0
-	header, err := Marshal(Response{Contract: Version, OK: true, Op: op, Result: &empty})
+func (r *ResumeResult) fitLines(resp Response, budget int) error {
+	// The response can wrap r, so measure its header in place.
+	full := *r
+	r.Lines, r.Complete, r.Omitted = r.Lines[:0], false, 0
+	header, err := Marshal(resp)
+	*r = full
 	if err != nil {
 		return err
 	}
