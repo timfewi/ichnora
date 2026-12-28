@@ -1,6 +1,6 @@
 ---
 name: ichnora-memory
-description: Use when Ichnora memory tools (memory_*) are available and prior project decisions or unfinished work matter, or when recording a verified finding, a task checkpoint, or a recurring trial.
+description: Use when Ichnora memory tools (memory_*) are available and prior project decisions or unfinished work matter, or when recording a verified finding, a task checkpoint, or a recurring trial. Also use when a moved or recreated checkout has lost its memory scope.
 ---
 
 # Keep project memory verifiable
@@ -18,7 +18,9 @@ when switching projects or worktrees or reconnecting the bridge, call
 Check that `result.scope` matches the intended project and worktree.
 If the tools are unavailable and the CLI is installed, check
 `ichnora status` from the intended worktree before using CLI memory commands.
-If scope is missing or wrong, use the checkout instead. A resumed session or
+If scope is missing or wrong, use the checkout instead. If `scope_gap` mentions
+`relocate`, follow [Moved or replaced checkouts](#moved-or-replaced-checkouts).
+A resumed session or
 a directory change inside a running session keeps the bridge's original
 directory; start a new session in the other worktree and check scope again.
 
@@ -117,6 +119,36 @@ disappear, request `memory_context` with `task_id`, `mode: "working_set"`
 and a suitable `max_bytes` once before repeating full reads. Check revision,
 step and delivered coverage. Reconcile mismatches with resume, refresh stale
 evidence and split on `insufficient_budget`. Only accepted work is recoverable.
+
+## Moved or replaced checkouts
+
+With `relocation_v1`, memory belongs to one directory at its registered path.
+After a rename, `git worktree move`, or `git worktree remove` and `add` at the
+same path, `memory_status` returns no scope and a `scope_gap` that mentions
+`relocate`. No memory was deleted.
+
+1. Report the gap and continue from the checkout. Never enroll the path or
+   write to another project to get around it.
+2. Relocation is the owner's decision and has no MCP tool. Prepare the commands
+   for the user, or run them only if the user asked for the relocation. Work from
+   a directory outside the affected checkouts and map all moved roots together:
+
+   ```sh
+   ichnora projects
+   ichnora relocate preview PROJECT_ID --map WORKTREE_ID=/absolute/path
+   ```
+
+3. Show the user the `moves`, `conflicts` and `consequences`. An `identity` of
+   `verified` is the directory observed earlier. For `unobserved` or `changed`,
+   only the user can confirm that this directory should continue the memory.
+   Add `--accept-identity-change` only with that explicit approval.
+4. Repeat the reviewed request as `relocate apply` with `--confirm TOKEN`. On
+   `conflict`, preview again.
+5. Start a new session in the checkout, check scope and recover the task.
+
+Before you move a checkout, checkpoint its task and tell the user that it will
+need relocation. For new work, create the worktree at an unused path. It joins
+the project on first use, while a reused path stays without scope.
 
 ## Recover after an interruption
 
