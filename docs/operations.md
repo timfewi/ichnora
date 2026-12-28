@@ -316,8 +316,9 @@ IDs, history, revisions, grants and withdrawal stay as they were. `--name NAME`
 also changes the display name.
 
 After an unplanned move, start with step 3. To restore a quarantined project at
-its original path, map the worktree ID to that same path. The same request is
-needed after `git worktree remove` and `git worktree add` at one path.
+its original path, map the worktree ID to that same path. After
+`git worktree remove` and `git worktree add` at one path, the same request also
+needs `--accept-identity-change`.
 
 Check `identity` for each move:
 
@@ -334,7 +335,8 @@ without creation times offers only the inode number, which can be reused. Such
 roots are reported as `unobserved`, and a replacement that reuses the number at
 the same path cannot be detected. A
 snapshot of a Btrfs subvolume can carry the same values as its origin. After a
-restore on another machine, every checkout needs a confirmed relocation.
+restore on another machine, every checkout needs a relocation with
+`--accept-identity-change`.
 
 ### Resolve conflicts
 
@@ -345,6 +347,12 @@ restore on another machine, every checkout needs a confirmed relocation.
   at the old path.
 - `git_relationship`: repair the Git links and include the primary checkout.
 - `active_execution`: stop the tracked run or wait up to 45 seconds.
+- `excluded`: change the host policy for the registered path first.
+- `identity_changed`, `identity_registered`: review the directory. Accept it only
+  if the worktree should continue there.
+- `nested_scope`: choose a destination that neither contains nor lies inside
+  another registered checkout.
+- `name_taken`: choose another `--name`.
 - `destination_registered`: a client already registered the new path. Both
   projects keep their history. Park the newer project on an empty checkout,
   then relocate the original one:
@@ -360,8 +368,9 @@ ichnora relocate preview OLD_PROJECT --map OLD_WORKTREE=/home/alice/code/new
 ```
 
 One request cannot move a root to a path that another registered root still
-holds, so swaps need a temporary directory and two requests. Repairing one project never requires a rollback of
-the shared database.
+holds, even if both are in the request. A swap needs a temporary directory and
+three requests. Repairing one
+project never requires a rollback of the shared database.
 
 ## Recover interrupted work
 
@@ -394,6 +403,11 @@ were lost from the checkout, describe work nobody checkpointed or tell whether
 a lost command took effect. `run_after_checkpoint` and stale inputs only show
 that something happened later. Use Git or editor backups for source files.
 
+To reconnect several workers after a restart, export private
+[handoffs](continuity.md#walkthrough-two-workers-and-a-manager) with
+`ichnora handoff`. They hold IDs and a coarse status, and each checkout
+rechecks its own entry.
+
 ## Backup and restore
 
 Use a new destination in an existing writable directory outside workspaces
@@ -415,8 +429,8 @@ backup as unknown.
 
 Ichnora 0.22.0 upgraded the database to schema 10. It adds the owner
 pause, checkout identities and quarantine entries. It changes no existing
-record. A backup contains them, so check `ichnora cleanup status` after a
-restore. A backup from an older schema restores with the pause off.
+record. A backup contains them, so check `ichnora cleanup status` and
+the paths in `ichnora projects` after a restore. A backup from an older schema restores with the pause off.
 
 Ichnora 0.16.0 upgraded the database to schema 9. It records
 which new file digests were measured during capture. It preserves historical

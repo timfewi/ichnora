@@ -34,3 +34,11 @@ Opted-in runs add a [marker](../internal/store/migrations/0011_run_markers.sql)
 in the transaction that stores the job. Its event key prevents a second start.
 The first observed end closes it. Neither step writes a checkpoint.
 `cmd/ichnora/recover_test.go` uses real clients, lost wrappers and restores.
+
+## Reconnect workers
+
+The [handoff format](../internal/contract/handoff.go) holds IDs, a revision, a
+coarse status and role dependencies. The [CLI](../cmd/ichnora/handoff.go)
+assembles private files offline. Export and check use ordinary scoped recovery,
+so a file never grants access. `cmd/ichnora/handoff_test.go` restarts two
+workers after moves and rejects unsafe files.

@@ -75,7 +75,7 @@ following owner operations. The agent socket and the MCP bridge reject them.
 
 Cleanup results contain `configured` (host setting), `paused` (stored owner
 choice) and `effective` (`off`, `paused` or `quarantine`). In `cleanup_status`,
-`affected` lists suspended projects with their roots and `omitted` counts
+`affected` lists projects that are quarantined or have a missing root and `omitted` counts
 entries left out. Both writes are idempotent and commit before they are acknowledged. No scan
 commits a quarantine after an acknowledged pause.
 
@@ -680,14 +680,14 @@ A selected task has all fields of `resume` and adds:
   read-only prototype has no access to runs and reports `runs_unavailable`.
 - `status` and `attention`: see below. They describe the state before trimming.
 
-| `status`      | Meaning                                    | `attention` codes                                                                                                                                                                                                                          |
-| ------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `verified`    | At least one current check, no doubt found | none of the following                                                                                                                                                                                                                      |
-| `conflict`    | Linked evidence contradicts itself         | `evidence_conflict`                                                                                                                                                                                                                        |
-| `stale`       | A declared input changed                   | `working_set_stale`, `progress_changed`, `decision_stale`, `check_stale`, `run_inputs_changed`                                                                                                                                             |
-| `interrupted` | A signal or a failed launch ended a run    | `run_interrupted`                                                                                                                                                                                                                          |
-| `unknown`     | Something cannot be confirmed              | `run_outcome_unknown`, `run_in_progress`, `run_record_missing`, `run_unverified`, `working_set_missing`, `progress_unavailable`, `decision_unverified`, `decision_unavailable`, `runs_unavailable`, `check_unverified`, `nothing_verified` |
-| `closed`      | The task is completed or cancelled         | none                                                                                                                                                                                                                                       |
+| `status`      | Meaning                                                           | `attention` codes                                                                                                                                                                                                                          |
+| ------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `verified`    | A current check, run, decision or ready working set, and no doubt | none of the following                                                                                                                                                                                                                      |
+| `conflict`    | Linked evidence contradicts itself                                | `evidence_conflict`                                                                                                                                                                                                                        |
+| `stale`       | A declared input changed                                          | `working_set_stale`, `progress_changed`, `decision_stale`, `check_stale`, `run_inputs_changed`                                                                                                                                             |
+| `interrupted` | A signal or a failed launch ended a run                           | `run_interrupted`                                                                                                                                                                                                                          |
+| `unknown`     | Something cannot be confirmed                                     | `run_outcome_unknown`, `run_in_progress`, `run_record_missing`, `run_unverified`, `working_set_missing`, `progress_unavailable`, `decision_unverified`, `decision_unavailable`, `runs_unavailable`, `check_unverified`, `nothing_verified` |
+| `closed`      | The task is completed or cancelled                                | none                                                                                                                                                                                                                                       |
 
 The first matching row from `conflict` down decides the status. `attention`
 lists every code. `run_failed`, `check_failed`, `check_skipped` and
@@ -701,6 +701,38 @@ This [synthetic response](../cmd/ichnora/testdata/recovery.json) is compared
 with the CLI and MCP output in the test suite. Its wrapper was killed after the
 checkpoint. `budget` and `omitted_budget` report the byte limit and omissions.
 Generated IDs, names and times are replaced.
+
+## Handoffs
+
+`ichnora handoff` moves identifiers between restarted workers. It is a CLI
+format, not a socket operation or an MCP tool. Results use the usual envelope
+with `op: "handoff"`.
+
+| CLI                                                            | Access                            | Result                              |
+| -------------------------------------------------------------- | --------------------------------- | ----------------------------------- |
+| `handoff export OUT --task ID --role ROLE [--depends-on ROLE]` | `recover` in the calling worktree | New private file with one entry     |
+| `handoff assemble OUT FILE...`                                 | None, offline                     | New private file with all entries   |
+| `handoff check FILE [--role ROLE]`                             | `status` and `recover`            | Comparison for the calling worktree |
+
+The document has `format: "ichnora-handoff/1"`, `verified: false`, 1 to 8
+`entries` sorted by role, and `missing_roles`. An entry has `role`
+(`[a-z][a-z0-9-]{0,31}`), `project_id`, `worktree_id`, `task_id`, `revision`,
+`status` (`active`, `blocked` or `closed`), optional `depends_on` roles and
+`exported_at`. The commands accept only the written form apart from white space.
+Unknown, repeated, reordered or missing fields and any other `format` or
+`verified` value return `invalid_request`. A repeated role or task and an
+existing output file return `conflict`.
+
+`check` returns `entries` with `result`, `exported_revision`, the current
+`revision`, `recovery_status`, `attention` and `unverified_dependencies`.
+`result` is `current`, `changed` (newer revision or another status), `regressed` (older revision
+than exported, for example after a restore), `closed` or `unavailable` (no such
+task in this worktree). `entries_elsewhere` counts entries of other worktrees.
+Without a matching entry the command returns `out_of_scope`. `current` compares
+only these numbers and states. After a restore, a different history can reach the
+same revision, so review the recovered task as well.
+
+See [continuity](continuity.md) for a complete restart and the file rules.
 
 ## Timeline
 

@@ -89,7 +89,7 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 		Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit},
 	}
 	if caller.BoundRoot != "" {
-		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search", "context_explain"}
+		res.Features = []string{"evidence_codes", "chunked_read", "search_retry", "file_filter", "compact_search", "context_explain", "recovery_v1"}
 	}
 	res.Features = append(res.Features, "working_set_v1", "context_objective")
 	if env, gap := c.environment(); env != nil {

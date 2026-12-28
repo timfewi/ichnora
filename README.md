@@ -52,6 +52,21 @@ actual delivered data. `ready` covers the declared inputs in this envelope.
 Only the caller can verify what reaches its next request. If the ID is lost,
 list tasks and select one explicitly. Use `resume` for a full continuation.
 
+### Continue after a move or a crash
+
+With `recovery_v1`, review the last accepted state from a new client:
+
+```sh
+ichnora recover --latest
+```
+
+It selects a task only if this worktree has exactly one unfinished task. The
+result separates verified, stale, interrupted and unknown state and runs
+nothing. After moving a checkout, the owner first keeps its identity with
+`ichnora relocate preview` and `apply`. Missing checkouts are never erased
+automatically. See the [continuity guide](docs/continuity.md) for the complete
+sequence, including private handoffs for several workers.
+
 ### Local Sidekick comparison
 
 From the checkout on Linux, build and run each temporary demo separately:
@@ -299,6 +314,8 @@ limits, privacy, recovery and the offline comparison.
 
 - [Operations guide](docs/operations.md): service setup, worktrees, retention,
   backup and restore.
+- [Continuity guide](docs/continuity.md): moved checkouts, interrupted sessions
+  and restarted teams, with a failure matrix and limits.
 - [CLI and MCP contract](docs/contract.md) for retrieval, evidence, writes and history.
 - [Contributor guidance](AGENTS.md) and [source map](.tabula/ENTRY.md): checkout
   rules and implementation entry points.

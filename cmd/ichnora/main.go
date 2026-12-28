@@ -47,6 +47,9 @@ Agent commands (agent socket):
   task list|create|checkpoint|transition   (see docs/contract.md)
   resume TASK_ID          working context of an explicitly selected task
   recover --latest|--task ID   review the last accepted state after an interruption (--limit, --cursor)
+  handoff export OUT --task ID --role ROLE [--depends-on ROLE]   write IDs and status to a private file
+  handoff check FILE [--role ROLE]   compare entries for this worktree with their current tasks
+  handoff assemble OUT FILE...       merge private exports offline
   status                  health, scope, storage and historical boundaries (--detail includes zero counts)
   mcp                     stdio MCP bridge (--role reader|reader,capture)
   recall                  hook lookup in the caller's project (JSON on stdin; --format json|prompt-hook)
@@ -478,6 +481,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		req.MaxBytes = c.maxBytes
 		return call(false, "recover", req)
+	case "handoff":
+		var task, role string
+		var depends list
+		fs.StringVar(&task, "task", "", "task to export")
+		fs.Func("role", "reviewed role name", func(v string) error {
+			if role = v; !contract.ValidHandoffRole(v) {
+				return errors.New("expected lowercase letters, digits and hyphens")
+			}
+			return nil
+		})
+		fs.Var(&depends, "depends-on", "role this work depends on (repeatable)")
+		pos, ok := parse()
+		if !ok {
+			return 2
+		}
+		return runHandoff(ctx, &c, pos, task, role, depends, stdout, stderr)
 	case "status":
 		var detail bool
 		fs.BoolVar(&detail, "detail", false, "include zero counters")
