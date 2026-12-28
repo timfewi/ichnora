@@ -306,7 +306,9 @@ limits, privacy, recovery and the offline comparison.
   explicitly. Historical sources can contain sensitive text.
 - **Same-user trust boundary:** The service accepts only clients with its own
   UID. The agent and admin sockets and MCP roles are application policy, not
-  isolation from other processes with that UID. Expose only the agent socket
+  isolation from other processes with that UID. The NixOS module exports only
+  the agent socket path, which hides the admin path but does not protect it.
+  Expose only the agent socket
   and needed project paths to restricted agents; keep the admin socket and
   state directory out of their view.
 

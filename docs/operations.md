@@ -79,8 +79,79 @@ where `inputs` is your flake's inputs argument:
 
 The module installs a system service with Unix sockets and private networking.
 Keep secrets out of module settings because the generated config enters the
-Nix store. After activation, start a new login session for the socket variables.
+Nix store. After activation, start a new login session for `ICHNORA_SOCKET`.
 Check `systemctl status ichnora` and `journalctl -u ichnora` for problems.
+
+### Owner commands on NixOS
+
+The module exports only the agent socket. Name the admin socket for each
+[admin operation](contract.md#operations), using your `adminSocket` value:
+
+```sh
+ichnora projects --admin-socket /run/ichnora/admin.sock
+ICHNORA_ADMIN_SOCKET=/run/ichnora/admin.sock ichnora backup /home/alice/.local/state/ichnora/backup.db
+```
+
+Without a path the CLI continues with the [loaded configuration](#socket-discovery-and-project-scope),
+which can belong to a different standalone service.
+
+An unexported path is not a boundary. Any process with the service UID can
+open the admin socket if it can reach the path. To keep an agent out, run it
+with another UID or in a sandbox that does not contain the socket directory
+and the state directory. The service rejects peers with another UID on both
+sockets.
+
+### Host environment descriptor
+
+A claim with an `environment` dependency applies only during the activation
+epoch in which it was captured. Declare the facts such findings rely on:
+
+```nix
+services.ichnora.environmentDescriptor = {
+  enable = true;
+  systemIdentity = "alice-laptop"; # Distinct for each machine.
+  policyBaseline = "2026-12";
+  harnessVersions.example = pkgs.example-harness.version;
+};
+```
+
+The unit `ichnora-environment` keeps the last published descriptor in
+`environment.json` in the state directory, with mode 0600.
+
+| Event                                                     | Activation epoch                       |
+| --------------------------------------------------------- | -------------------------------------- |
+| Service restart, reboot or rebuild with equal facts       | Kept                                   |
+| Changed facts, including a later return to earlier facts  | New                                    |
+| Missing or invalid record                                 | New                                    |
+| Unreadable record, read-only state or another write error | No descriptor, applicability `unknown` |
+| `ichnora restore`                                         | Kept, only `restore_epoch` changes     |
+
+After an error the unit fails and the memory service keeps running. Read
+`journalctl -u ichnora-environment`, fix the cause and restart the unit.
+
+Only declared facts count. A kernel or package update that changes none of
+them keeps the epoch. Start a new epoch yourself after such a change, after
+copying the state directory to another machine, after rolling it back to a
+snapshot, or after a period with the descriptor disabled or with a module
+older than 0.25.0. Run `rm` as the service user:
+
+```sh
+rm /home/alice/.local/state/ichnora/environment.json
+sudo systemctl restart ichnora-environment
+```
+
+### Upgrade the module to 0.25.0
+
+- Sessions no longer receive `ICHNORA_ADMIN_SOCKET`. Add `--admin-socket` to
+  scripts that call admin operations such as `ichnora enroll`. Log in again and
+  restart terminal multiplexers and agents, because running processes keep
+  the old variable. To restore the export for all sessions, set
+  `environment.variables.ICHNORA_ADMIN_SOCKET = config.services.ichnora.adminSocket;`
+  in your own configuration. Agents then receive it as well.
+- With the environment descriptor enabled, the first start writes the record
+  with a new epoch. Existing `environment` dependencies become stale once.
+  Earlier modules did this on every boot. Declare all relevant versions,
+  because a reboot no longer invalidates these claims.
 
 ## Socket discovery and project scope
 
@@ -96,7 +167,8 @@ The CLI rejects explicitly empty config and socket path flags.
 Restore always requires an existing configuration. Use distinct socket
 paths and a UTF-8 JSON object with unique fields.
 
-The NixOS module defaults to `/run/ichnora/{agent,admin}.sock`.
+The NixOS module defaults to `/run/ichnora/{agent,admin}.sock` and exports
+only the agent path. See [owner commands on NixOS](#owner-commands-on-nixos).
 Clear stale socket variables when switching services.
 
 Run `ichnora status` in the intended checkout. Linux uses the connecting

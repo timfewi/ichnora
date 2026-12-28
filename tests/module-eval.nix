@@ -1,4 +1,5 @@
-# Evaluate the NixOS module without building a system closure.
+# Evaluate the NixOS module without building a system closure and run its
+# activation epoch program on synthetic facts.
 {
   pkgs,
   nixpkgs,
@@ -67,17 +68,18 @@ let
     lib.all (
       entry: entry.assertion || !(lib.hasPrefix "services.ichnora" entry.message)
     ) host.assertions;
-  clientSocketsMatch =
+  onlyAgentSocketExported =
     host:
     host.environment.variables.ICHNORA_SOCKET or null
     == host.services.ichnora.generatedConfig.agent_socket
-    &&
-      host.environment.variables.ICHNORA_ADMIN_SOCKET or null
-      == host.services.ichnora.generatedConfig.admin_socket;
+    && !(host.environment.variables ? ICHNORA_ADMIN_SOCKET);
   service = plain.systemd.services.ichnora;
   exec = service.serviceConfig.ExecStart;
   generated = plain.services.ichnora.generatedConfig;
   describedConfig = described.services.ichnora.generatedConfig;
+  environmentUnit = described.systemd.services.ichnora-environment;
+  environmentExec = environmentUnit.serviceConfig.ExecStart;
+  environmentPublisher = lib.getExe (pkgs.callPackage ../nix/environment.nix { });
 in
 if
   service.serviceConfig.User == "alice"
@@ -123,13 +125,18 @@ if
   && !(plain.systemd.services ? ichnora-environment)
   && described.systemd.services ? ichnora-environment
   && describedConfig.environment_descriptor == "/run/ichnora-environment/environment.json"
+  && lib.hasInfix (builtins.unsafeDiscardStringContext environmentPublisher) environmentExec
+  && lib.hasInfix "/home/alice/.local/state/ichnora/environment.json" environmentExec
+  && environmentUnit.serviceConfig.ReadWritePaths == [ "/home/alice/.local/state/ichnora" ]
+  && lib.elem "ichnora-state.service" environmentUnit.after
   && !(disabled.systemd.services ? ichnora)
-  && clientSocketsMatch plain
-  && clientSocketsMatch custom
+  && onlyAgentSocketExported plain
+  && onlyAgentSocketExported custom
   && !(disabled.environment.variables ? ICHNORA_SOCKET)
   && !(disabled.environment.variables ? ICHNORA_ADMIN_SOCKET)
 then
-  pkgs.runCommand "ichnora-module-eval" { } ''
+  pkgs.runCommand "ichnora-module-eval" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    bash ${./environment-epoch.sh} ${environmentPublisher}
     touch "$out"
   ''
 else

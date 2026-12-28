@@ -5,6 +5,7 @@ import shlex
 
 
 PROJECT = "/home/alice/code/example"
+ADMIN_SOCKET = "/run/custom-memory/admin/owner.sock"
 TITLE = "Exporter cutover handoff"
 EVIDENCE_DIR = "ops"
 READ_BYTES = "65536"
@@ -55,10 +56,10 @@ def _submit(machine, *args, payload):
 def prepare(machine):
     machine.wait_for_unit("ichnora.service")
     machine.wait_until_succeeds(
-        "su - alice -c " + shlex.quote('test -S "$ICHNORA_SOCKET" && test -S "$ICHNORA_ADMIN_SOCKET"')
+        "su - alice -c " + shlex.quote(f'test -S "$ICHNORA_SOCKET" && test -S {ADMIN_SOCKET}')
     )
     _guest(machine, "git init -q")
-    project = _cli(machine, "enroll", PROJECT)
+    project = _cli(machine, "enroll", PROJECT, "--admin-socket", ADMIN_SOCKET)
     root, = [root for root in project["roots"] if root["path"] == PROJECT]
     scope = _cli(machine, "status")["scope"]
     assert scope["project_id"] == project["id"] and scope["worktree"] == root["worktree"]

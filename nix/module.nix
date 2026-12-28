@@ -16,6 +16,8 @@ let
   cfg = config.services.ichnora;
   json = pkgs.formats.json { };
   descriptorPath = "/run/ichnora-environment/environment.json";
+  environmentRecord = "${cfg.stateDir}/environment.json";
+  environmentPublisher = pkgs.callPackage ./environment.nix { };
   settings = {
     state_dir = cfg.stateDir;
     agent_socket = cfg.agentSocket;
@@ -119,9 +121,12 @@ in
       type = absolute;
       default = "/run/ichnora/admin.sock";
       description = ''
-        Socket that additionally grants owner administration. Do not project
-        it into agent sandboxes. Its parent follows the same private-directory
-        requirements as agentSocket; do not use a shared runtime directory.
+        Socket that additionally grants owner administration. Sessions do not
+        receive its path. Pass it to an admin command with --admin-socket or
+        ICHNORA_ADMIN_SOCKET. Every process with the service UID can still
+        open it, so do not project it into agent sandboxes. Its parent follows
+        the same private-directory requirements as agentSocket; do not use a
+        shared runtime directory.
       '';
     };
 
@@ -194,12 +199,15 @@ in
 
     environmentDescriptor = {
       enable = lib.mkEnableOption ''
-        a host environment descriptor. A oneshot unit writes declared facts
-        with a fresh random activation epoch whenever the facts change'';
+        a host environment descriptor. A oneshot unit publishes the declared
+        facts with a random activation epoch. The epoch survives restarts and
+        reboots through environment.json in stateDir. It changes with the
+        facts or when that record is missing or invalid. Only declared facts
+        count, so declare every version that remembered findings rely on'';
       systemIdentity = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Non-secret system identity label.";
+        description = "Non-secret system identity label. Use a distinct value per machine.";
       };
       policyBaseline = lib.mkOption {
         type = lib.types.str;
@@ -240,12 +248,9 @@ in
       }
     ];
     environment.systemPackages = [ cfg.package ];
-    # Plain CLI calls must reach the same sockets as the configured service,
-    # including when the host overrides the module's default paths.
-    environment.variables = {
-      ICHNORA_SOCKET = cfg.agentSocket;
-      ICHNORA_ADMIN_SOCKET = cfg.adminSocket;
-    };
+    # Plain CLI calls must reach the configured service, including when the
+    # host overrides the default path. Admin commands name their socket.
+    environment.variables.ICHNORA_SOCKET = cfg.agentSocket;
 
     systemd = {
       # Root tmpfiles cannot safely create implicit parents below a user-owned
@@ -320,22 +325,33 @@ in
         ichnora-environment = lib.mkIf cfg.environmentDescriptor.enable {
           description = "Write the Ichnora host environment descriptor";
           wantedBy = [ "multi-user.target" ];
+          after = [
+            "systemd-tmpfiles-setup.service"
+          ]
+          ++ lib.optional stateInHome "ichnora-state.service";
+          wants = lib.optional stateInHome "ichnora-state.service";
           # A new epoch only when the declared facts change; never derived from a
           # generation number or flake revision.
           restartTriggers = [ facts ];
           serviceConfig = owner // {
             Type = "oneshot";
             RemainAfterExit = true;
+            ExecStart = utils.escapeSystemdExecArgs [
+              (lib.getExe environmentPublisher)
+              "${facts}"
+              environmentRecord
+              descriptorPath
+            ];
             RuntimeDirectory = "ichnora-environment";
             RuntimeDirectoryMode = "0700";
             UMask = "0077";
+            NoNewPrivileges = true;
+            PrivateTmp = true;
+            PrivateNetwork = true;
+            ProtectSystem = "strict";
+            ReadWritePaths = [ cfg.stateDir ];
+            RestrictAddressFamilies = [ "AF_UNIX" ];
           };
-          path = [ pkgs.jq ];
-          script = ''
-            epoch="$(cat /proc/sys/kernel/random/uuid)"
-            jq --arg epoch "$epoch" '. + {activation_epoch: $epoch}' ${facts} > ${descriptorPath}.tmp
-            mv ${descriptorPath}.tmp ${descriptorPath}
-          '';
         };
       };
     };

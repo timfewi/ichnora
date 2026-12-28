@@ -21,7 +21,8 @@ Only bounded job requests can queue briefly, reserving slots for completions.
 The [core](../internal/core/enrollment.go) registers eligible Git checkouts
 and linked worktrees on first use, honoring exclusions and withdrawals.
 Manual enrollment and withdrawal return their own transaction's result.
-[Moves and missing checkouts](continuity.md) keep their own card.
+[Moves and missing checkouts](continuity.md) and the [NixOS module](module.md)
+have their own cards.
 The macOS prototype requires `read_only_worktree`, pins one checkout and
 grants only reader access to agents.
 Check [status](../internal/core/status.go) before using optional fields.
