@@ -25,6 +25,8 @@ Read the [source map](.tabula/ENTRY.md) before editing. Follow the relevant
 
 - Preserve unrelated work. Obtain authorization for Git changes, publication,
   installation, activation and private data access. Write in English.
+- Work on a feature branch and open a pull request targeting `main`.
+  Merge through the pull request. Never push directly to `main`.
 - Follow [contribution rules](.github/CONTRIBUTING.md) for licenses, dependency
   hashes and checks. Raise both versions in each non-merge commit, minor for
   new behavior and patch otherwise. Amend a missed bump.
