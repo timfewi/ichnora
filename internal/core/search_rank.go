@@ -56,9 +56,9 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 		rank.score += reference
 		rank.match, rank.item.WeakMatch = matchFull, false
 	}
-	if goal := compact.goal; len(goal.list) > 0 {
-		_, hits := goal.hits(cl.Title, cl.Body+" "+cl.Rationale)
-		rank.score += 4 * float64(hits) / float64(len(goal.list))
+	// The whole objective ranks the claims that its shorter query selected.
+	if len(compact.goal.list) > 0 {
+		rank.score += compact.goal.coverage(cl) - terms.coverage(cl)
 	}
 	return rank, nil
 }
