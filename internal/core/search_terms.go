@@ -10,7 +10,9 @@ import (
 
 const maxTerms = 32
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]+`)
+// wordRE finds words and identifiers with at least one character that the
+// tokenizer indexes.
+var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
 // The last English line holds the pieces of contractions such as "don't". Words
@@ -149,11 +151,11 @@ func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
 func parseTerms(query string) searchTerms {
 	var t searchTerms
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(foldText(query), -1) {
-		parts := strings.FieldsFunc(word, wordBreak)
-		if len(parts) == 0 || utf8.RuneCountInString(word) > 64 || len(t.list) == maxTerms {
-			continue
+	for _, word := range wordRE.FindAllString(query, -1) {
+		if len(t.list) == maxTerms {
+			break
 		}
+		parts := strings.FieldsFunc(foldText(word), wordBreak)
 		if len(parts) == 1 {
 			if commonWords[parts[0]] {
 				continue
@@ -178,13 +180,19 @@ func parseTerms(query string) searchTerms {
 func (t searchTerms) match() string {
 	forms := make([]string, len(t.list))
 	for i, term := range t.list {
+		forms[i] = `"` + term.word + `"`
 		base := term.parts[0]
 		if len(term.parts) > 1 || len(base) < minStem {
-			forms[i] = `"` + term.word + `"`
 			continue
 		}
 		base = base[:min(len(base), max(prefixStem, len(base)-maxSuffix))]
-		forms[i] = `"` + strings.ToValidUTF8(base, "") + `" *`
+		prefix := `"` + strings.ToValidUTF8(base, "") + `" *`
+		if len(term.word) == utf8.RuneCountInString(term.word) {
+			forms[i] = prefix
+		} else {
+			// The tokenizer cannot lower the letters of newer alphabets.
+			forms[i] += " OR " + prefix
+		}
 	}
 	return strings.Join(forms, " OR ")
 }
@@ -196,7 +204,8 @@ func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicod
 // hits counts the matched terms in the title and in both texts together. It
 // returns no more than the number of distinct words that matched, so a single
 // word never answers two terms. For the limit of two terms in need, this is
-// exact in any order of words. An identifier counts as one word.
+// exact in any order of words. An identifier in the query matches as a whole and
+// counts once. Separate query words also match the parts of an identifier.
 func (t searchTerms) hits(title, text string) (inTitle, total int) {
 	var found [maxTerms]bool
 	terms, matched := 0, make(map[string]bool)

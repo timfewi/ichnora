@@ -29,6 +29,9 @@ func TestTermHits(t *testing.T) {
 		{"retry_limit retry_limit_max timeout", "", "retry_limit_max", 0, 1},
 		{"retry_limit_max retry_limit timeout", "", "retry_limit_max", 0, 1},
 		{"retry_limit retry_limit_max timeout", "", "retry_limit below retry_limit_max", 0, 2},
+		{"retry limit timeout", "", "set retry_limit", 0, 2},
+		{"timeout limit retry", "", "set retry_limit", 0, 2},
+		{"___", "___", "", 0, 0},
 		{"man", "man pages", "", 1, 1},
 		{"dir", "dir command", "", 1, 1},
 		{"GET", "Retry GET requests", "", 1, 1},
@@ -68,13 +71,13 @@ func TestIndexCoversWordMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Any word finds itself. The leading number keeps the rows apart.
+	// Any word finds itself. The number keeps the rows apart.
 	for _, table := range []*unicode.RangeTable{unicode.L, unicode.M} {
 		for r := rune(0); r <= unicode.MaxRune; r++ {
 			if !unicode.Is(table, r) || unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hangul, r) {
 				continue
 			}
-			word := fmt.Sprintf("%dxa%cport", r, r)
+			word := fmt.Sprintf("%c%dxa%cport", r, r, r)
 			terms := parseTerms(word)
 			if _, hits := terms.hits("", word); hits != 1 || len(terms.list) != 1 {
 				t.Errorf("%U: %d hits for %d terms", r, hits, len(terms.list))

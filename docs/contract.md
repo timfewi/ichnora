@@ -136,7 +136,8 @@ the remaining grant.
   `projection: "compact"` keeps ranked IDs and verdicts.
 - Queries ignore case, Latin diacritics, common English and German words and
   regular endings, so `archiving` finds `archived`. The parts of an identifier
-  such as `retry_limit` must appear in sequence. A query of common words alone
+  such as `retry_limit` must appear in
+  sequence, while separate words also find an identifier that contains them. A query of common words alone
   finds nothing. With three or more topic words, a claim needs two of them.
   Without such a match, `search` and `context` return claims with one of the
   words in the title, then in the text. `omitted.weak` counts weaker matches
