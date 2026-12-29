@@ -101,6 +101,10 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 // configureEnv leaves the empty state directory for the chosen service.
 func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
 	t.Helper()
+	// Socket paths are limited to about 100 bytes on every platform.
+	if parent == "" && len(os.TempDir()) > 64 {
+		parent = "/tmp"
+	}
 	root, err := os.MkdirTemp(parent, "ich")
 	if err != nil {
 		t.Fatal(err)
