@@ -1,0 +1,73 @@
+name: Prepare Linux release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  package:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - name: Require an existing version tag
+        shell: bash
+        run: |
+          if [[ $GITHUB_REF_TYPE != tag || ! $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Select a vX.Y.Z tag with gh workflow run release.yml --ref vX.Y.Z" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@91f6a0f59e94dfb2cfed0f4000f36a68ead1d20c # v31
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, check the version and include licenses
+        run: |
+          package=$(nix build --no-link --print-out-paths --no-update-lock-file .#portable)
+          bash scripts/package-release.sh "$package" "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ichnora-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  draft:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: packages
+      - name: Attach both packages and checksums to a draft
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          files=("ichnora-$tag-linux-amd64.tar.gz" "ichnora-$tag-linux-arm64.tar.gz")
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release create "$tag" --verify-tag --draft --title "Ichnora $tag" \
+            --generate-notes "${files[@]}" SHA256SUMS

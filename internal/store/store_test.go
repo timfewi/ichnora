@@ -22,7 +22,7 @@ func open(t *testing.T) (*Store, string) {
 	return s, path
 }
 
-// The linked library is the Nix SQLite with FTS5, and every connection
+// The linked SQLite library must support FTS5, and every connection
 // carries the required pragmas.
 func TestLinkedSQLiteAndPragmas(t *testing.T) {
 	s, path := open(t)

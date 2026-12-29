@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Require every non-merge commit in a revision range to raise `version` in
-# flake.nix above its first parent. Usage: .version-bumps.sh REVISION_RANGE
+# flake.nix above its first parent. Usage: scripts/check-version.sh REVISION_RANGE
 set -euo pipefail
 shopt -s inherit_errexit
 
@@ -24,7 +24,7 @@ is_raised() {
 
 main() {
   if [[ $# -ne 1 ]]; then
-    printf 'usage: .version-bumps.sh REVISION_RANGE\n' >&2
+    printf 'usage: scripts/check-version.sh REVISION_RANGE\n' >&2
     return 2
   fi
   local commits

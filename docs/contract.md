@@ -476,7 +476,7 @@ the packet and uses the same byte allowance in all cases.
 
 #### Offline evaluation
 
-Use the [checkout recipes](../README.md#local-sidekick-comparison). The
+Use the [checkout recipes](sidekick.md). The
 simulation varies three 8,000-byte sources under a 19,000-byte FIFO payload
 limit. Twelve requests cap the consumer independently of a three-round
 stall diagnosis. Separate steps can finish with pairs; joint steps require
@@ -486,7 +486,8 @@ a miss costs another whole read. Paired order alternates by seed. The JSON
 report counts all attempts in time and byte cost per pass. Evictions are
 simulated, not observed compactions or a token benchmark.
 
-**Experimental: local model selection.** Only `just sidekick-local` starts
+**Experimental: local model selection.** Only the replay test with
+`ICHNORA_SIDEKICK_EVALUATION=local` starts
 `ICHNORA_CONTEXT_SELECTOR_RUNNER` for this comparison. The model can rank
 optional IDs only. Normal recovery needs no model and uses declaration order.
 Supply a trusted absolute Linux executable with an absolute interpreter

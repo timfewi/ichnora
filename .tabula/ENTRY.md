@@ -4,6 +4,9 @@ Ichnora gives coding agents local memory on Linux and macOS. See the
 [project policy](../AGENTS.md) for checkout rules, the [README](../README.md)
 for agent setup and a checkpoint demo, and the
 [operations guide](../docs/operations.md) for maintenance and backups.
+The `Justfile` runs `just doctor` for the toolchain, `just demo`
+for a temporary project and `just check` for Go checks with system SQLite.
+Use `just check-nix` for the fast CI checks in the optional Nix shell.
 The Linux flake also builds a portable executable with static SQLite and musl.
 
 ## Follow a request
@@ -56,7 +59,7 @@ A checkpoint patch drops inaccessible inherited decisions and rejects
 explicit out-of-scope IDs.
 Shared claims require an active grant and owner. Repeat grants reuse
 the active ID. Revocation reports any remaining grant.
-The [curated sharing pilot](../AGENTS.md#curated-cross-project-sharing-pilot)
+The [curated sharing pilot](../docs/operations.md#curated-cross-project-sharing-pilot)
 uses only owner grants, and its [synthetic MCP check](../cmd/ichnora/sharing_pilot_test.go)
 checks lookup, withdrawal, revocation, erasure and restart in CLI and MCP.
 [Applicability checks](../internal/core/applicability.go) revalidate declared dependencies.

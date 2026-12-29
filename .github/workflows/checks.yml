@@ -29,7 +29,42 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: ./.version-bumps.sh "$BASE_SHA..$HEAD_SHA"
+        run: ./scripts/check-version.sh "$BASE_SHA..$HEAD_SHA"
+
+  linux-go:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      CGO_ENABLED: "1"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install system SQLite and demo dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libsqlite3-dev jq
+      - name: Check the native toolchain and build without Nix
+        run: |
+          sh scripts/doctor.sh
+          go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
+          ./ichnora version
+      - name: Run the quickstart and check the stale decision
+        shell: bash
+        run: |
+          bash docs/examples/decision-demo.sh ./ichnora | tee "$RUNNER_TEMP/demo.log"
+          grep -F '[stale]' "$RUNNER_TEMP/demo.log"
+      - name: Vet and test with system SQLite
+        run: |
+          go vet -tags libsqlite3 ./...
+          go test -tags libsqlite3 -count=1 -timeout=240s ./...
 
   verify:
     runs-on: ubuntu-24.04
@@ -72,7 +107,7 @@ jobs:
       - name: Check for known Go vulnerabilities
         run: nix develop --no-update-lock-file . --command govulncheck -tags=libsqlite3 ./...
       - name: Check formatting, static analysis and synthetic Go scenarios
-        run: nix develop --no-update-lock-file . --command just check
+        run: nix develop --no-update-lock-file . --command just check-nix
       - name: Export the compiled core and its runtime dependencies
         id: export
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'

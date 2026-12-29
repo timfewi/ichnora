@@ -399,7 +399,7 @@ func summarize(arm string, runs []replayScore) armTotals {
 func TestSidekickReplay(t *testing.T) {
 	kind := os.Getenv("ICHNORA_SIDEKICK_EVALUATION")
 	if kind == "" {
-		t.Skip("use just sidekick-replay or sidekick-local")
+		t.Skip("set ICHNORA_SIDEKICK_EVALUATION to fixture or local")
 	}
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	s := newOfflineSelector(t, os.Getenv("ICHNORA_SIDEKICK_MODE"), kind)

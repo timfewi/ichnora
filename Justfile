@@ -1,58 +1,97 @@
-set shell := ["bash", ".just-shell"]
+set shell := ["sh", "-eu", "-c"]
 set positional-arguments
+export CGO_ENABLED := "1"
 
-# Show available recipes.
+[private]
 default:
-    @just --list
+    @printf '%s  ·  just <recipe>\n' "${PWD##*/}"
+    @just --list --unsorted --list-heading ''
 
-# Run declared fast checks; accepts project-check options such as --json.
-lint *args:
-    @project-check fast "$@"
+# ── Development ───────────────────────────────────────────────────────────────
 
-# Run the declared full gate; accepts project-check options such as --json.
-verify *args:
-    @project-check full "$@"
+# Check Go, Git, CGo and SQLite with FTS5.
+[group('Development')]
+doctor:
+    @sh scripts/doctor.sh
 
-# Format supported repository files using pinned tools.
-fmt:
-    @python3 .project-format.py write default
+# Build and run the Linux example in a temporary project.
+[group('Development')]
+demo:
+    @bash docs/examples/decision-demo.sh --build
 
-# Check formatting without changing files.
-fmt-check:
-    @python3 .project-format.py check default
-
-# Alias for the declared fast gate.
-check *args:
-    @project-check fast "$@"
-
-# Run the service with a configuration file (default: $ICHNORA_CONFIG).
-start *args:
-    @go run -tags libsqlite3 ./cmd/ichnora serve "$@"
-
-# Run the Go tests against the linked Nix SQLite with live progress; accepts go test flags.
-test *args:
-    @python3 .test-report.py "$@"
-
-# Compile all packages without writing artifacts.
+# Compile all packages without writing a binary.
+[group('Development')]
 build *args:
     @go build -tags libsqlite3 "$@" ./...
 
-# Compare bounded retention and step recovery without a model.
-sidekick-replay mode="assist":
-    @ICHNORA_SIDEKICK_EVALUATION=fixture ICHNORA_SIDEKICK_MODE="$1" ICHNORA_SIDEKICK_REVISION="$(git rev-parse HEAD)" go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekick(FIFO|Replay|Delivery|Signals|Progress|Protocol)$' ./cmd/ichnora
+# Start the service with --config PATH or ICHNORA_CONFIG.
+[group('Development')]
+start *args:
+    @go run -tags libsqlite3 ./cmd/ichnora serve "$@"
 
-# Test fresh CLI and MCP handoffs against private synthetic services.
-sidekick-smoke:
-    @go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekick(Handoff|Envelope|Policy.*|Claim.*|Selections.*)$' ./cmd/ichnora
+# Run all Go tests with optional go test flags.
+[group('Development')]
+test *args:
+    @go test -tags libsqlite3 -count=1 "$@" ./...
 
-# Experimental: evaluate a local model for optional inputs (shadow or assist).
-sidekick-local mode:
-    @ICHNORA_SIDEKICK_EVALUATION=local ICHNORA_SIDEKICK_MODE="$1" ICHNORA_SIDEKICK_REVISION="$(git rev-parse HEAD)" go test -tags libsqlite3 -count=1 -timeout=75s -v -run '^TestSidekickReplay$' ./cmd/ichnora
+# Show live test progress and package summaries with Python 3.
+[group('Development')]
+test-report *args:
+    @python3 scripts/test-report.py "$@"
 
-# Refresh and open the local Tabula overview.
+# ── Checks ────────────────────────────────────────────────────────────────────
+
+# Check Go formatting, run go vet and run the test suite.
+[group('Checks')]
+check: lint test
+
+# Check Go formatting and run go vet.
+[group('Checks')]
+lint: fmt-check
+    @go vet -tags libsqlite3 ./...
+
+# ── Formatting ────────────────────────────────────────────────────────────────
+
+# Format Go source files.
+[group('Formatting')]
+fmt:
+    @gofmt -w cmd internal
+
+# List unformatted Go files and fail if any need changes.
+[group('Formatting')]
+fmt-check:
+    @files="$(gofmt -l cmd internal)"; if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi
+
+# ── Nix ───────────────────────────────────────────────────────────────────────
+
+# Run the fast CI checks with project-check (supports --json).
+[group('Nix')]
+check-nix *args:
+    @project-check fast "$@"
+
+# Run the full Nix build and test gate.
+[group('Nix')]
+verify *args:
+    @project-check full "$@"
+
+# Format all supported files with the pinned tools.
+[group('Nix')]
+fmt-all:
+    @python3 scripts/format.py write default
+
+# Check all supported files with the pinned tools.
+[group('Nix')]
+fmt-check-all:
+    @python3 scripts/format.py check default
+
+# ── Maintenance ───────────────────────────────────────────────────────────────
+
+# Open the project guide in a browser with Tabula.
+[group('Maintenance')]
 tabula-view:
     @tabula view . --open
 
-# Raise the package and CLI versions together.
+# Raise the package and CLI versions together with Python 3.
+[group('Maintenance')]
 bump level="patch":
-    @python3 .bump-version.py "$1"
+    @python3 scripts/bump-version.py "$1"
