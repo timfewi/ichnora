@@ -325,3 +325,53 @@ func TestDerivativeFollowsPremisesAcrossProjects(t *testing.T) {
 	e.must(e.root, "", "revoke", baseGrant)
 	expect("no visible premise left", "unsupported")
 }
+
+func TestDerivativeFollowsAnotherProjectsPremise(t *testing.T) {
+	e := newEnv(t, nil)
+	var dirs, projects []string
+	for i, name := range []string{"one", "two", "three"} {
+		dir := filepath.Join(e.ws, name)
+		mkRepo(t, dir, strings.Repeat(string(rune('c'+i)), 40))
+		dirs, projects = append(dirs, dir), append(projects, e.enroll(dir))
+	}
+	decide := func(dir, title string) string {
+		return e.captureIDs(dir, contract.ClaimInput{Kind: "decision", Title: title, ExpiresAt: futureExpiry()})[0]
+	}
+	derive := func(dir, title string, premises ...string) string {
+		return e.captureIDs(dir, contract.ClaimInput{Kind: "summary", Title: title, DerivedFrom: premises})[0]
+	}
+	share := func(claim, to string) string {
+		var grant core.Share
+		e.must(e.root, "", "share", claim, "--to", to).into(t, &grant)
+		return grant.ID
+	}
+	base := decide(dirs[0], "Time zone is UTC")
+	baseGrant := share(base, projects[1])
+	share(base, projects[2])
+	middle := derive(dirs[1], "Logs use UTC", base)
+	share(middle, projects[0])
+	middleGrant := share(middle, projects[2])
+	mixed := derive(dirs[2], "Gateway logs use UTC on port 9001", middle, decide(dirs[2], "Ports start at 9000"))
+	share(mixed, projects[0])
+	last := derive(dirs[0], "Gateway reports use UTC", mixed)
+	expect := func(stage, dir, claim, status string, revision int64) {
+		t.Helper()
+		var read contract.ReadResult
+		e.must(dir, "", "read", claim).into(t, &read)
+		if r := read.Records[0]; r.Status != status || r.Revision != revision {
+			t.Errorf("%s: got %s at revision %d, want %s at %d", stage, r.Status, r.Revision, status, revision)
+		}
+	}
+	e.must(e.root, "", "revoke", middleGrant)
+	var read contract.ReadResult
+	e.must(dirs[2], "", "read", mixed).into(t, &read)
+	kept := read.Records[0].Revision
+	e.must(dirs[0], "", "read", last).into(t, &read)
+	before := read.Records[0].Revision
+	e.must(e.root, "", "revoke", baseGrant)
+	expect("middle lost its premise", dirs[1], middle, "unsupported", 2)
+	expect("only visible path lost", dirs[0], last, "unsupported", before+1)
+	expect("independent support unchanged", dirs[2], mixed, "inferred", kept)
+	share(base, projects[1])
+	expect("premise restored", dirs[0], last, "inferred", before+2)
+}

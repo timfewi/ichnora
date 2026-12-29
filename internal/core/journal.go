@@ -23,6 +23,7 @@ type journal struct {
 	explicit       map[string]bool
 	opponents      []string
 	localConflicts []string
+	regranted      []string
 }
 
 func newJournal(ctx context.Context, tx *sql.Tx, at string) *journal {
@@ -145,7 +146,7 @@ func (j *journal) ids(query string, args ...any) ([]string, error) {
 
 // Resolve sources before dependants, including converging derivations.
 // No fixed number of passes can guarantee this for an arbitrary fan-in.
-func (j *journal) dependencyOrder(start []string) ([]string, error) {
+func (j *journal) dependencyOrder(start []string, edges string) ([]string, error) {
 	var order []string
 	visiting, done := map[string]bool{}, map[string]bool{}
 	var visit func(string) error
@@ -158,7 +159,7 @@ func (j *journal) dependencyOrder(start []string) ([]string, error) {
 		}
 		visiting[id] = true
 		children, err := j.ids(`SELECT r.claim_id FROM refs r JOIN claims source ON source.id=r.ref JOIN claims child ON child.id=r.claim_id
-            WHERE r.role='support' AND r.kind='claim' AND r.ref=? AND `+visiblePremiseSQL+` ORDER BY r.claim_id`, id)
+            WHERE r.role='support' AND r.kind='claim' AND r.ref=? AND `+edges+` ORDER BY r.claim_id`, id)
 		if err != nil {
 			return err
 		}
@@ -184,8 +185,19 @@ func (j *journal) dependencyOrder(start []string) ([]string, error) {
 // recompute propagates changes to recorded support, even when a decision's
 // own root keeps its status active or an independent second source remains.
 func (j *journal) recompute(start []string, cause string) ([]string, error) {
-	order, err := j.dependencyOrder(append(start, j.opponents...))
-	j.opponents = nil
+	start = append(start, j.opponents...)
+	visible, err := j.dependencyOrder(start, visiblePremiseSQL)
+	if err != nil {
+		return nil, err
+	}
+	informed := make(map[string]bool, len(visible))
+	for _, id := range visible {
+		informed[id] = true
+	}
+	// A project can also see a claim through another one that lost sight of
+	// its premise. Such claims record a change only if their support differs.
+	order, err := j.dependencyOrder(append(start, j.regranted...), "TRUE")
+	j.opponents, j.regranted = nil, nil
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +240,7 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 				previous_status=CASE WHEN revision=1 THEN '' ELSE ? END WHERE claim_id=?`, next, next, id); err != nil {
 				return nil, err
 			}
+		case status == next && newLineage == lineage && !informed[id]:
 		case !j.explicit[id] || status != next:
 			action := cause
 			switch {
@@ -258,7 +271,7 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 	// active. Conflict links affect applicability, not recorded support.
 	// Notify the other side's derivatives once, without following
 	// contradiction cycles as though they were support dependencies.
-	dependants, err := j.dependencyOrder(j.opponents)
+	dependants, err := j.dependencyOrder(j.opponents, visiblePremiseSQL)
 	j.opponents = nil
 	if err != nil {
 		return nil, err
@@ -298,21 +311,29 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 // derivatives in recipient projects learn about it. The shared statements
 // remain unchanged, and overlapping grants cause no event.
 func (j *journal) visibilityChange(change func() error) error {
-	before, err := j.sharedPremises()
+	before, err := j.grants()
 	if err != nil {
 		return err
 	}
 	if err := change(); err != nil {
 		return err
 	}
-	after, err := j.sharedPremises()
+	after, err := j.grants()
 	if err != nil {
 		return err
 	}
-	lost, gained := missingFrom(after, before), missingFrom(before, after)
+	lost, err := j.derivatives(before, after)
+	if err != nil {
+		return err
+	}
+	gained, err := j.derivatives(after, before)
+	if err != nil {
+		return err
+	}
+	slices.Sort(j.regranted)
 	cause := "premise_changed"
 	switch {
-	case len(lost)+len(gained) == 0:
+	case len(j.regranted) == 0:
 		return nil
 	case len(gained) == 0:
 		cause = "support_lost"
@@ -324,43 +345,41 @@ func (j *journal) visibilityChange(change func() error) error {
 	return err
 }
 
-type premiseEdge struct{ claim, source string }
+type grant struct{ claim, project string }
 
-// sharedPremises lists derivations that rest on a visible foreign claim, also
-// through any other claims that the same project can see.
-func (j *journal) sharedPremises() (map[premiseEdge]bool, error) {
-	rows, err := j.tx.QueryContext(j.ctx, `WITH RECURSIVE premises(claim,project,source) AS (
-      SELECT child.id,child.project_id,source.id FROM refs r JOIN claims child ON child.id=r.claim_id
-      JOIN claims source ON source.id=r.ref
-      WHERE r.kind='claim' AND r.role='support' AND child.project_id!=source.project_id AND `+visiblePremiseSQL+`
-      UNION SELECT p.claim,p.project,c.id FROM premises p JOIN refs r ON r.claim_id=p.source JOIN claims c ON c.id=r.ref
-      WHERE r.kind='claim' AND r.role='support' AND (c.project_id=p.project OR
-      EXISTS (SELECT 1 FROM grants g WHERE g.claim_id=c.id AND g.project_id=p.project)))
-      SELECT claim,source FROM premises`)
+func (j *journal) grants() (map[grant]bool, error) {
+	rows, err := j.tx.QueryContext(j.ctx, `SELECT DISTINCT claim_id,project_id FROM grants`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	edges := map[premiseEdge]bool{}
+	all := map[grant]bool{}
 	for rows.Next() {
-		var e premiseEdge
-		if err := rows.Scan(&e.claim, &e.source); err != nil {
+		var g grant
+		if err := rows.Scan(&g.claim, &g.project); err != nil {
 			return nil, err
 		}
-		edges[e] = true
+		all[g] = true
 	}
-	return edges, rows.Err()
+	return all, rows.Err()
 }
 
-// missingFrom returns the claims of edges that are in all but not in some.
-// A diamond is reported once.
-func missingFrom(some, all map[premiseEdge]bool) []string {
-	var ids []string
-	for e := range all {
-		if !some[e] {
-			ids = append(ids, e.claim)
+// derivatives lists the claims that rest directly on a grant found only in the
+// first set. It also notes the granted claims for the next recompute.
+func (j *journal) derivatives(in, notIn map[grant]bool) ([]string, error) {
+	var found []string
+	for g := range in {
+		if notIn[g] {
+			continue
 		}
+		j.regranted = append(j.regranted, g.claim)
+		ids, err := j.ids(`SELECT r.claim_id FROM refs r JOIN claims c ON c.id=r.claim_id
+			WHERE r.role='support' AND r.kind='claim' AND r.ref=? AND c.project_id=?`, g.claim, g.project)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, ids...)
 	}
-	slices.Sort(ids)
-	return slices.Compact(ids)
+	slices.Sort(found)
+	return slices.Compact(found), nil
 }
