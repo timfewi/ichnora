@@ -103,8 +103,8 @@ with the space, including projects that join later. None exists by default.
 Removing a space ends its grants. A space name cannot change its path.
 
 Shared claims rank after the project's own claims in the same group and need
-to match at least as well. They never hide a project claim. `shared_from`
-names the space. Prompt recall leaves out every shared claim.
+to match at least as well, unless they conflict with a returned claim. They
+never hide a project claim. `shared_from` names the space. Prompt recall leaves out every shared claim.
 
 Repeating `share` for the same claim and recipient returns the active grant.
 After revocation, a new grant has a new ID. Repeating `revoke` only confirms

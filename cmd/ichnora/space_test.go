@@ -85,6 +85,31 @@ func TestSpaceMembershipFollowsItsRule(t *testing.T) {
 	}
 }
 
+func TestSpacePathFollowsLinks(t *testing.T) {
+	e := newEnv(t, nil)
+	team, other := filepath.Join(e.ws, "team"), filepath.Join(e.ws, "other")
+	for i, dir := range []string{filepath.Join(team, "one"), filepath.Join(other, "two")} {
+		mkRepo(t, dir, strings.Repeat(string(rune('c'+i)), 40))
+		e.enroll(dir)
+	}
+	if err := os.Mkdir(filepath.Join(team, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(other, "link")
+	if err := os.Symlink(filepath.Join(team, "sub"), link); err != nil {
+		t.Fatal(err)
+	}
+	e.spaces("add", "a", "--path", link+"/..")
+	e.must(link, "", "space", "add", "b", "--path", "..")
+	e.spaces("add", "c", "--path", "/")
+	got := e.spaces("list")
+	for i, want := range [][]string{{"one"}, {"one"}, {"one", "two"}} {
+		if !slices.Equal(got[i].Projects, want) {
+			t.Errorf("space %s covers %v, want %v", got[i].Name, got[i].Projects, want)
+		}
+	}
+}
+
 func TestSpacesNeedTheOwner(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha)

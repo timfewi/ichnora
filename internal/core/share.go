@@ -75,6 +75,9 @@ func (c *Core) AddSpace(ctx context.Context, caller Caller, req contract.AdminRe
 		if path, err = filepath.EvalSymlinks(path); err != nil {
 			return out, contract.Errf(contract.CodeInvalid, "path does not exist")
 		}
+		if path == "/" {
+			path = "" // every project
+		}
 	}
 	err = c.write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO spaces (id, name, path, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO NOTHING`,
