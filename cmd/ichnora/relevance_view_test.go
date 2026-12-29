@@ -160,6 +160,10 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview("--objective", "fix foobar FooBar deployment"); !slices.Equal(got, []string{exact}) {
 		t.Errorf("a plain spelling must not hide the identifier: %v", got)
 	}
+	number := capture("Case _123_456", "It stays open", note)
+	if got := preview("--objective", "_123_456 gateway timeout"); !slices.Equal(got, []string{number}) {
+		t.Errorf("a name made of numbers is an identifier too: %v", got)
+	}
 	secret := "clm_0123456789abcdef01234567"
 	capture("AlphaBeta gateway", "It follows "+secret, note)
 	guess := preview("--objective", secret+" AlphaZeta gateway")
@@ -170,7 +174,8 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	for _, title := range []string{"port" + joined + " " + secret, "portable port" + joined + " " + secret} {
 		capture(title, "It has two references", note)
 	}
-	for _, args := range [][]string{{"port "}, {"--objective", "port "}} {
+	capture("Override __new__"+joined+" "+secret, "It has two references", note)
+	for _, args := range [][]string{{"port "}, {"--objective", "port "}, {"__new__ "}} {
 		ask := func(id string) []string {
 			return preview(append(slices.Clone(args[:len(args)-1]), args[len(args)-1]+id)...)
 		}

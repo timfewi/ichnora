@@ -84,25 +84,34 @@ func TestLongerWordsDoNotExhaustTheLimit(t *testing.T) {
 			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
 			WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
-			SELECT 'turn-' || i, 's', 'p', '', '', iif(i < 10000, 'theme', 'them'), '' FROM n;
+			SELECT 'turn-' || i, 's', 'p', '', '', iif(i < 10000, 'theme', 'them') || ' clm_0123456789abcdef01234567', '' FROM n;
 			WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
-			SELECT 'claim-' || i, 'p', 'note', iif(i < 10000, 'theme', 'them'), '', 'observed', 'observed', '{}', i, '' FROM n`)
+			SELECT 'claim-' || i, 'p', 'note', iif(i < 10000, 'theme', 'them'), 'clm_0123456789abcdef01234567', 'observed', 'observed', '{}', i, '' FROM n`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s, terms := Scope{ProjectID: "p"}, parseTerms("theme")
-	turns, err := turnCandidates(ctx, st.Read(), s, contract.SearchRequest{}, terms, "", "")
-	if err != nil || len(turns) != maxSearchCandidates {
-		t.Fatalf("%d turns: %v", len(turns), err)
+	tx, err := st.Read().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	claims := 0
-	if err := walkClaims(ctx, st.Read(), s, contract.SearchRequest{}, terms, "", "", func(claimRow) error {
-		claims++
-		return nil
-	}); err != nil || claims != maxSearchCandidates {
-		t.Fatalf("%d claims: %v", claims, err)
+	defer tx.Rollback()
+	s := Scope{ProjectID: "p"}
+	// Neither do hidden claim IDs, not even one that the query guessed.
+	for query, want := range map[string]int{"theme": maxSearchCandidates, "themselves clm_0123456789abcdef01234567": 0} {
+		terms := parseTerms(query)
+		turns, err := turnCandidates(ctx, tx, s, contract.SearchRequest{}, terms, "", "")
+		if err != nil || len(turns) != want {
+			t.Errorf("%s: %d turns: %v", query, len(turns), err)
+		}
+		claims := 0
+		if err := walkClaims(ctx, tx, s, contract.SearchRequest{}, terms, "", "", func(claimRow) error {
+			claims++
+			return nil
+		}); err != nil || claims != want {
+			t.Errorf("%s: %d claims: %v", query, claims, err)
+		}
 	}
 }
 

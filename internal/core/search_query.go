@@ -123,21 +123,15 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 		if match != "" {
 			visible := batch[:0]
 			for _, cl := range batch {
-				// The index also offers longer words. They must not use up the limit.
-				if _, hits := terms.hits(cl.Title, cl.Body, cl.Rationale); hits == 0 {
-					continue
+				// The index also offers longer words and hidden claim IDs. They
+				// must neither select a claim nor use up the limit.
+				title, body, rationale := cl.Title, cl.Body, cl.Rationale
+				if err := visibleFields(ctx, q, s, &title, &body, &rationale); err != nil {
+					return err
 				}
-				if strings.Contains(cl.Title, "clm_") || strings.Contains(cl.Body, "clm_") || strings.Contains(cl.Rationale, "clm_") {
-					text := cl.Title + " " + cl.Body + " " + cl.Rationale
-					ok, err := visibleMatch(ctx, q, s, text, claimHighlights, cl.RowID, match)
-					if err != nil {
-						return err
-					}
-					if !ok {
-						continue
-					}
+				if _, hits := terms.hits(title, body, rationale); hits > 0 {
+					visible = append(visible, cl)
 				}
-				visible = append(visible, cl)
 			}
 			batch = visible
 		}
@@ -196,19 +190,9 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 				return nil, err
 			}
 			count++
-			if strings.Contains(text, "clm_") {
-				ok, err := visibleMatch(ctx, q, s, text, turnHighlights, after, match)
-				if err != nil {
-					rows.Close()
-					return nil, err
-				}
-				if !ok {
-					continue
-				}
-				if err := visibleFields(ctx, q, s, &text); err != nil {
-					rows.Close()
-					return nil, err
-				}
+			if err := visibleFields(ctx, q, s, &text); err != nil {
+				rows.Close()
+				return nil, err
 			}
 			_, hits := terms.hits("", text)
 			all := len(terms.list)

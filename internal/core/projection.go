@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/timfewi/ichnora/internal/contract"
 )
 
 // Generated identifiers can also occur in old status explanations and
@@ -16,7 +14,7 @@ var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 // hiddenClaim replaces an ID that the reader may not see. It never matches a query.
 const hiddenClaim = "[unavailable]"
 
-// Use the same rule for output and FTS matches. Erasure can remove every
+// Use the same rule for output and matches. Erasure can remove every
 // other trace of a claim, so only a current grant or ownership permits display.
 // Keep the visibility cache local to this field and its read snapshot.
 func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][]int, error) {
@@ -121,51 +119,4 @@ func visibleFields(ctx context.Context, q querier, s Scope, fields ...*string) e
 		*part = v
 	}
 	return nil
-}
-
-const claimHighlights = `SELECT highlight(claims_fts,0,?1,?1) || ' ' ||
-        highlight(claims_fts,1,?1,?1) || ' ' || highlight(claims_fts,2,?1,?1)
-        FROM claims_fts WHERE rowid=?2 AND claims_fts MATCH ?3`
-const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
-        FROM turns_fts WHERE rowid=?2 AND turns_fts MATCH ?3`
-
-// FTS indexes the original text, including IDs that may since have become
-// inaccessible. Consult SQLite's own match spans for affected rows so that
-// accent folding, token boundaries and OR queries retain their exact meaning.
-func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
-	hidden, err := hiddenClaimSpans(ctx, q, s, text)
-	if err != nil {
-		return false, err
-	}
-	if len(hidden) == 0 {
-		return true, nil
-	}
-
-	marker := "\x01|"
-	for strings.Contains(text, marker) {
-		marker += "|"
-	}
-	var marked string
-	err = q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
-	if err != nil {
-		return false, err
-	}
-	parts := strings.Split(marked, marker)
-	if len(parts)%2 == 0 || strings.Join(parts, "") != text {
-		return false, contract.InvalidStoredData()
-	}
-	start := 0
-	for i, part := range parts {
-		end := start + len(part)
-		if i%2 == 1 {
-			for len(hidden) > 0 && hidden[0][1] <= start {
-				hidden = hidden[1:]
-			}
-			if len(hidden) == 0 || hidden[0][0] >= end {
-				return true, nil
-			}
-		}
-		start = end
-	}
-	return false, nil
 }

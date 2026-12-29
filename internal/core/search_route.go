@@ -77,7 +77,7 @@ func objectiveQuery(goal string) (query string, ranking searchTerms) {
 			common = word
 			continue
 		}
-		identifier := objectiveIdentifier.MatchString(word)
+		identifier := len(parts) > 1 || objectiveIdentifier.MatchString(word)
 		if identifier {
 			key = "#" + key // an earlier plain spelling must not hide it
 		}
