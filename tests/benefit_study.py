@@ -53,6 +53,7 @@ class Service:
             if (self.root / "run/a").exists():
                 return self
             time.sleep(.025)
+        self.__exit__()
         raise RuntimeError("service did not start")
 
     def __exit__(self, *_):
@@ -113,7 +114,7 @@ def notes(cases):
 
 
 def prompts(binary, cases, via):
-    with tempfile.TemporaryDirectory(prefix="ich", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ich", dir="/tmp") as tmp:  # socket paths must be short
         root = Path(tmp).resolve()
         with Service(binary, root) as service:
             seed(service, root / "code/full", cases)
