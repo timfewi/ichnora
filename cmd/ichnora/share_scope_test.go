@@ -98,19 +98,21 @@ func TestProjectInventoryIncludesAllMappings(t *testing.T) {
 }
 
 func TestShareVisibilityFollowsOwnerEnrollment(t *testing.T) {
+	t.Run("project", func(t *testing.T) { checkShareVisibility(t, "project") })
+	t.Run("space", func(t *testing.T) { checkShareVisibility(t, "space") })
+}
+
+func checkShareVisibility(t *testing.T, target string) {
 	e := newEnv(t, nil)
 	owner := e.enroll(e.alpha)
-	recipient := e.enroll(e.beta)
+	var recipient core.Project
+	e.must(e.root, "", "enroll", e.beta).into(t, &recipient)
 	owned := e.captureIDs(e.alpha,
 		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: blue"},
 		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: amber"})
 	shared, revoked := owned[0], owned[1]
-	var sharedGrant, grant struct {
-		ID string `json:"id"`
-	}
-	e.must(e.root, "", "share", shared, "--to", recipient).into(t, &sharedGrant)
-	e.must(e.root, "", "share", revoked, "--to", recipient).into(t, &grant)
-	e.must(e.root, "", "revoke", grant.ID)
+	sharedGrant := e.grant(target, shared, recipient)
+	e.must(e.root, "", "revoke", e.grant(target, revoked, recipient).ID)
 	local := e.captureIDs(e.beta,
 		contract.ClaimInput{Kind: "decision", Title: "Fixture colors: green", Contradicts: []string{shared}},
 		contract.ClaimInput{Kind: "summary", Title: "Fixture colors summary", DerivedFrom: []string{shared}})

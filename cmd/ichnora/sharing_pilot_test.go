@@ -110,11 +110,27 @@ func TestCuratedSharingPilot(t *testing.T) {
 }
 
 func TestSharingIsolation(t *testing.T) {
-	t.Run("rationale-only", func(t *testing.T) { checkSharingIsolation(t, false) })
-	t.Run("checkpoint", func(t *testing.T) { checkSharingIsolation(t, true) })
+	for _, target := range []string{"project", "space"} {
+		t.Run(target+"/rationale-only", func(t *testing.T) { checkSharingIsolation(t, target, false) })
+		t.Run(target+"/checkpoint", func(t *testing.T) { checkSharingIsolation(t, target, true) })
+	}
 }
 
-func checkSharingIsolation(t *testing.T, checkpoint bool) {
+// grant shares a claim with one project, directly or through a space that
+// contains only this project.
+func (e *testEnv) grant(target, claim string, p core.Project) core.Share {
+	e.t.Helper()
+	args := []string{"share", claim, "--to", p.ID}
+	if target == "space" {
+		e.must(e.root, "", "space", "add", p.Name, "--path", p.Roots[0].Path)
+		args = []string{"share", claim, "--space", p.Name}
+	}
+	var grant core.Share
+	e.must(e.root, "", args...).into(e.t, &grant)
+	return grant
+}
+
+func checkSharingIsolation(t *testing.T, target string, checkpoint bool) {
 	e := newEnv(t, nil)
 	owner, recipients, control := sharingProjects(t, e)
 	const marker = "quartz"
@@ -235,9 +251,7 @@ func checkSharingIsolation(t *testing.T, checkpoint bool) {
 	check("before grants", false, false)
 	var grants []core.Share
 	for _, p := range recipients {
-		var grant core.Share
-		e.must(e.root, "", "share", source, "--to", p.ID).into(t, &grant)
-		grants = append(grants, grant)
+		grants = append(grants, e.grant(target, source, p))
 	}
 	check("both granted", true, true)
 	e.seedStoredTurn(owner.ID, "private", "", "Private quartz change "+unknown)

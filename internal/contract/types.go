@@ -513,6 +513,7 @@ type AdminRequest struct {
 	Project    string `json:"project,omitempty"`
 	ClaimID    string `json:"claim_id,omitempty"`
 	ToProject  string `json:"to_project,omitempty"`
+	ToSpace    string `json:"to_space,omitempty"`
 	ShareID    string `json:"share_id,omitempty"`
 	Selector   string `json:"selector,omitempty"`
 	Target     string `json:"target,omitempty"`
