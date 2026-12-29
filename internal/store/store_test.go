@@ -371,3 +371,48 @@ func TestResumeAfterCreatingMigrationLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSpacesMigrationKeepsShares(t *testing.T) {
+	ctx := t.Context()
+	all, err := knownMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "schema11.db")
+	db, err := sql.Open(driverName, fileURI(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrate(ctx, db, all[:11]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO projects (id, name, created_at) VALUES ('prj_a', 'alpha', 'now'), ('prj_b', 'beta', 'now');
+		INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
+			VALUES ('clm_a', 'prj_a', 'decision', 'example', '', 'observed', 'observed', '{}', 'legacy', 'now');
+		INSERT INTO shares (id, claim_id, to_project, origin, created_at, revoked_at) VALUES
+			('shr_1', 'clm_a', 'prj_b', '{"by":"one"}', '2026-01-01', '2026-01-02'),
+			('shr_2', 'clm_a', 'prj_b', '{"by":"two"}', '2026-01-03', NULL),
+			('shr_3', 'clm_a', 'prj_b', '{"by":"three"}', '2026-01-04', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	const shares = `SELECT group_concat(concat_ws('|', id, claim_id, to_project, origin, created_at, coalesce(revoked_at, '-')), ' ' ORDER BY id) FROM shares`
+	var before, after string
+	if err := db.QueryRowContext(ctx, shares).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, path, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Read().QueryRowContext(ctx, shares).Scan(&after); err != nil || after != before {
+		t.Errorf("shares changed from %q to %q: %v", before, after, err)
+	}
+	var grants, spaces int
+	if err := s.Read().QueryRowContext(ctx, `SELECT count(*), (SELECT count(*) FROM shares WHERE to_space IS NOT NULL)
+		FROM grants WHERE claim_id = 'clm_a' AND project_id = 'prj_b'`).Scan(&grants, &spaces); err != nil || grants != 2 || spaces != 0 {
+		t.Errorf("got %d grants and %d space shares, want 2 and 0: %v", grants, spaces, err)
+	}
+}

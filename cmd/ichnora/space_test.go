@@ -209,3 +209,52 @@ func TestDerivativesFollowSpaceMembership(t *testing.T) {
 	e.spaces("remove", "group")
 	expect("space removed", "unsupported", true)
 }
+
+func TestMoveSwapsVisiblePremises(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	left, right := filepath.Join(e.ws, "left"), filepath.Join(e.ws, "right")
+	if err := os.Mkdir(right, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	from, to := filepath.Join(left, "member"), filepath.Join(right, "member")
+	mkRepo(t, from, strings.Repeat("c", 40))
+	var project core.Project
+	e.must(e.root, "", "enroll", from).into(t, &project)
+	expiry := futureExpiry()
+	sources := e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: expiry},
+		contract.ClaimInput{Kind: "decision", Title: "Ports start at 9000", ExpiresAt: expiry})
+	e.spaces("add", "left", "--path", left)
+	e.spaces("add", "right", "--path", right)
+	e.must(e.root, "", "share", sources[0], "--space", "left")
+	e.must(e.root, "", "share", sources[1], "--space", "right")
+	var direct core.Share
+	e.must(e.root, "", "share", sources[1], "--to", project.ID).into(t, &direct)
+	derive := func(title string, premises ...string) string {
+		return e.captureIDs(from, contract.ClaimInput{Kind: "summary", Title: title, DerivedFrom: premises})[0]
+	}
+	first, second := derive("Logs use UTC", sources[0]), derive("The gateway uses port 9001", sources[1])
+	both := derive("Gateway logs use UTC on port 9001", first, second)
+	e.must(e.root, "", "revoke", direct.ID)
+	expect := func(dir string, want ...string) {
+		t.Helper()
+		for i, id := range []string{first, second, both} {
+			var read contract.ReadResult
+			e.must(dir, "", "read", id).into(t, &read)
+			if got := read.Records[0].Status; got != want[i] {
+				t.Errorf("%s: claim %d is %s, want %s", dir, i, got, want[i])
+			}
+		}
+	}
+	expect(from, "inferred", "unsupported", "inferred")
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"relocate", "preview", project.ID, "--map", project.Roots[0].Worktree + "=" + to}
+	var plan struct{ Confirm string }
+	e.must(e.root, "", args...).into(t, &plan)
+	args[1] = "apply"
+	e.must(e.root, "", append(args, "--confirm", plan.Confirm)...)
+	expect(to, "unsupported", "inferred", "inferred")
+}
