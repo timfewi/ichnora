@@ -99,15 +99,18 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 	return e
 }
 
-// shortTempDir resolves links first. Unix socket paths are limited to about
-// 100 bytes, so a long directory falls back to /tmp.
+// shortTempDir returns an absolute directory without links. Unix socket paths
+// are limited to about 100 bytes, so a long directory falls back to /tmp.
 func shortTempDir(t testing.TB, dir string) string {
 	t.Helper()
 	if dir == "" {
 		dir = os.TempDir()
 	}
 	for _, candidate := range []string{dir, "/tmp"} {
-		resolved, err := filepath.EvalSymlinks(candidate)
+		resolved, err := filepath.Abs(candidate)
+		if err == nil {
+			resolved, err = filepath.EvalSymlinks(resolved)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +134,8 @@ func TestServiceStartsUnderLongTemporaryDirectory(t *testing.T) {
 	if err := errors.Join(os.Mkdir(long, 0o700), os.Symlink(long, link)); err != nil {
 		t.Fatal(err)
 	}
-	for name, dir := range map[string]string{"direct": long, "through a link": link} {
+	t.Chdir(short)
+	for name, dir := range map[string]string{"direct": long, "through a link": link, "relative": "link", "short": "."} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("TMPDIR", dir)
 			e := newEnv(t, nil)
