@@ -39,16 +39,17 @@ func wordSet(text string) map[string]bool {
 	return set
 }
 
-// latinBase mirrors the diacritic folding of the FTS5 tokenizer, see
-// TestFoldingMatchesIndex.
-var latinBase = func() map[rune]rune {
+// baseLetter mirrors the FTS5 tokenizer, which removes Latin diacritics and
+// joins letter variants, see TestFoldingMatchesIndex.
+var baseLetter = func() map[rune]rune {
 	base := make(map[rune]rune)
 	for _, group := range strings.Fields(`aàáâãäåāăąǎǟǻȁȃȧḁạảấầẩẫậắằẳẵặ bḃḅḇ
 		cçćĉċčḉ dďḋḍḏḑḓ eèéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ fḟ gĝğġģǧǵḡ hĥȟḣḥḧḩḫẖ
 		iìíîïĩīĭįǐȉȋḭḯỉị jĵǰ kķǩḱḳḵ lĺļľḷḹḻḽ mḿṁṃ nñńņňǹṅṇṉṋ
-		oòóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ pṕṗ rŕŗřȑȓṙṛṝṟ sśŝşšſșṡṣṥṧṩẛ
+		oòóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ pṕṗ rŕŗřȑȓṙṛṝṟ sśŝşšſșṡṣṥṧṩẛſ
 		tţťțṫṭṯṱẗ uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự vṽṿ wŵẁẃẅẇẉẘ xẋẍ
-		yýÿŷȳẏẙỳỵỷỹ zźżžẑẓẕ`) {
+		yýÿŷȳẏẙỳỵỷỹ zźżžẑẓẕ
+		βϐ εϵ θϑ ιι κϰ μµ πϖ ρϱ σς φϕ`) {
 		letters := []rune(group)
 		for _, letter := range letters[1:] {
 			base[letter] = letters[0]
@@ -72,7 +73,7 @@ func foldText(text string) string {
 		if unicode.Is(diacritics, r) {
 			return -1
 		}
-		if base, found := latinBase[r]; found {
+		if base, found := baseLetter[r]; found {
 			return base
 		}
 		return r
