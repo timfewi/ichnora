@@ -152,7 +152,7 @@ func formatRecall(items []contract.Item) string {
 }
 
 func recallLine(item contract.Item) string {
-	if !recallClaimID.MatchString(item.ID) || item.Group != "working" || item.Provenance.SharedFrom != "" ||
+	if !recallClaimID.MatchString(item.ID) || item.Group != "working" || item.WeakMatch || item.Provenance.SharedFrom != "" ||
 		(item.Status != "observed" && item.Status != "inferred") ||
 		(item.Applicability != "current" && item.Applicability != "durable") {
 		return ""

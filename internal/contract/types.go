@@ -48,6 +48,7 @@ type Item struct {
 	ValidFrom     string     `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
 	ReviewDueAt   string     `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
 	ReviewDue     bool       `json:"review_due,omitempty"`
+	WeakMatch     bool       `json:"weak_match,omitempty" jsonschema:"only one query word matched, and only in the text"`
 	ExpiresAt     string     `json:"expires_at,omitempty"`
 	Revision      int64      `json:"revision,omitempty"`
 	ReasonCode    string     `json:"reason_code,omitempty"`
@@ -86,6 +87,7 @@ type Omitted struct {
 	Stale        int `json:"stale,omitempty"`
 	Replaced     int `json:"replaced,omitempty"`
 	Duplicates   int `json:"duplicates,omitempty"`
+	Weak         int `json:"weak,omitempty" jsonschema:"matched too few of the query terms; view all lists them"`
 	Unattributed int `json:"unattributed,omitempty"`
 }
 

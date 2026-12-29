@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -136,7 +137,7 @@ func (c *Core) jobCursor(ctx context.Context, s Scope, b *board, q *jobQuery) (s
 	if err != nil {
 		return "", 0, err
 	}
-	version := b.epoch + ":" + itoa(int(generation))
+	version := b.epoch + ":" + strconv.Itoa(int(generation))
 	binding := c.sign(s.ProjectID, s.Worktree, q.TaskID, version, b.history)
 	if q.Next && q.Cursor == "" {
 		q.Cursor = c.changeToken("jobs", binding, changeWindow{Through: b.Seq})

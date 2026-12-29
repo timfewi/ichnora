@@ -5,6 +5,10 @@ for published downloads.
 
 ## Unreleased
 
+- Searches, context previews and prompt recall leave out claims that share
+  only common words with the query. They match regular word endings and rank
+  claims by their title, text and rationale. See the
+  [search contract](contract.md#retrieval).
 - Repository checks now use Checkflow with `.githooks/checks/config.json`. The
   pre-commit hook runs `checkflow fast`, so commit inside `nix develop .`.
 - `ichnora run` reads Checkflow inputs from `.githooks/checks/config.json`.

@@ -10,6 +10,8 @@ import (
 	"github.com/timfewi/ichnora/internal/contract"
 )
 
+var errObjective = contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
+
 // Context previews currently useful memory without reading or changing the session binding.
 func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextRequest) (*contract.ContextResult, int, error) {
 	if !caller.Has(contract.RoleReader) {
@@ -30,9 +32,9 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if len(req.Objective) > 2048 {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
 		}
-		req.Query, selection.goalTerms = objectiveQuery(req.Objective)
+		req.Query, _ = objectiveQuery(hideSpans(req.Objective, claimSpans(req.Objective)))
 		if req.Query == "" {
-			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
+			return nil, 0, errObjective
 		}
 		req.Question = req.Objective
 	}
@@ -62,6 +64,15 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	s, ev, err := c.lookupScope(ctx, db, caller)
 	if err != nil {
 		return nil, 0, err
+	}
+	if req.Objective != "" {
+		// Hidden IDs must neither select nor rank claims.
+		if req.Question, err = visibleText(ctx, db, s, req.Objective); err != nil {
+			return nil, 0, err
+		}
+		if req.Query, selection.goal = objectiveQuery(req.Question); req.Query == "" {
+			return nil, 0, errObjective
+		}
 	}
 	res := &contract.ContextResult{Scope: s.info()}
 	block := &contract.ContextBlock{Notice: Notice}
@@ -343,28 +354,16 @@ func repeatsTitle(body, title string) bool {
 	return found && (suffix == "" || strings.ContainsRune(" :;,.!?", rune(suffix[0])))
 }
 
-func contextRelevance(req contract.SearchRequest, cl claimRow, refs []refRow, terms []string) float64 {
-	words := wordRE.FindAllString(strings.ToLower(cl.Title+" "+cl.Body), -1)
-	hits := 0
-	for _, term := range terms {
-		if slices.Contains(words, term) {
-			hits++
-		}
-	}
-	score := float64(hits) * 4 / float64(max(len(terms), 1))
-	score += contextReferenceMatch(req, refs)
-	return score
-}
-
-func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {
-	symbols := wordRE.FindAllString(req.Query, 32)
+// contextReferenceMatch scores a claim about a requested file or about a symbol
+// that the query names among its accepted terms.
+func contextReferenceMatch(req contract.SearchRequest, terms searchTerms, refs []refRow) float64 {
 	best := 0.0
 	for _, ref := range refs {
 		score := 0.0
 		if ref.Detail.Path != "" && slices.Contains(req.Files, ref.Detail.Path) {
 			score += 6
 		}
-		if ref.Detail.Symbol != "" && slices.Contains(symbols, ref.Detail.Symbol) {
+		if ref.Detail.Symbol != "" && terms.words[ref.Detail.Symbol] {
 			score += 6
 		}
 		best = max(best, score)

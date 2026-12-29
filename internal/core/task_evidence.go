@@ -53,7 +53,7 @@ func (ev *evaluator) taskEvidence(db querier, s Scope, task string, decisions []
 		}
 	}
 	linked := map[string]claimRow{}
-	if err := walkClaims(ctx, db, s, contract.SearchRequest{TaskID: task}, "", "", "", func(cl claimRow) error {
+	if err := walkClaims(ctx, db, s, contract.SearchRequest{TaskID: task}, searchTerms{}, "", "", func(cl claimRow) error {
 		ids[cl.ID] = true
 		linked[cl.ID] = cl
 		return nil

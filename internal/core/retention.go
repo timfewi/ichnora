@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -77,7 +78,7 @@ func (c *Core) retentionToken(ctx context.Context, q querier, req contract.Admin
 			return "", err
 		}
 	}
-	return c.sign("retention", epoch, req.Selector, req.Target, itoa(int(gen)), mustJSON(generations), mustJSON(counts), mustJSON(sel.executions), mustJSON(sel.receipts), mustJSON(sel.related), mustJSON(dependants))[:32], nil
+	return c.sign("retention", epoch, req.Selector, req.Target, strconv.Itoa(int(gen)), mustJSON(generations), mustJSON(counts), mustJSON(sel.executions), mustJSON(sel.receipts), mustJSON(sel.related), mustJSON(dependants))[:32], nil
 }
 
 func (c *Core) selectFor(ctx context.Context, q querier, selector, target string) (selection, error) {

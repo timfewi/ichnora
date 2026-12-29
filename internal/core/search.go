@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
 	"github.com/timfewi/ichnora/internal/store"
@@ -195,43 +195,15 @@ func depsOf(refs []refRow) []contract.Ref {
 	return deps
 }
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{N}_]+`)
-
-// ftsQuery quotes each term so user input cannot inject FTS5 syntax.
-func ftsQuery(q string) ([]string, string) {
-	seen := map[string]bool{}
-	var terms []string
-	for _, w := range wordRE.FindAllString(strings.ToLower(q), 32) {
-		if !seen[w] && utf8.RuneCountInString(w) <= 64 {
-			seen[w] = true
-			terms = append(terms, w)
-		}
-	}
-	quoted := make([]string, len(terms))
-	for i, t := range terms {
-		quoted[i] = `"` + t + `"`
-	}
-	return terms, strings.Join(quoted, " OR ")
-}
-
 type ranked struct {
 	item         contract.Item
 	group        string
 	score        float64
+	hits         int
 	created      string
 	duplicateKey string
 	unknown      bool
-}
-
-func coverage(terms []string, text string) (int, bool) {
-	lower := strings.ToLower(text)
-	n := 0
-	for _, t := range terms {
-		if strings.Contains(lower, t) {
-			n++
-		}
-	}
-	return n, n > 0
+	match        matchLevel
 }
 
 func preview(s string) (string, bool) {
@@ -323,12 +295,12 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 
 func compactItems(items []contract.Item) {
 	for i, it := range items {
-		items[i] = contract.Item{ID: it.ID, Group: it.Group, Kind: it.Kind, Status: it.Status, Revision: it.Revision, Applicability: it.Applicability, ReasonCode: it.ReasonCode, ReviewDue: it.ReviewDue, ConflictCount: len(it.ConflictsWith)}
+		items[i] = contract.Item{ID: it.ID, Group: it.Group, Kind: it.Kind, Status: it.Status, Revision: it.Revision, Applicability: it.Applicability, ReasonCode: it.ReasonCode, ReviewDue: it.ReviewDue, WeakMatch: it.WeakMatch, ConflictCount: len(it.ConflictsWith)}
 	}
 }
 
 type contextSearch struct {
-	goalTerms     []string
+	goal          searchTerms
 	checkpointIDs []string
 	taskIndex     bool
 }
@@ -354,12 +326,22 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return nil, errRef
 		}
 	}
-	terms, match := ftsQuery(req.Query)
-	if req.Query != "" && match == "" {
-		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
+	// Any ID that the caller may not see leaves the query, so a guess tells nothing.
+	var err error
+	if req.Query, err = visibleText(ctx, snapshot, s, req.Query); err != nil {
+		return nil, err
+	}
+	terms, hidden := parseTerms(req.Query), strings.Contains(req.Query, hiddenClaim)
+	match := terms.match()
+	if req.Query != "" && match == "" && !terms.common && !hidden {
+		return nil, errNoWords
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
+	// A selected task, session, file or derivation already defines relevance.
+	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
+	// A hidden ID is a topic that no claim can match.
+	nothing := req.Query != "" && match == "" && (!selected || hidden)
 
 	wantKind := func(k string) bool {
 		if len(req.Kinds) == 0 {
@@ -376,16 +358,21 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	supportMemo := map[string][]string{}
 	rankNow := ev.at
 	var checkpointIDs []string
+	candidates := terms
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
-		if len(compact.goalTerms) > 0 {
-			terms = compact.goalTerms
+		// The whole objective ranks the claims that its shorter query selects.
+		if len(compact.goal.list) > 0 {
+			terms = compact.goal
 		}
 		if compact.taskIndex {
-			match = ""
+			match, candidates = "", searchTerms{}
 		}
 	}
-	err := walkClaimBatches(ctx, snapshot, s, req, match, since, until, func(batch []claimRow) error {
+	if match == "" || selected || req.View == "all" || req.View == "review" {
+		terms.need = 0
+	}
+	collect := func(batch []claimRow) error {
 		ids := make([]string, len(batch))
 		for i, cl := range batch {
 			ids[i] = cl.ID
@@ -399,17 +386,22 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			if err != nil {
 				return err
 			}
+			if match != "" && r.hits == 0 {
+				continue
+			}
 			if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
 				all = append(all, r)
 			}
 		}
 		return nil
-	}, checkpointIDs...)
-	if err != nil {
-		return nil, err
 	}
-	if compact == nil && req.FileFilter == "" && req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
-		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
+	if !nothing {
+		if err := walkClaimBatches(ctx, snapshot, s, req, candidates, since, until, collect, checkpointIDs...); err != nil {
+			return nil, err
+		}
+	}
+	if compact == nil && req.FileFilter == "" && match != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
+		turns, err := turnCandidates(ctx, snapshot, s, req, terms, since, until)
 		if err != nil {
 			return nil, err
 		}
@@ -466,6 +458,9 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		}
 		visible = append(visible, r)
 	}
+	shown := len(visible)
+	visible = relevantMatches(visible)
+	res.Omitted.Weak = shown - len(visible)
 	if compact != nil {
 		for _, r := range visible[:min(len(visible), req.Limit)] {
 			res.Items = append(res.Items, r.item)
@@ -536,6 +531,24 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	return res, nil
 }
 
+// relevantMatches keeps weaker matches only when no better one exists, and both
+// sides of a conflict when either one answers the query.
+func relevantMatches(all []ranked) []ranked {
+	best := matchWord
+	for _, r := range all {
+		best = min(best, r.match)
+	}
+	keep := map[string]bool{}
+	for _, r := range all {
+		if r.match <= best {
+			for _, id := range append(r.item.ConflictsWith, r.item.ID) {
+				keep[id] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(all, func(r ranked) bool { return !keep[r.item.ID] })
+}
+
 func appendOnce(list []string, s string) []string {
 	for _, v := range list {
 		if v == s {
@@ -570,11 +583,6 @@ func firstN(s []string, n int) []string {
 		return s[:n]
 	}
 	return s
-}
-
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
 }
 
 // Read returns full records for up to 20 IDs. Each ID is re-checked against
@@ -876,13 +884,13 @@ func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn 
 	if err != nil {
 		return "", err
 	}
-	parts := []string{epoch, itoa(int(policyGen))}
+	parts := []string{epoch, strconv.Itoa(int(policyGen))}
 	if includeOwn {
 		own, err := store.ProjectGeneration(ctx, q, s.ProjectID)
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, itoa(int(own)))
+		parts = append(parts, strconv.Itoa(int(own)))
 	}
 	rows, err := q.QueryContext(ctx, `SELECT DISTINCT shared.project_id`+activeSharesFromSQL+` ORDER BY shared.project_id`, s.ProjectID)
 	if err != nil {
@@ -898,7 +906,7 @@ func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn 
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, p+"="+itoa(int(g)))
+		parts = append(parts, p+"="+strconv.Itoa(int(g)))
 	}
 	return strings.Join(parts, ":"), rows.Err()
 }

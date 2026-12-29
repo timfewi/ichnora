@@ -2,25 +2,59 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/timfewi/ichnora/internal/contract"
+	"sync"
 )
 
 // Generated identifiers can also occur in old status explanations and
 // user-supplied rationale. Protect these indirect references like links.
 var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 
-// Use the same rule for output and FTS matches. Erasure can remove every
+// hiddenClaim replaces an ID that the reader may not see. It never matches a query.
+const hiddenClaim = "[unavailable]"
+
+// claimSpans also finds IDs that share a character: an ID can end in the c that
+// starts the next one.
+func claimSpans(text string) [][]int {
+	var spans [][]int
+	for start := 0; ; {
+		span := embeddedClaim.FindStringIndex(text[start:])
+		if span == nil {
+			return spans
+		}
+		spans = append(spans, []int{start + span[0], start + span[1]})
+		start += span[1] - 1
+	}
+}
+
+func hideSpans(text string, hidden [][]int) string {
+	if len(hidden) == 0 {
+		return text
+	}
+	var out strings.Builder
+	start := 0
+	for _, span := range hidden {
+		if span[0] >= start {
+			out.WriteString(text[start:span[0]])
+			out.WriteString(hiddenClaim)
+		}
+		start = span[1]
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
+
+// Use the same rule for output and matches. Erasure can remove every
 // other trace of a claim, so only a current grant or ownership permits display.
 // Keep the visibility cache local to this field and its read snapshot.
 func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][]int, error) {
 	if !strings.Contains(text, "clm_") {
 		return nil, nil
 	}
-	spans := embeddedClaim.FindAllStringIndex(text, -1)
+	spans := claimSpans(text)
 	if len(spans) == 0 {
 		return nil, nil
 	}
@@ -77,18 +111,7 @@ func visibleText(ctx context.Context, q querier, s Scope, text string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if len(hidden) == 0 {
-		return text, nil
-	}
-	var out strings.Builder
-	start := 0
-	for _, span := range hidden {
-		out.WriteString(text[start:span[0]])
-		out.WriteString("[unavailable]")
-		start = span[1]
-	}
-	out.WriteString(text[start:])
-	return out.String(), nil
+	return hideSpans(text, hidden), nil
 }
 
 func projectClaim(ctx context.Context, q querier, s Scope, cl *claimRow) error {
@@ -120,49 +143,31 @@ func visibleFields(ctx context.Context, q querier, s Scope, fields ...*string) e
 	return nil
 }
 
-const claimHighlights = `SELECT highlight(claims_fts,0,?1,?1) || ' ' ||
-        highlight(claims_fts,1,?1,?1) || ' ' || highlight(claims_fts,2,?1,?1)
-        FROM claims_fts WHERE rowid=?2 AND claims_fts MATCH ?3`
-const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
-        FROM turns_fts WHERE rowid=?2 AND turns_fts MATCH ?3`
+// visibleIndex holds the visible text of one row at a time, in memory only.
+var visibleIndex = sync.OnceValues(func() (*sql.DB, error) { return sql.Open("sqlite3", ":memory:") })
 
-// FTS indexes the original text, including IDs that may since have become
-// inaccessible. Consult SQLite's own match spans for affected rows so that
-// accent folding, token boundaries and OR queries retain their exact meaning.
-func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
-	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+// visibleMatch asks the index about the visible text alone, so that hidden IDs
+// cannot affect the answer. The Unicode tables of SQLite are older than those
+// of hits, which can therefore count a word that the index does not offer.
+func visibleMatch(ctx context.Context, match string, fields ...string) (bool, error) {
+	db, err := visibleIndex()
 	if err != nil {
 		return false, err
 	}
-	if len(hidden) == 0 {
-		return true, nil
-	}
-
-	marker := "\x01|"
-	for strings.Contains(text, marker) {
-		marker += "|"
-	}
-	var marked string
-	err = q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	parts := strings.Split(marked, marker)
-	if len(parts)%2 == 0 || strings.Join(parts, "") != text {
-		return false, contract.InvalidStoredData()
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE VIRTUAL TABLE visible USING fts5(text, tokenize = 'unicode61 remove_diacritics 2')`); err != nil {
+		return false, err
 	}
-	start := 0
-	for i, part := range parts {
-		end := start + len(part)
-		if i%2 == 1 {
-			for len(hidden) > 0 && hidden[0][1] <= start {
-				hidden = hidden[1:]
-			}
-			if len(hidden) == 0 || hidden[0][0] >= end {
-				return true, nil
-			}
+	for _, text := range fields {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO visible VALUES (?)`, strings.ReplaceAll(text, hiddenClaim, hiddenWord)); err != nil {
+			return false, err
 		}
-		start = end
 	}
-	return false, nil
+	var found bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible WHERE visible MATCH ?)`, match).Scan(&found)
+	return found, err
 }

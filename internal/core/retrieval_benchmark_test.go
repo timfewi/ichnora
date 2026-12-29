@@ -100,7 +100,7 @@ func TestExactFileFilterAtCandidateLimit(t *testing.T) {
 	ctx := t.Context()
 	req := contract.SearchRequest{FileFilter: "target.json", Projection: "compact"}
 	visited := 0
-	if err := walkClaims(ctx, c.store.Read(), s, req, "", "", "", func(cl claimRow) error { visited++; return nil }); err != nil || visited != 3 {
+	if err := walkClaims(ctx, c.store.Read(), s, req, searchTerms{}, "", "", func(cl claimRow) error { visited++; return nil }); err != nil || visited != 3 {
 		t.Fatalf("examined %d: %v", visited, err)
 	}
 	r, _, err := c.Search(ctx, user, req)
@@ -130,7 +130,7 @@ func BenchmarkScopedRetrieval(b *testing.B) {
 					ctx := b.Context()
 					req := contract.SearchRequest{View: "working", Limit: 10, FileFilter: filter}
 					visited := 0
-					if err := walkClaims(ctx, c.store.Read(), s, req, "", "", "", func(claimRow) error { visited++; return nil }); err != nil {
+					if err := walkClaims(ctx, c.store.Read(), s, req, searchTerms{}, "", "", func(claimRow) error { visited++; return nil }); err != nil {
 						b.Fatal(err)
 					}
 					samples := make([]time.Duration, 0, b.N)
@@ -200,7 +200,7 @@ func TestBatchEvidenceMatchesIndividualReads(t *testing.T) {
 	}
 	req := contract.SearchRequest{Files: []string{"target.json"}}
 	compared := 0
-	err = walkClaimBatches(ctx, q, s, req, "", "", "", func(batch []claimRow) error {
+	err = walkClaimBatches(ctx, q, s, req, searchTerms{}, "", "", func(batch []claimRow) error {
 		ids := make([]string, len(batch))
 		for i, cl := range batch {
 			ids[i] = cl.ID
@@ -230,8 +230,8 @@ func TestBatchEvidenceMatchesIndividualReads(t *testing.T) {
 				return err
 			}
 			cl.Lineage = lineageOf(cl.ID, roots)
-			want := rankEvaluatedClaim(cl, req, nil, s, refs, v, conflicts, len(roots), ev.at)
-			got, err := c.rankClaim(ctx, q, ev, s, cl, evidence[cl.ID], req, nil, map[string][]string{}, ev.at, false)
+			want := rankEvaluatedClaim(cl, req, searchTerms{}, s, refs, v, conflicts, len(roots), ev.at)
+			got, err := c.rankClaim(ctx, q, ev, s, cl, evidence[cl.ID], req, searchTerms{}, map[string][]string{}, ev.at, false)
 			if err != nil {
 				return err
 			}
