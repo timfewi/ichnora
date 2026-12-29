@@ -405,14 +405,21 @@ func (c *Core) RelocateApply(ctx context.Context, caller Caller, req contract.Ad
 		if !hmac.Equal([]byte(token), []byte(req.Confirm)) || c.Now().Unix() >= expires {
 			return stale
 		}
+		if err := newJournal(ctx, tx, c.now()).visibilityChange(func() error {
+			for _, m := range plan.Moves {
+				res, err := tx.ExecContext(ctx, `UPDATE roots SET path = ? WHERE worktree_id = ? AND path = ? AND project_id = ?`, m.To, m.Worktree, m.From, plan.Project)
+				if err != nil {
+					return err
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					return errors.Join(err, stale)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 		for _, m := range plan.Moves {
-			res, err := tx.ExecContext(ctx, `UPDATE roots SET path = ? WHERE worktree_id = ? AND path = ? AND project_id = ?`, m.To, m.Worktree, m.From, plan.Project)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil || n != 1 {
-				return errors.Join(err, stale)
-			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO root_state (worktree_id, identity) VALUES (?, ?)
 				ON CONFLICT (worktree_id) DO UPDATE SET identity = excluded.identity, missing_since = NULL`, m.Worktree, m.observed); err != nil {
 				return err

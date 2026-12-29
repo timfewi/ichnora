@@ -1,0 +1,182 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/timfewi/ichnora/internal/contract"
+	"github.com/timfewi/ichnora/internal/core"
+)
+
+func (e *testEnv) spaces(args ...string) []core.Space {
+	e.t.Helper()
+	var out core.SpacesResult
+	e.must(e.root, "", append([]string{"space"}, args...)...).into(e.t, &out)
+	return out.Spaces
+}
+
+func (e *testEnv) sees(dir, claim string) bool {
+	e.t.Helper()
+	r := e.cli(dir, "", "evidence", claim)
+	if !r.OK && r.errCode() != contract.CodeNotFound {
+		e.t.Fatalf("evidence in %s: %s", dir, r.Raw)
+	}
+	return r.OK
+}
+
+func TestSpaceMembershipFollowsItsRule(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	group := filepath.Join(e.ws, "group")
+	inside, lookalike, late := filepath.Join(group, "one"), filepath.Join(e.ws, "group-two"), filepath.Join(group, "late")
+	for i, dir := range []string{inside, lookalike, late} {
+		mkRepo(t, dir, strings.Repeat(string(rune('c'+i)), 40))
+	}
+	e.enroll(inside)
+	e.enroll(lookalike)
+	linked := filepath.Join(group, "linked")
+	linkedCheckout(t, lookalike, linked)
+
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: futureExpiry()})[0]
+	if got := e.spaces("list"); len(got) != 0 || e.sees(inside, claim) {
+		t.Fatalf("spaces must be off by default: %+v", got)
+	}
+	e.spaces("add", "all")
+	e.spaces("add", "team", "--path", group)
+	var team, all core.Share
+	e.must(e.root, "", "share", claim, "--space", "team").into(t, &team)
+	want := func(stage string, visible map[string]bool) {
+		t.Helper()
+		for dir, ok := range visible {
+			if e.sees(dir, claim) != ok {
+				t.Errorf("%s: visibility in %s must be %t", stage, dir, ok)
+			}
+		}
+	}
+	// A linked worktree below the path does not make its project a member.
+	want("team", map[string]bool{e.alpha: true, inside: true, lookalike: false, linked: false, e.beta: false})
+	e.enroll(late)
+	want("joined later", map[string]bool{late: true})
+	members := e.spaces("list")
+	if len(members) != 2 || !slices.Equal(members[1].Projects, []string{"late", "one"}) || members[1].Claims != 1 || members[0].Claims != 0 {
+		t.Fatalf("unexpected spaces: %+v", members)
+	}
+
+	e.must(e.root, "", "share", claim, "--space", "all").into(t, &all)
+	want("all", map[string]bool{inside: true, lookalike: true, linked: true, e.beta: true})
+	e.must(e.root, "", "revoke", all.ID)
+	want("one grant left", map[string]bool{inside: true, lookalike: false, e.beta: false})
+	e.spaces("remove", "team")
+	want("removed", map[string]bool{e.alpha: true, inside: false, late: false})
+	e.spaces("add", "team", "--path", group)
+	want("same name again", map[string]bool{inside: false})
+
+	for _, args := range [][]string{
+		{"share", claim}, {"share", claim, "--to", "one", "--space", "all"}, {"share", claim, "--space", "missing"},
+		{"space", "add", "team", "--path", e.ws}, {"space", "add", "bad name"}, {"space", "add", "x", "--path", group + "/missing"},
+		{"space", "remove", "missing"}, {"space", "rename", "team"},
+	} {
+		if r := e.cli(e.root, "", args...); r.OK {
+			t.Errorf("%v must fail: %s", args, r.Raw)
+		}
+	}
+}
+
+func TestSpacesNeedTheOwner(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "note", Title: "Private"})[0]
+	e.spaces("add", "all")
+	for _, args := range [][]string{{"space", "list"}, {"space", "add", "mine"}, {"space", "remove", "all"}, {"share", claim, "--space", "all"}} {
+		if r := e.cli(e.alpha, "", append(args, "--admin-socket", e.cfg.AgentSocket)...); r.errCode() != contract.CodeForbidden {
+			t.Errorf("%v on the agent socket: %s", args, r.Raw)
+		}
+	}
+}
+
+func TestProjectMatchesComeBeforeSharedOnes(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	e.enroll(e.beta)
+	expiry := futureExpiry()
+	shared := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Release tags are signed with the team key", ExpiresAt: expiry})[0]
+	e.spaces("add", "system")
+	e.must(e.root, "", "share", shared, "--space", "system")
+
+	weak := e.captureIDs(e.beta, contract.ClaimInput{Kind: "decision", Title: "Nightly job", Body: "It skips the release branch.", ExpiresAt: expiry})[0]
+	found := e.search(e.beta, "how are release tags signed")
+	if !slices.Equal(ids(found.Items), []string{shared, weak}) || found.Items[0].WeakMatch || !found.Items[1].WeakMatch {
+		t.Fatalf("a shared match must not hide a weaker project match: %+v", found.Items)
+	}
+	if got := found.Items[0].Provenance.SharedFrom; got != "shared claim from space system" {
+		t.Errorf("shared_from = %q", got)
+	}
+	if err := os.Chdir(e.beta); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.cli(e.beta, `{"query":"how are release tags signed"}`, "recall"); strings.Contains(r.Raw, "clm_") {
+		t.Errorf("prompt recall must add neither shared nor weak claims: %s", r.Raw)
+	}
+
+	own := e.captureIDs(e.beta, contract.ClaimInput{Kind: "decision", Title: "Release tags stay unsigned here, no key is signed in", ExpiresAt: expiry})[0]
+	if got := ids(e.search(e.beta, "release tags signed key").Items); !slices.Equal(got, []string{own, shared}) {
+		t.Fatalf("the project's own claim must come first: %v", got)
+	}
+	e.captureIDs(e.beta, contract.ClaimInput{Kind: "decision", Title: "Backup window", ExpiresAt: expiry})
+	if got := e.search(e.beta, "backup window signed"); len(got.Items) != 1 || got.Items[0].Provenance.SharedFrom != "" {
+		t.Fatalf("a weaker shared match must stay out: %+v", got.Items)
+	}
+}
+
+func TestDerivativesFollowSpaceMembership(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	group := filepath.Join(e.ws, "group")
+	member := filepath.Join(group, "member")
+	mkRepo(t, member, strings.Repeat("c", 40))
+	var project core.Project
+	e.must(e.root, "", "enroll", member).into(t, &project)
+	source := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: futureExpiry()})[0]
+	e.spaces("add", "group", "--path", group)
+	var viaSpace, direct core.Share
+	e.must(e.root, "", "share", source, "--space", "group").into(t, &viaSpace)
+	local := e.captureIDs(member, contract.ClaimInput{Kind: "summary", Title: "Log times are UTC", DerivedFrom: []string{source}})[0]
+	revision, dir := int64(1), member
+	expect := func(stage, status string, changed bool) {
+		t.Helper()
+		var read contract.ReadResult
+		e.must(dir, "", "read", local).into(t, &read)
+		if changed {
+			revision++
+		}
+		if r := read.Records[0]; r.Status != status || r.Revision != revision {
+			t.Fatalf("%s: got %s at revision %d, want %s at %d", stage, r.Status, r.Revision, status, revision)
+		}
+	}
+	move := func(to string) {
+		t.Helper()
+		if err := os.Rename(dir, to); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"relocate", "preview", project.ID, "--map", project.Roots[0].Worktree + "=" + to}
+		var plan struct{ Confirm string }
+		e.must(e.root, "", args...).into(t, &plan)
+		args[1] = "apply"
+		e.must(e.root, "", append(args, "--confirm", plan.Confirm)...)
+		dir = to
+	}
+	expect("shared", "inferred", false)
+	e.must(e.root, "", "share", source, "--to", project.ID).into(t, &direct)
+	expect("overlapping grant", "inferred", false)
+	e.must(e.root, "", "revoke", direct.ID)
+	expect("overlap ended", "inferred", false)
+	move(filepath.Join(e.ws, "outside"))
+	expect("moved out", "unsupported", true)
+	move(member)
+	expect("moved back", "inferred", true)
+	e.spaces("remove", "group")
+	expect("space removed", "unsupported", true)
+}

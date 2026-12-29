@@ -144,15 +144,8 @@ func (c *Core) Enroll(ctx context.Context, caller Caller, req contract.AdminRequ
 			if suspended || !c.sameRoot(root, identity) {
 				return "", false, contract.Errf(contract.CodeConflict, "the registered checkout is quarantined or was replaced; review it with relocate preview")
 			}
-			res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=1,withdrawn_at=NULL WHERE id=? AND enrolled=0`, id)
-			if err != nil {
-				return "", false, err
-			}
-			n, err := res.RowsAffected()
-			if err != nil || n == 0 {
-				return id, false, err
-			}
-			return id, true, newJournal(ctx, tx, c.now()).enrollmentChanged(id, true)
+			changed, err := setEnrolled(ctx, tx, id, true, c.now())
+			return id, changed, err
 		case !errors.Is(err, sql.ErrNoRows):
 			return "", false, err
 		}
@@ -183,17 +176,25 @@ func (c *Core) Withdraw(ctx context.Context, caller Caller, req contract.AdminRe
 		if err != nil {
 			return "", false, err
 		}
-		at := c.now()
-		res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=0,withdrawn_at=? WHERE id=? AND enrolled=1`, at, id)
+		changed, err := setEnrolled(ctx, tx, id, false, c.now())
+		return id, changed, err
+	})
+}
+
+// setEnrolled suspends or restores a project together with every grant on its
+// claims. Repeating the current state changes nothing.
+func setEnrolled(ctx context.Context, tx *sql.Tx, id string, enrolled bool, at string) (changed bool, err error) {
+	withdrawn := sql.NullString{String: at, Valid: !enrolled}
+	err = newJournal(ctx, tx, at).visibilityChange(func() error {
+		res, err := tx.ExecContext(ctx, `UPDATE projects SET enrolled=?,withdrawn_at=? WHERE id=? AND enrolled!=?`, enrolled, withdrawn, id, enrolled)
 		if err != nil {
-			return "", false, err
+			return err
 		}
 		n, err := res.RowsAffected()
-		if err != nil || n == 0 {
-			return id, false, err
-		}
-		return id, true, newJournal(ctx, tx, at).enrollmentChanged(id, false)
+		changed = n > 0
+		return err
 	})
+	return changed, err
 }
 
 // Projects lists all projects.
@@ -335,100 +336,6 @@ func (c *Core) Policy(ctx context.Context, caller Caller, req contract.AdminRequ
 	}
 	out.Allowed, out.Reason = true, "regular source file inside the project root"
 	return out, nil
-}
-
-// Share is a cross-project sharing grant.
-type Share struct {
-	ID               string `json:"id"`
-	ClaimID          string `json:"claim_id"`
-	ToProject        string `json:"to_project"`
-	Revoked          bool   `json:"revoked"`
-	RemainingGrantID string `json:"remaining_grant_id,omitempty"`
-}
-
-// Active grants issued before 0.16.0 can overlap. Return one concrete
-// remaining ID so an owner can revoke each legacy grant explicitly.
-func activeGrant(ctx context.Context, tx *sql.Tx, claim, recipient string) (string, error) {
-	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM shares WHERE claim_id=? AND to_project=? AND revoked_at IS NULL
-		ORDER BY created_at,id LIMIT 1`, claim, recipient).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
-}
-
-// ShareClaim explicitly shares one claim into another project.
-func (c *Core) ShareClaim(ctx context.Context, caller Caller, req contract.AdminRequest) (Share, error) {
-	if err := c.admin(caller); err != nil {
-		return Share{}, err
-	}
-	sh := Share{ClaimID: req.ClaimID}
-	err := c.write(ctx, func(tx *sql.Tx) error {
-		to, err := c.projectByRef(ctx, tx, req.ToProject)
-		if err != nil {
-			return err
-		}
-		sh.ToProject = to
-		var owner string
-		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ?`, req.ClaimID).Scan(&owner); errors.Is(err, sql.ErrNoRows) {
-			return contract.Errf(contract.CodeNotFound, "unknown claim")
-		} else if err != nil {
-			return err
-		}
-		if owner == to {
-			return contract.Errf(contract.CodeInvalid, "claim already belongs to that project")
-		}
-		if sh.ID, err = activeGrant(ctx, tx, sh.ClaimID, to); err != nil || sh.ID != "" {
-			return err
-		}
-		sh.ID = newID("shr_")
-		at := c.now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO shares (id, claim_id, to_project, origin, created_at) VALUES (?, ?, ?, ?, ?)`,
-			sh.ID, req.ClaimID, to, mustJSON(map[string]string{"role": "admin"}), at); err != nil {
-			return err
-		}
-		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
-			return err
-		}
-		return store.BumpGeneration(ctx, tx)
-	})
-	return sh, err
-}
-
-// Revoke ends only the named grant. Replaying a revoke cannot affect a
-// newer grant, even when it covers the same claim and recipient.
-func (c *Core) Revoke(ctx context.Context, caller Caller, req contract.AdminRequest) (Share, error) {
-	if err := c.admin(caller); err != nil {
-		return Share{}, err
-	}
-	var sh Share
-	err := c.write(ctx, func(tx *sql.Tx) error {
-		at := c.now()
-		res, err := tx.ExecContext(ctx, `UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, at, req.ShareID)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT id, claim_id, to_project FROM shares WHERE id = ?`, req.ShareID).
-			Scan(&sh.ID, &sh.ClaimID, &sh.ToProject); errors.Is(err, sql.ErrNoRows) {
-			return contract.Errf(contract.CodeNotFound, "unknown share")
-		} else if err != nil {
-			return err
-		}
-		sh.Revoked = true
-		if sh.RemainingGrantID, err = activeGrant(ctx, tx, sh.ClaimID, sh.ToProject); err != nil || n == 0 {
-			return err
-		}
-		if err := newJournal(ctx, tx, at).grantChanged(sh.ClaimID, sh.ToProject, !sh.Revoked); err != nil {
-			return err
-		}
-		return store.BumpGeneration(ctx, tx)
-	})
-	return sh, err
 }
 
 // BackupResult reports a written snapshot.

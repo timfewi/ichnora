@@ -39,10 +39,12 @@ func TestProjectionMatchesScalar(t *testing.T) {
 	}
 	check("plain text", 0)
 	check("literal clm_example", 0)
-	check(strings.Repeat(revoked, 64), 1)
-	check(strings.Repeat(active.ClaimID, 64), 1)
+	// A single foreign ID is looked up by owner first, then by grant.
+	check(strings.Repeat(revoked, 64), 2)
+	check(strings.Repeat(active.ClaimID, 64), 2)
 	check(strings.Repeat("before "+revoked+" after "+active.ClaimID, 64), 1)
-	for _, n := range []int{1, 2, 4, 8, 64, 256, 257, 282} {
+	check(projectionBody(active.ClaimID, revoked, 1), 2)
+	for _, n := range []int{2, 4, 8, 64, 256, 257, 282} {
 		check(projectionBody(active.ClaimID, revoked, n), (n+255)/256)
 	}
 	// Fill an 8192-byte field with adjacent IDs, including a revoked

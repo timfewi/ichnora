@@ -27,8 +27,11 @@ directory; start a new session in the other worktree and check scope again.
 To continue work, resume the selected task. List tasks only if its ID is
 unknown. For prior decisions or findings, search with a focused query and a
 small limit. Use the words a claim would use, in its language, which is
-usually English. There is no translation. Only items in the `working` group are currently applicable by
-their declared checks. Inspect `memory_evidence` before relying on a claim.
+usually English. There is no translation. Only items in the `working` group
+are currently applicable by their declared checks. Inspect `memory_evidence`
+before relying on a claim.
+`shared_from` marks a claim from another project or an owner-managed space.
+The project's own claims take precedence.
 
 Check `result.features` and the bridge schema before using optional fields.
 Use `file_filter` for one exact local path and `projection: "compact"` to

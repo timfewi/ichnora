@@ -204,6 +204,7 @@ type ranked struct {
 	duplicateKey string
 	unknown      bool
 	match        matchLevel
+	shared       bool
 }
 
 func preview(s string) (string, bool) {
@@ -397,11 +398,20 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		all = append(all, turns...)
 	}
 
+	for i := range all {
+		all[i].item.WeakMatch = all[i].match == matchWord
+	}
 	// Conflicts take priority even under a small response budget.
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]
 		if groupOrder[a.group] != groupOrder[b.group] {
 			return groupOrder[a.group] < groupOrder[b.group]
+		}
+		if a.item.WeakMatch != b.item.WeakMatch {
+			return b.item.WeakMatch
+		}
+		if a.shared != b.shared {
+			return b.shared
 		}
 		if a.score != b.score {
 			return a.score > b.score
@@ -445,14 +455,14 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		visible = append(visible, r)
 	}
 	shown := len(visible)
-	visible, res.WeakMatch = relevantMatches(visible)
+	visible = relevantMatches(visible)
 	res.Omitted.Weak = shown - len(visible)
 	if compact != nil {
 		for _, r := range visible[:min(len(visible), req.Limit)] {
 			res.Items = append(res.Items, r.item)
 		}
 		res.Complete = len(visible) <= req.Limit
-		return res, nil
+		return res, nameSpaces(ctx, snapshot, s, res.Items)
 	}
 	gen, err := c.scopeGeneration(ctx, snapshot, s)
 	if err != nil {
@@ -507,6 +517,9 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	for _, r := range visible[offset:end] {
 		res.Items = append(res.Items, r.item)
 	}
+	if err := nameSpaces(ctx, snapshot, s, res.Items); err != nil {
+		return nil, err
+	}
 	res.Omitted.Page = len(visible) - (end - offset)
 	res.Start = offset
 	res.Cursor = func(next int) string { return c.encodeCursor(next, gen, scopeKey, queryKey) }
@@ -518,22 +531,50 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 }
 
 // relevantMatches keeps weaker matches only when no better one exists, and both
-// sides of a conflict when either one answers the query.
-func relevantMatches(all []ranked) ([]ranked, bool) {
-	best := matchWord
+// sides of a conflict when either one answers the query. A shared claim must
+// match at least as well as the project's own claims and never hides them.
+func relevantMatches(all []ranked) []ranked {
+	own, shared := matchWord, matchWord
 	for _, r := range all {
-		best = min(best, r.match)
+		if r.shared {
+			shared = min(shared, r.match)
+		} else {
+			own = min(own, r.match)
+		}
 	}
+	shared = min(shared, own)
 	keep := map[string]bool{}
 	for _, r := range all {
-		if r.match <= best {
+		if r.match <= shared || r.match <= own && !r.shared {
 			for _, id := range append(r.item.ConflictsWith, r.item.ID) {
 				keep[id] = true
 			}
 		}
 	}
-	kept := slices.DeleteFunc(all, func(r ranked) bool { return !keep[r.item.ID] })
-	return kept, best == matchWord && len(kept) > 0
+	return slices.DeleteFunc(all, func(r ranked) bool { return !keep[r.item.ID] })
+}
+
+// sharedFrom names the space that makes a foreign claim visible.
+func sharedFrom(ctx context.Context, q querier, s Scope, id string) (string, error) {
+	var space string
+	err := q.QueryRowContext(ctx, `SELECT coalesce(max(space), '') FROM grants WHERE claim_id = ? AND project_id = ?`, id, s.ProjectID).Scan(&space)
+	if err != nil || space == "" {
+		return "another project", err
+	}
+	return "space " + space, nil
+}
+
+func nameSpaces(ctx context.Context, q querier, s Scope, items []contract.Item) error {
+	for i := range items {
+		if p := &items[i].Provenance; p.SharedFrom != "" {
+			from, err := sharedFrom(ctx, q, s, items[i].ID)
+			if err != nil {
+				return err
+			}
+			p.SharedFrom = "shared claim from " + from
+		}
+	}
+	return nil
 }
 
 func appendOnce(list []string, s string) []string {
@@ -706,7 +747,9 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 			data["review_due"] = true
 		}
 		if cl.Project != s.ProjectID {
-			data["shared_from"] = "another project"
+			if data["shared_from"], err = sharedFrom(ctx, db, s, id); err != nil {
+				return contract.Record{}, false, err
+			}
 		} else if cl.Worktree != s.Worktree {
 			data["source_worktree"] = cl.Worktree
 		}
@@ -884,7 +927,8 @@ func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn 
 		}
 		parts = append(parts, strconv.Itoa(int(own)))
 	}
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT shared.project_id`+activeSharesFromSQL+` ORDER BY shared.project_id`, s.ProjectID)
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT c.project_id FROM grants g JOIN claims c ON c.id = g.claim_id
+		WHERE g.project_id = ? ORDER BY c.project_id`, s.ProjectID)
 	if err != nil {
 		return "", err
 	}

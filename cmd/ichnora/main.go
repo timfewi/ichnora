@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +61,8 @@ Owner commands (admin socket):
   cleanup status|pause|resume   inspect or pause automatic quarantine of missing checkouts
   relocate preview|apply PROJECT_ID --map WORKTREE_ID=ABSOLUTE_PATH ... [--name NAME]
                           [--accept-identity-change] [--confirm TOKEN]   keep identity after a move
-  share CLAIM_ID --to PROJECT | revoke SHARE_ID
+  share CLAIM_ID --to PROJECT | --space NAME | revoke SHARE_ID
+  space list | add NAME [--path DIR] | remove NAME   groups of projects that see the claims shared with them
   retention preview|apply --selector claim|claim-tree|session|project --target ID [--confirm TOKEN]
   backup OUT | environment
 
@@ -559,11 +561,27 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 		req.Path = pos[0]
 	case "share":
 		fs.StringVar(&req.ToProject, "to", "", "target project")
+		fs.StringVar(&req.ToSpace, "space", "", "target space")
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {
 			return 2
 		}
 		req.ClaimID = pos[0]
+	case "space":
+		fs.Func("path", "limit the space to projects at or below this directory", func(v string) (err error) {
+			req.Path, err = filepath.Abs(v)
+			return err
+		})
+		pos, ok := parse()
+		switch {
+		case ok && len(pos) == 1 && pos[0] == "list":
+			return call(true, "spaces", req)
+		case ok && len(pos) == 2 && (pos[0] == "add" || pos[0] == "remove"):
+			req.Name = pos[1]
+			return call(true, cmd+"_"+pos[0], req)
+		}
+		fmt.Fprintln(stderr, "usage: ichnora space list | add NAME [--path DIR] | remove NAME")
+		return 2
 	case "revoke":
 		pos, ok := parse()
 		if !ok || len(pos) != 1 {

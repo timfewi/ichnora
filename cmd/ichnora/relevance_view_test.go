@@ -21,7 +21,7 @@ func TestRelevanceKeepsUsableAndConflictingClaims(t *testing.T) {
 	weaker := claim("Crane operators work in pairs", "now.txt")
 	writeFile(t, e.alpha+"/old.txt", "after\n")
 	got := e.search(e.alpha, "harbor crane sensor calibration")
-	if !slices.Equal(ids(got.Items), []string{weaker}) || got.Omitted.Stale != 1 || got.WeakMatch {
+	if !slices.Equal(ids(got.Items), []string{weaker}) || got.Omitted.Stale != 1 || got.Items[0].WeakMatch {
 		t.Fatalf("a stale claim %s displaced a usable one: %+v", stale, got)
 	}
 

@@ -48,6 +48,7 @@ type Item struct {
 	ValidFrom     string     `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
 	ReviewDueAt   string     `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
 	ReviewDue     bool       `json:"review_due,omitempty"`
+	WeakMatch     bool       `json:"weak_match,omitempty" jsonschema:"neither the title nor a combination of terms matched, only single words in the text"`
 	ExpiresAt     string     `json:"expires_at,omitempty"`
 	Revision      int64      `json:"revision,omitempty"`
 	ReasonCode    string     `json:"reason_code,omitempty"`
@@ -131,7 +132,6 @@ type SearchResult struct {
 	View       string          `json:"view"`
 	Items      []Item          `json:"items"`
 	Totals     Totals          `json:"totals"`
-	WeakMatch  bool            `json:"weak_match,omitempty" jsonschema:"no claim title or combination of terms matched, only single words in the text"`
 	Omitted    Omitted         `json:"omitted"`
 	Complete   bool            `json:"complete"`
 	NextCursor string          `json:"next_cursor,omitempty"`
@@ -513,6 +513,7 @@ type AdminRequest struct {
 	Project    string `json:"project,omitempty"`
 	ClaimID    string `json:"claim_id,omitempty"`
 	ToProject  string `json:"to_project,omitempty"`
+	ToSpace    string `json:"to_space,omitempty"`
 	ShareID    string `json:"share_id,omitempty"`
 	Selector   string `json:"selector,omitempty"`
 	Target     string `json:"target,omitempty"`

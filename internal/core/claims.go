@@ -235,28 +235,29 @@ func (c *Core) prepareRef(s Scope, role string, r contract.Ref, cache *sourceCac
 	return pr, nil
 }
 
-// A share is effective only while its owner is enrolled. Keep grants and
-// revocations intact so re-enrollment restores only unrevoked shares.
-const activeSharesFromSQL = ` FROM shares sh JOIN claims shared ON shared.id = sh.claim_id
-	JOIN projects owner ON owner.id = shared.project_id
-	WHERE sh.to_project = ? AND sh.revoked_at IS NULL AND owner.enrolled = 1`
-
-// This predicate expects the claim alias c and the enrolled caller project twice.
-const visibleClaimSQL = `(c.project_id = ? OR c.id IN (SELECT sh.claim_id` + activeSharesFromSQL + `))`
+// The grants view decides which foreign claims a project can see. This
+// predicate expects the claim alias c and the enrolled caller project twice.
+const visibleClaimSQL = `(c.project_id = ? OR c.id IN (SELECT claim_id FROM grants WHERE project_id = ?))`
 
 // For propagation and erasure, test visibility in the surviving claim's
 // project. An already revoked edge must not create another change event.
 const visiblePremiseSQL = `(child.project_id=source.project_id OR
-             EXISTS (SELECT 1 FROM shares sh JOIN projects p ON p.id=source.project_id WHERE sh.claim_id=source.id
-              AND sh.to_project=child.project_id AND sh.revoked_at IS NULL AND p.enrolled=1))`
+             EXISTS (SELECT 1 FROM grants g WHERE g.claim_id=source.id AND g.project_id=child.project_id))`
 
+// inScopeClaim consults grants only for a foreign claim. Ownership never changes.
 func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner string, ok bool, err error) {
-	err = q.QueryRowContext(ctx, `SELECT c.project_id FROM claims c WHERE c.id = ? AND `+visibleClaimSQL,
-		id, s.ProjectID, s.ProjectID).Scan(&owner)
+	err = q.QueryRowContext(ctx, `SELECT project_id FROM claims WHERE id = ?`, id).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
-	return owner, err == nil, err
+	if err != nil || owner == s.ProjectID {
+		return owner, err == nil, err
+	}
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM grants WHERE claim_id = ? AND project_id = ?)`, id, s.ProjectID).Scan(&ok)
+	if err != nil || !ok {
+		return "", false, err
+	}
+	return owner, true, nil
 }
 
 type storedEventFlags struct {

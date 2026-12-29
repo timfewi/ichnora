@@ -59,7 +59,9 @@ allows only status, context, search, read, evidence, resume and recover on its a
 | `cleanup_pause` / `cleanup_resume`      | —                                                                             | policy and pause                          |
 | `relocate_preview` / `relocate_apply`   | `project`, `map`, `name`, `accept_identity_change`, `confirm`                 | moves, conflicts, `confirm` token         |
 | `policy`                                | `path`                                                                        | project evidence-path decision and reason |
-| `share` / `revoke`                      | `claim_id`, `to_project` / `share_id`                                         | share                                     |
+| `spaces`                                | —                                                                             | spaces, their members and shared claims   |
+| `space_add` / `space_remove`            | `name`, `path` / `name`                                                       | the remaining spaces                      |
+| `share` / `revoke`                      | `claim_id` and `to_project` or `to_space` / `share_id`                        | share                                     |
 | `retention_preview` / `retention_apply` | `selector` (`claim`, `claim-tree`, `session`, `project`), `target`, `confirm` | affected counts, `confirm` token          |
 | `backup`                                | `out`                                                                         | path, manifest and size                   |
 | `environment`                           | —                                                                             | current descriptor and epoch              |
@@ -93,6 +95,16 @@ be an ID. Paths must be canonical. The preview returns `moves`, `unchanged`,
 the policy generation. Apply repeats all checks in the writer transaction and
 returns `conflict` for a stale, altered or expired token. A successful apply
 advances the generation, so earlier cursors and previews expire.
+
+The status feature `spaces_v1` announces spaces. A space is a named group of
+projects. Without a `path` it covers every project, otherwise those whose
+primary checkout is at or below that directory. Members see the claims shared
+with the space, including projects that join later. None exists by default.
+Removing a space ends its grants. A space name cannot change its path.
+
+Shared claims rank after the project's own claims in the same group and need
+to match at least as well. They never hide a project claim. `shared_from`
+names the space. Prompt recall leaves out every shared claim.
 
 Repeating `share` for the same claim and recipient returns the active grant.
 After revocation, a new grant has a new ID. Repeating `revoke` only confirms
@@ -136,8 +148,8 @@ the remaining grant.
   regular endings, so `archiving` finds `archived`. A query of three or more
   topic words needs two of them. Without such a match, `search` and `context`
   return claims with one of the words in the title, then in the text. The
-  last case sets `weak_match` in search results, and prompt recall adds
-  nothing. `omitted.weak` counts weaker matches left out. `view: "all"` and
+  last case sets `weak_match` on the item, and prompt recall leaves it out.
+  `omitted.weak` counts weaker matches left out. `view: "all"` and
   requests limited to a task, session, file or source claim list every match.
 - An optional `question` (2,048 bytes) can trigger one bounded local
   `followup` on the first working page. It shares the response budget.

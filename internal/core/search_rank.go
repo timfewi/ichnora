@@ -141,6 +141,6 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.ValidFrom, cl.ReviewDueAt, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
 		duplicateKey = digestBytes([]byte(mustJSON(statement)))
 	}
-	return ranked{item: item, group: group, score: score, hits: hits, match: match, created: cl.Created, duplicateKey: duplicateKey,
+	return ranked{item: item, group: group, score: score, hits: hits, match: match, created: cl.Created, duplicateKey: duplicateKey, shared: cl.Project != s.ProjectID,
 		unknown: v.state == ApUnknown || v.state == ApUnchecked}
 }

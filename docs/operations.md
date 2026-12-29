@@ -222,10 +222,40 @@ scope until the owner relocates it. See [Move a checkout](#move-a-checkout).
   review or expiry date, and the grant IDs needed to revoke it. Log a useful
   lookup only when a recipient can say which task or decision it helped and
   how. Record no-help and unknown outcomes separately. Record concrete grant
-  or revoke friction separately, not grant counts as a proxy for use. Propose
-  a separate global scope only if repeated confirmed use across projects and
-  recurring grant friction support it. The synthetic fixture cannot establish
-  either.
+  or revoke friction separately, not grant counts as a proxy for use. The
+  synthetic fixture cannot establish either.
+
+### Spaces
+
+A space shares claims with a group of projects through one grant. Use it for
+facts that several projects need, such as host settings or team conventions.
+There is no space until the owner adds one.
+
+```sh
+ichnora space add system
+ichnora space add team --path ~/code/team
+ichnora share CLAIM_ID --space system
+ichnora space list
+ichnora revoke SHARE_ID
+ichnora space remove team
+```
+
+`system` covers every project of this service, `team` only those below the
+directory. Record the claim in the project that owns the fact, with
+its dependencies or an expiry date, then share it. Only the owner can manage
+spaces and shares. Agents keep writing to their own project.
+
+- A space without a path also covers projects that you enroll later. Their
+  agents send visible claims to their model provider. Share nothing there that
+  one of these projects must not see. The rules for reviewing a claim in the
+  [sharing pilot](#curated-cross-project-sharing-pilot) apply.
+- A claim that depends on files of its project shows unknown applicability
+  elsewhere, because its files cannot be compared there. Give it an expiry
+  date instead if other projects should rely on it.
+- Agents find shared claims through `search` and `context`. The prompt hook
+  adds only the project's own claims.
+- Upgrading to 0.31.0 moves the database to schema 12 at startup. Make a
+  [backup](#backup-and-restore) first. Older versions cannot open it.
 
 ## Register clients
 

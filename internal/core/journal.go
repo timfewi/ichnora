@@ -294,37 +294,60 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 	return changed, nil
 }
 
-// Only the recipient's own derivatives can change recorded visibility as a
-// result of this grant. The originating statement remains unchanged.
-func (j *journal) grantChanged(claim, recipient string, granted bool) error {
-	var grants int
-	if err := j.tx.QueryRowContext(j.ctx, `SELECT count(*) FROM shares WHERE claim_id=? AND to_project=? AND revoked_at IS NULL`, claim, recipient).Scan(&grants); err != nil {
-		return err
-	}
-	if (granted && grants != 1) || (!granted && grants != 0) {
-		return nil
-	}
-	ids, err := j.ids(`SELECT r.claim_id FROM refs r JOIN claims c ON c.id=r.claim_id
-  JOIN claims source ON source.id=r.ref JOIN projects owner ON owner.id=source.project_id
-  WHERE c.project_id=? AND r.role='support' AND r.kind='claim' AND r.ref=? AND owner.enrolled=1 ORDER BY r.claim_id`, recipient, claim)
+// visibilityChange runs an owner operation that adds or removes grants. Only
+// derivatives in recipient projects learn about it. The shared statements
+// remain unchanged, and overlapping grants cause no event.
+func (j *journal) visibilityChange(change func() error) error {
+	before, err := j.sharedPremises()
 	if err != nil {
 		return err
 	}
-	return j.availability(ids, granted)
+	if err := change(); err != nil {
+		return err
+	}
+	after, err := j.sharedPremises()
+	if err != nil {
+		return err
+	}
+	if err := j.availability(missingFrom(after, before), false); err != nil {
+		return err
+	}
+	return j.availability(missingFrom(before, after), true)
 }
 
-// Disabling a project suspends every outstanding grant. Process the affected
-// local derivatives in one pass so a diamond is recorded only once.
-func (j *journal) enrollmentChanged(project string, enrolled bool) error {
-	ids, err := j.ids(`SELECT DISTINCT r.claim_id FROM shares sh
-      JOIN claims owner ON owner.id=sh.claim_id JOIN refs r ON r.ref=sh.claim_id
-      JOIN claims recipient ON recipient.id=r.claim_id AND recipient.project_id=sh.to_project
-      WHERE owner.project_id=? AND sh.revoked_at IS NULL AND r.role='support' AND r.kind='claim'
-      ORDER BY r.claim_id`, project)
+type premiseEdge struct{ claim, source string }
+
+// sharedPremises lists derivations that rest on a visible foreign claim.
+func (j *journal) sharedPremises() (map[premiseEdge]bool, error) {
+	rows, err := j.tx.QueryContext(j.ctx, `SELECT r.claim_id,r.ref FROM refs r JOIN claims child ON child.id=r.claim_id
+      JOIN claims source ON source.id=r.ref
+      WHERE r.kind='claim' AND r.role='support' AND child.project_id!=source.project_id AND `+visiblePremiseSQL)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return j.availability(ids, enrolled)
+	defer rows.Close()
+	edges := map[premiseEdge]bool{}
+	for rows.Next() {
+		var e premiseEdge
+		if err := rows.Scan(&e.claim, &e.source); err != nil {
+			return nil, err
+		}
+		edges[e] = true
+	}
+	return edges, rows.Err()
+}
+
+// missingFrom returns the claims of edges that are in all but not in some.
+// A diamond is reported once.
+func missingFrom(some, all map[premiseEdge]bool) []string {
+	var ids []string
+	for e := range all {
+		if !some[e] {
+			ids = append(ids, e.claim)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 func (j *journal) availability(ids []string, granted bool) error {
