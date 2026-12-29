@@ -146,7 +146,8 @@ the remaining grant.
   left out. `view: "all"` and requests limited to a task, session, file or
   source claim list every match.
 - `weak_match` marks an item that contains only one query word, outside its
-  title. Prompt recall leaves such items out.
+  title. Prompt recall leaves such items out. A claim about a requested file,
+  or in `context` about a symbol that the query names, is never marked.
 - The direct conflict partners of a matching claim are kept if they contain any
   query word. `conflicts_with` names every visible partner.
 - An optional `question` (2,048 bytes) can trigger one bounded local

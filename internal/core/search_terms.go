@@ -257,8 +257,7 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 		matched[word] = true
 	}
-	scan := func(text string) {
-		words := strings.FieldsFunc(text, wordBreak)
+	scan := func(words []string) {
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
 			for i, term := range t.list {
@@ -284,22 +283,24 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 	}
 	count := func(text string) int {
-		text = foldText(text)
-		for i, term := range t.list {
-			if term.literal == "" {
-				continue
-			}
-			// The words of a match answer no other term.
-			text = wordRE.ReplaceAllStringFunc(text, func(word string) string {
-				if word != term.literal {
-					return word
-				}
-				hit(i, word)
-				return hiddenClaim
-			})
-		}
 		for part := range strings.SplitSeq(text, hiddenClaim) {
-			scan(part)
+			part = foldText(part)
+			for i, term := range t.list {
+				if term.literal == "" {
+					continue
+				}
+				// The words of a match answer no other term.
+				part = wordRE.ReplaceAllStringFunc(part, func(word string) string {
+					if word != term.literal {
+						return word
+					}
+					hit(i, word)
+					return "\x00"
+				})
+			}
+			for piece := range strings.SplitSeq(part, "\x00") {
+				scan(strings.FieldsFunc(piece, wordBreak))
+			}
 		}
 		return min(terms, len(matched))
 	}

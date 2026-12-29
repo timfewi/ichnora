@@ -36,6 +36,9 @@ func TestTermHits(t *testing.T) {
 		{"gateway unavailable timeout", "See [unavailable]", "gateway [unavailable]", 0, 1},
 		{"gateway unavailable timeout", "", "gateway unavailable", 0, 2},
 		{"pump_limit", "", "pump [unavailable] limit", 0, 0},
+		{"unavailable", "", "The state is [UNAVAILABLE]", 0, 1},
+		{"unavailable", "", "The state is [Unávailable]", 0, 1},
+		{"in_use in_use_flag flag", "", "in_use flag", 0, 2}, // both are query words
 		{"gateway [unavailable] timeout", "", "gateway unavailable", 0, 1},
 		{"ΦΩΣ", "φως", "", 1, 1},
 		{"hop", "hộp", "", 1, 1},
