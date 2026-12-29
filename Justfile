@@ -12,7 +12,7 @@ default:
 # Check Go, Git, CGo and SQLite with FTS5.
 [group('Development')]
 doctor:
-    @sh scripts/doctor.sh
+    @sh .githooks/checks/doctor.sh
 
 # Build and run the Linux example in a temporary project.
 [group('Development')]
@@ -64,25 +64,25 @@ fmt-check:
 
 # ── Nix ───────────────────────────────────────────────────────────────────────
 
-# Run the fast CI checks with project-check (supports --json).
+# Run the fast CI checks with checkflow (supports --json).
 [group('Nix')]
 check-nix *args:
-    @project-check fast "$@"
+    @checkflow fast "$@"
 
 # Run the full Nix build and test gate.
 [group('Nix')]
 verify *args:
-    @project-check full "$@"
+    @checkflow full "$@"
 
 # Format all supported files with the pinned tools.
 [group('Nix')]
 fmt-all:
-    @python3 scripts/format.py write default
+    @python3 .githooks/checks/format.py write default
 
 # Check all supported files with the pinned tools.
 [group('Nix')]
 fmt-check-all:
-    @python3 scripts/format.py check default
+    @python3 .githooks/checks/format.py check default
 
 # ── Maintenance ───────────────────────────────────────────────────────────────
 

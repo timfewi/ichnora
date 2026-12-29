@@ -29,7 +29,7 @@ func executionVerdict(x *contract.Execution) verdict {
 		}
 	}
 	if x.InputIssue != "" {
-		return assessed(ApUnknown, x.InputIssue, "project-check input coverage is unknown")
+		return assessed(ApUnknown, x.InputIssue, "Checkflow input coverage is unknown")
 	}
 	if len(j.Inputs) == 0 || j.Coverage != "declared_only" {
 		return assessed(ApUnknown, "inputs_missing", "input coverage is unknown")

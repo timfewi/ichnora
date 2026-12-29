@@ -43,7 +43,7 @@ check when restoring synthetic backups in CI. Run the following checks before
 installing. If the restore test fails, use a newer SQLite or the Nix build.
 
 ```sh
-sh scripts/doctor.sh
+sh .githooks/checks/doctor.sh
 CGO_ENABLED=1 go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
 ./ichnora version
 ```

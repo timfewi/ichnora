@@ -365,6 +365,47 @@ func TestExecutionManifest(t *testing.T) {
 
 }
 
+func TestCheckflowConfigPriority(t *testing.T) {
+	e := newEnv(t, nil)
+	bin := filepath.Join(e.root, "checkflow")
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, bin, "#!"+sh+"\nexit 0\n")
+	if err := os.Chmod(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const manifest = `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["parser/"]}]}`
+	previous, priorPath := "", ""
+	for _, tc := range []struct{ name, path string }{
+		{"legacy", ".project-checks.json"},
+		{"standalone", ".checkflow/config.json"},
+		{"hooks", ".husky/checks/config.json"},
+	} {
+		writeFile(t, filepath.Join(e.alpha, tc.path), manifest)
+		if previous != "" {
+			if got := jobs(t, e, previous).Jobs[0]; got.InvalidatedBy != priorPath {
+				t.Fatal(got)
+			}
+		}
+		if r := e.cli(e.alpha, "", "run", tc.name, "--", bin, "fast"); r.Code != 0 {
+			t.Fatal(r)
+		}
+		if got := jobs(t, e, tc.name).Jobs[0]; got.Applicability != "current" {
+			t.Fatal(got)
+		}
+		previous, priorPath = tc.name, tc.path
+	}
+	writeFile(t, filepath.Join(e.alpha, ".husky/checks/config.json"), "invalid")
+	if r := e.cli(e.alpha, "", "run", "broken", "--", bin, "fast"); r.Code != 0 {
+		t.Fatal(r)
+	}
+	if got := jobs(t, e, "broken").Jobs[0]; got.Reason != "manifest_invalid" {
+		t.Fatal(got)
+	}
+}
+
 func TestExecutionRetention(t *testing.T) {
 	e := newEnv(t, nil)
 	e.must(e.alpha, "", "status")
@@ -595,7 +636,7 @@ func TestExecutionWrapperLifetime(t *testing.T) {
 
 func TestExecutionReportEvidence(t *testing.T) {
 	e := newEnv(t, nil)
-	script := filepath.Join(e.root, "project-check")
+	script := filepath.Join(e.root, "checkflow")
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Fatal(err)
@@ -604,9 +645,9 @@ func TestExecutionReportEvidence(t *testing.T) {
 	if err := os.Chmod(script, 0755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(e.alpha, ".project-checks.json")
+	manifest := filepath.Join(e.alpha, ".husky/checks/config.json")
 	writeFile(t, manifest, `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["parser/"]}]}`)
-	e.must(e.alpha, "", "watch", "config", ".project-checks.json")
+	e.must(e.alpha, "", "watch", "config", ".husky/checks/config.json")
 	for _, tc := range []struct{ name, report, state, reason string }{
 		{"pass", `{"version":1,"profile":"fast","status":"passed","checks":[{"name":"unit","status":"passed","returncode":0,"diagnostics":"sensitive"}]}`, "current", "inputs_match"},
 		{"conflict", `{"version":1,"profile":"fast","status":"failed","checks":[{"name":"unit","status":"failed","returncode":1}]}`, "unknown", "report_conflict"},
@@ -637,9 +678,9 @@ func TestExecutionReportEvidence(t *testing.T) {
 	if n, err := report.Write(payload); err != nil || n != len(payload) || report.buf.Len() != reportLimit+1 || report.report("fast").Status != "unavailable" {
 		t.Fatal("report limit", n, err)
 	}
-	for _, args := range [][]string{{"project-check", "--plan", "fast", "--json"}, {"project-check", "watch", "--json"}, {"other", "fast", "--json"}} {
+	for _, args := range [][]string{{"checkflow", "--plan", "fast", "--json"}, {"checkflow", "watch", "--json"}, {"other", "fast", "--json"}} {
 		if profile, structured := projectCheck(args); profile != "" || structured {
-			t.Fatal("unexpected project-check recognition", args)
+			t.Fatal("unexpected Checkflow recognition", args)
 		}
 	}
 }

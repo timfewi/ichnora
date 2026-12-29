@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if ! command -v checkflow >/dev/null 2>&1; then
+  printf '%s\n' 'checkflow is missing from PATH. Enter nix develop . before committing.' >&2
+  exit 127
+fi
+checkflow fast
+
 # A merge keeps the version selected by its parents.
 if git rev-parse --verify -q MERGE_HEAD >/dev/null || ! git rev-parse --verify -q HEAD >/dev/null; then
   exit 0

@@ -49,8 +49,8 @@ absolute path under `tools` in the configuration and restart the service.
 
 For ordinary file, JSON field and Git revision checks the service uses its
 own readers. `ichnora run` executes the command you supply. Install
-`project-check` only if you want to run that command. Its structured output
-and manifest hints are [optional](executions.md#project-check).
+`checkflow` only if you want to run that command. Its structured output
+and manifest hints are [optional](executions.md#checkflow).
 
 ## Optional NixOS module
 

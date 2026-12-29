@@ -50,7 +50,12 @@ func (b *reportBuffer) report(profile string) *contract.CheckReport {
 // The runner accepts flags on either side of the profile. Recognize only
 // one-shot checks. Never change argv or infer outcomes from terminal text.
 func projectCheck(argv []string) (profile string, structured bool) {
-	if len(argv) == 0 || filepath.Base(argv[0]) != "project-check" {
+	if len(argv) == 0 {
+		return "", false
+	}
+	switch filepath.Base(argv[0]) {
+	case "checkflow", "project-check":
+	default:
 		return "", false
 	}
 	for _, arg := range argv[1:] {

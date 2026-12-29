@@ -14,7 +14,7 @@ import (
 func (b *board) automaticInputs() map[watchKey]bool {
 	paths := make(map[watchKey]bool)
 	for _, x := range b.Runs {
-		if x.Job.InvalidatedBy != "" || slices.ContainsFunc(x.Job.Inputs, func(w contract.Watch) bool {
+		if x.Job.InvalidatedBy != "" || b.shadowedConfig(x.Job) != "" || slices.ContainsFunc(x.Job.Inputs, func(w contract.Watch) bool {
 			return b.difference(w) != ""
 		}) {
 			continue
@@ -56,22 +56,64 @@ func (b *board) addProjectInput(j *contract.Job, automatic map[watchKey]bool, pa
 	return ""
 }
 
+// Match Checkflow discovery without reading commands or invoking the runner.
+var checkflowConfigs = []string{".husky/checks/config.json", ".checkflow/config.json", ".project-checks.json"}
+
+// A new higher-priority file changes the effective configuration even if
+// the previously recorded file still exists with the same digest.
+func configPriority(j contract.Job) (string, []string) {
+	if j.Profile != "" {
+		for i, path := range checkflowConfigs {
+			for _, input := range j.Inputs {
+				if input.Kind == "file" && input.Path == path {
+					if input.Automatic {
+						return path, checkflowConfigs[:i]
+					}
+					return input.Name, checkflowConfigs[:i]
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+func (b *board) shadowedConfig(j contract.Job) string {
+	// Stored invalidation must name an input of the original job.
+	original, higher := configPriority(j)
+	for _, path := range higher {
+		if reading, ok := b.readings[watchKey{path, "file"}]; ok && reading.Status != "missing" {
+			return original
+		}
+	}
+	return ""
+}
+
 // input_paths is a relevance hint. Record only a reason code for an unsafe
 // or unavailable declaration. Never persist an unapproved path.
 func (b *board) projectInputs(j *contract.Job) string {
-	const file = ".project-checks.json"
-	data, reading := b.policy.ProjectManifest(b.ctx, b.root)
-	if reading.Status == "too_large" {
-		// The manifest decoder has a lower cap than ordinary file watches.
-		b.sample(file, "file", time.Time{})
-		return "manifest_too_large"
+	for _, file := range checkflowConfigs {
+		data, reading := b.policy.ProjectManifest(b.ctx, b.root, file)
+		if reading.Status == "missing" {
+			b.readings[watchKey{file, "file"}] = reading
+			continue
+		}
+		if reading.Status == "too_large" {
+			// The manifest decoder has a lower cap than ordinary file watches.
+			b.sample(file, "file", time.Time{})
+			return "manifest_too_large"
+		}
+		// The declarations and digest come from the same pinned read, including
+		// when the manifest is also an explicit input.
+		b.readings[watchKey{file, "file"}] = reading
+		if reading.Status != "ok" {
+			return "manifest_" + reading.Status
+		}
+		return b.declaredInputs(j, file, data)
 	}
-	// The declarations and digest come from the same pinned read, including
-	// when the manifest is also an explicit input.
-	b.readings[watchKey{file, "file"}] = reading
-	if reading.Status != "ok" {
-		return "manifest_" + reading.Status
-	}
+	return "manifest_missing"
+}
+
+func (b *board) declaredInputs(j *contract.Job, file string, data []byte) string {
 	var manifest struct {
 		Version int
 		Checks  []struct {

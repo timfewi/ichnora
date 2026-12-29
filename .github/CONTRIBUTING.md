@@ -20,7 +20,7 @@ Use `just lint` to skip tests or `just test -run TestReleaseVersion` to
 select tests. For live progress and package summaries, use
 `just test-report` with Python 3.
 
-Without Just, run `sh scripts/doctor.sh` and the [Go commands](../README.md#development).
+Without Just, run `sh .githooks/checks/doctor.sh` and the [Go commands](../README.md#development).
 The doctor checks the linked SQLite library, including FTS5 and restoration
 of synthetic backups for each known schema version. For a guided example,
 use `just demo` or `bash docs/examples/decision-demo.sh --build`.
@@ -35,11 +35,15 @@ Run `just fmt-all` to format all supported files or `just fmt-check-all`
 to check them without writing. Run `just check-nix` for the fast CI checks
 including repository formatting, Go vet and tests, statix, deadnix and
 offline flake evaluation. Pass `--json` to `just check-nix` for structured
-project-check output. Use `just verify` for the full Nix build and test gate.
+checkflow output. Use `just verify` for the full Nix build and test gate.
 
-## Automatic version bumps
+## Git hooks and automatic version bumps
 
 Enable the hooks once per clone with `git config core.hooksPath .githooks`.
+Commit inside `nix develop .` so the pre-commit hook can run `checkflow fast`
+on the working tree using [`.checkflow/config.json`](../.checkflow/config.json).
+If a check fails, the commit stops before the version changes.
+
 The Python 3 pre-commit hook raises both the package and CLI patch version
 for a normal staged commit. For new behavior, run
 `ICHNORA_BUMP=minor git commit`. A minor bump resets the patch to zero.

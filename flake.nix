@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/aa994752b26810444f71141fd14eb427c0748824";
     project-check = {
-      url = "github:timfewi/project-check/c1fd5593d78961636e5dca0bf18e02a37cc19b38";
+      url = "github:timfewi/checkflow/6e3dc1267add84fc07ee2d56d086beca8d228ad6";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.26.2";
+      version = "0.27.0";
     in
     {
       packages = forAllSystems (
@@ -92,7 +92,7 @@
           default = pkgs.mkShell {
             inherit env;
             packages = goPackages ++ [
-              inputs.project-check.packages.${system}.project-check
+              inputs.project-check.packages.${system}.checkflow
               pkgs.bashInteractive
               pkgs.coreutils
               pkgs.deadnix
