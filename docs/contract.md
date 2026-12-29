@@ -211,12 +211,13 @@ Working claims require observed or inferred status, current or durable
 applicability and no active conflict. Conflicts, leads and source turns may also appear in the
 default view. Check status and applicability independently.
 
-`author` names the client that wrote a claim, task or checkpoint. The MCP bridge
-sends the client name and version from the MCP handshake and the CLI sends
-`cli`. Set `ICHNORA_AUTHOR` to replace either. `evidence` returns `author` and
-`read` lists it under `provenance` or beside `origin` for checkpoints. The
-label is self-reported. Use it to trace a record, never to trust or authorize
-one. Search omits it to save space, and records from before 0.30.0 have none.
+`author` names the client that wrote a claim or checkpoint. A new task starts
+with a checkpoint. The MCP bridge sends the client name and version from the MCP
+handshake and the CLI sends `cli`. Set `ICHNORA_AUTHOR` to replace either.
+`evidence` returns `author` and `read` lists it under `provenance` for claims
+or beside `origin` for checkpoints. The label is self-reported. Use it to
+trace a record, never to trust or authorize one. Search omits it to save
+space, and records from before 0.30.0 have none.
 
 Support references (`support[]`) use `ref` for `event`, `turn`, `claim`,
 `checkpoint` and `attempt`. Caller assertions (`check` and `external`) may
