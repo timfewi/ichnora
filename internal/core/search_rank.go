@@ -52,7 +52,7 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	base := req
 	base.Files = nil
 	rank := rankEvaluatedClaim(cl, base, terms, s, visible, v, conflicts, len(roots), now)
-	if reference := contextReferenceMatch(req, visible); reference > 0 {
+	if reference := contextReferenceMatch(req, terms, visible); reference > 0 {
 		rank.score += reference
 		rank.match, rank.item.WeakMatch = matchFull, false
 	}

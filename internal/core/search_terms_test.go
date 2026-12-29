@@ -40,6 +40,8 @@ func TestTermHits(t *testing.T) {
 		{"ΦΩΣ", "φως", "", 1, 1},
 		{"hop", "hộp", "", 1, 1},
 		{"hộp", "ho\u0323\u0302p", "", 1, 1},
+		{"to_be", "To be or not to be", "", 0, 0},
+		{"to_be", "", "Set TO_BE first", 0, 1},
 		{"Widget42", "", "Widget and Widget4", 0, 0},
 		{"Widget", "", "Widget42", 0, 0},
 		{"Widget42", "", "both widget42s", 0, 1},

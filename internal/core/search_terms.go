@@ -121,6 +121,9 @@ func sameStem(a, b string) bool {
 type searchTerm struct {
 	word  string
 	parts []string
+	// literal is set for an identifier such as "to_be". Its parts are common
+	// words, so a claim must spell it the same way.
+	literal string
 }
 
 type searchTerms struct {
@@ -184,7 +187,11 @@ func parseTerms(query string) searchTerms {
 		}
 		if key := strings.Join(parts, "_"); !seen[key] {
 			seen[key] = true
-			t.list = append(t.list, searchTerm{word, parts})
+			term := searchTerm{word: word, parts: parts}
+			if len(parts) > 1 && !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
+				term.literal = foldText(word)
+			}
+			t.list = append(t.list, term)
 		}
 	}
 	// One shared word is a coincidence in a longer prompt.
@@ -193,6 +200,14 @@ func parseTerms(query string) searchTerms {
 		t.need = 2
 	}
 	return t
+}
+
+// include reports whether the query kept this word as a term.
+func (t searchTerms) include(word string) bool {
+	other := parseTerms(word)
+	return len(other.list) == 1 && slices.ContainsFunc(t.list, func(term searchTerm) bool {
+		return slices.Equal(term.parts, other.list[0].parts)
+	})
 }
 
 // match quotes every form so user input cannot inject FTS5 syntax. It admits
@@ -239,11 +254,13 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		matched[word] = true
 	}
 	scan := func(text string) {
-		words := strings.FieldsFunc(foldText(text), wordBreak)
+		folded := foldText(text)
+		words := strings.FieldsFunc(folded, wordBreak)
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
 			for i, term := range t.list {
-				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) {
+				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) &&
+					strings.Contains(folded, term.literal) {
 					size, longest = n, i
 				}
 			}

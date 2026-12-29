@@ -146,6 +146,10 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview(strings.Repeat("the ", 32) + "Key socket timeout"); !slices.Equal(got, []string{symbol, socket}) {
 		t.Errorf("a claim about a named symbol must stay: %v", got)
 	}
+	// A word beyond the term limit names no symbol either.
+	if got := preview("socket timeout " + strings.Join(filler[:30], " ") + " Key"); slices.Contains(got, symbol) || !slices.Contains(got, socket) {
+		t.Errorf("a word beyond the limit must have no effect: %v", got)
+	}
 	if got := preview("[unavailable] gateway retry disks"); !slices.Equal(got, []string{one}) {
 		t.Errorf("unexpected claims for a query with a placeholder: %v", got)
 	}
