@@ -359,7 +359,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	supportMemo := map[string][]string{}
 	rankNow := ev.at
 	var checkpointIDs []string
-	candidates := terms
+	candidates, main := terms, terms
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
 		// The whole objective ranks the claims that its shorter query selects.
@@ -393,7 +393,13 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
 				all = append(all, r)
 			} else if r.hits > 0 && !r.item.WeakMatch && cl.Project == s.ProjectID && needsReview(cl.Status, r.item.Applicability) {
-				res.Omitted.Stale++
+				// A selected task also ranks claims that only share words with the objective.
+				if err := visibleFields(ctx, snapshot, s, &cl.Title, &cl.Body, &cl.Rationale); err != nil {
+					return err
+				}
+				if _, hits := main.hits(cl.Title, cl.Body, cl.Rationale); hits > 0 {
+					res.Omitted.Stale++
+				}
 			}
 		}
 		return nil

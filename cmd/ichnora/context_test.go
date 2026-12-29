@@ -239,6 +239,15 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 			t.Fatalf("%v: only the claim with the deleted file needs review, got %+v", args, got)
 		}
 	}
+	// The identifier selects claims. The other words of an objective only rank them.
+	for objective, want := range map[string]int{"update Qwen4 harbor crane limit": 0, "update harbor crane limit": 1} {
+		for _, args := range [][]string{nil, {"--task", task.Task.ID}} {
+			var got contract.ContextResult
+			if e.must(e.alpha, "", append([]string{"context", "--objective", objective}, args...)...).into(t, &got); got.Stale != want {
+				t.Fatalf("%q %v: want %d stale claims, got %+v", objective, args, want, got)
+			}
+		}
+	}
 	var followed contract.ContextResult
 	if e.must(e.alpha, "", "context", "submarine", "--question", "What is the harbor crane limit?").into(t, &followed); followed.Stale != 0 {
 		t.Fatalf("a follow-up lookup must not add to the count, got %+v", followed)
