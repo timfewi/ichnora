@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -122,9 +123,12 @@ type searchTerm struct {
 	word  string
 	parts []string
 	// literal is set for an identifier such as "to_be". Its parts are common
-	// words, so a claim must spell it the same way.
+	// words, so a claim must contain the same identifier as a whole.
 	literal string
 }
+
+// key is the same for spellings that find the same claims.
+func (t searchTerm) key() string { return cmp.Or(t.literal, strings.Join(t.parts, "_")) }
 
 type searchTerms struct {
 	list []searchTerm
@@ -185,12 +189,12 @@ func parseTerms(query string) searchTerms {
 			}
 			parts[0] = stem(parts[0])
 		}
-		if key := strings.Join(parts, "_"); !seen[key] {
+		term := searchTerm{word: word, parts: parts}
+		if len(parts) > 1 && !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
+			term.literal = foldText(word)
+		}
+		if key := term.key(); !seen[key] {
 			seen[key] = true
-			term := searchTerm{word: word, parts: parts}
-			if len(parts) > 1 && !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
-				term.literal = foldText(word)
-			}
 			t.list = append(t.list, term)
 		}
 	}
@@ -206,7 +210,7 @@ func parseTerms(query string) searchTerms {
 func (t searchTerms) include(word string) bool {
 	other := parseTerms(word)
 	return len(other.list) == 1 && slices.ContainsFunc(t.list, func(term searchTerm) bool {
-		return slices.Equal(term.parts, other.list[0].parts)
+		return term.key() == other.list[0].key()
 	})
 }
 
@@ -255,12 +259,16 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 	}
 	scan := func(text string) {
 		folded := foldText(text)
+		for i, term := range t.list {
+			if term.literal != "" && slices.Contains(wordRE.FindAllString(folded, -1), term.literal) {
+				hit(i, term.literal)
+			}
+		}
 		words := strings.FieldsFunc(folded, wordBreak)
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
 			for i, term := range t.list {
-				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) &&
-					strings.Contains(folded, term.literal) {
+				if n := len(term.parts); n > size && n <= len(words) && term.literal == "" && slices.Equal(words[:n], term.parts) {
 					size, longest = n, i
 				}
 			}
