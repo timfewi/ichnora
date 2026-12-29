@@ -8,8 +8,7 @@
 /devenv.lock
 devenv.local.nix
 devenv.local.yaml
-/.tabula/state.json
-/.tabula/index.html
+/.tabula/
 result
 result-*
 __pycache__/

@@ -1,6 +1,6 @@
 # Working on Ichnora
 
-Read the [source map](.tabula/ENTRY.md) before editing. Follow the relevant
+Read `.tabula/ENTRY.md` before editing if present. Follow the relevant
 [architecture](docs/architecture.md), [contract](docs/contract.md) or
 [operations](docs/operations.md) sections. Keep local reports out of the repo.
 
@@ -33,7 +33,6 @@ Read the [source map](.tabula/ENTRY.md) before editing. Follow the relevant
 - Run `just fmt` and `just check` when authorized. Nix adds `just fmt-all`
   and `just check-nix`. Run `just verify` only with authorization. Live tool
   checks alone cannot establish full harness coverage.
-- With Tabula installed, run `tabula check .` after card or source edits.
+- With Tabula installed and a local guide present, run `tabula check .` after card or source edits.
   Review affected sections before `tabula update .`, then check again.
-  Review all cards before a first baseline. Commit only source cards and
-  configuration. Leave generated receipts and HTML local.
+  Review all cards before a first baseline. Keep `.tabula/` local.
