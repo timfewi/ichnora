@@ -146,4 +146,12 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview(strings.Repeat("the ", 32) + "Key socket timeout"); !slices.Equal(got, []string{symbol, socket}) {
 		t.Errorf("a claim about a named symbol must stay: %v", got)
 	}
+	if got := preview("[unavailable] gateway retry disks"); !slices.Equal(got, []string{one}) {
+		t.Errorf("unexpected claims for a query with a placeholder: %v", got)
+	}
+	exact := capture("Handler", "It calls FooBar", note)
+	capture("Deployment fix", "It fixes the deployment", note)
+	if got := preview("--objective", "fix foobar FooBar deployment"); !slices.Equal(got, []string{exact}) {
+		t.Errorf("a plain spelling must not hide the identifier: %v", got)
+	}
 }

@@ -104,14 +104,15 @@ func stem(word string) string {
 }
 
 // A stem of at least prefixStem bytes also matches a derived form that is up to
-// maxSuffix bytes longer, such as a noun.
+// maxSuffix bytes longer, such as a noun. A number is never such an ending.
 const prefixStem, maxSuffix = 5, 5
 
 func sameStem(a, b string) bool {
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	return a == b || len(a) >= prefixStem && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a)
+	return a == b || len(a) >= prefixStem && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a) &&
+		!strings.ContainsFunc(b[len(a):], unicode.IsNumber)
 }
 
 // searchTerm is one query word. An ordinary word has its stem as the only

@@ -77,11 +77,15 @@ func objectiveQuery(goal string) (query string, ranking searchTerms) {
 			common = word
 			continue
 		}
+		identifier := objectiveIdentifier.MatchString(word)
+		if identifier {
+			key = "#" + key // an earlier plain spelling must not hide it
+		}
 		if len(parts) == 0 || seen[key] {
 			continue
 		}
 		seen[key] = true
-		if objectiveIdentifier.MatchString(word) {
+		if identifier {
 			identifiers = append(identifiers, word)
 		} else {
 			words = append(words, word)
