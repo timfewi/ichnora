@@ -10,8 +10,8 @@ import (
 
 const maxTerms = 32
 
-// wordRE finds words and identifiers with at least one character that the
-// tokenizer indexes.
+// wordRE finds words and identifiers. Marks and underscores alone, such as the
+// variation selector of an emoji, are not indexed.
 var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
@@ -39,11 +39,17 @@ func wordSet(text string) map[string]bool {
 	return set
 }
 
-// latinBase mirrors the diacritic folding of the FTS5 tokenizer.
-var latinBase = func() map[rune]rune {
+// baseLetter mirrors the FTS5 tokenizer, which removes Latin diacritics and
+// joins letter variants, see TestFoldingMatchesIndex.
+var baseLetter = func() map[rune]rune {
 	base := make(map[rune]rune)
-	for _, group := range strings.Fields(`aàáâãäåāăą cçćĉċč dď eèéêëēĕėęě gĝğġģ hĥ iìíîïĩīĭį jĵ kķ lĺļľ nñńņň
-		oòóôõöōŏő rŕŗř sśŝşš tţť uùúûüũūŭůűų wŵ yýÿŷ zźżž`) {
+	for _, group := range strings.Fields(`aàáâãäåāăąǎǟǻȁȃȧḁạảấầẩẫậắằẳẵặ bḃḅḇ
+		cçćĉċčḉ dďḋḍḏḑḓ eèéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ fḟ gĝğġģǧǵḡ hĥȟḣḥḧḩḫẖ
+		iìíîïĩīĭįǐȉȋḭḯỉị jĵǰ kķǩḱḳḵ lĺļľḷḹḻḽ mḿṁṃ nñńņňǹṅṇṉṋ
+		oòóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ pṕṗ rŕŗřȑȓṙṛṝṟ sśŝşšſșṡṣṥṧṩẛſ
+		tţťțṫṭṯṱẗ uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự vṽṿ wŵẁẃẅẇẉẘ xẋẍ
+		yýÿŷȳẏẙỳỵỷỹ zźżžẑẓẕ
+		βϐ εϵ θϑ ιι κϰ μµ πϖ ρϱ σς φϕ`) {
 		letters := []rune(group)
 		for _, letter := range letters[1:] {
 			base[letter] = letters[0]
@@ -67,7 +73,7 @@ func foldText(text string) string {
 		if unicode.Is(diacritics, r) {
 			return -1
 		}
-		if base, found := latinBase[r]; found {
+		if base, found := baseLetter[r]; found {
 			return base
 		}
 		return r
@@ -119,6 +125,8 @@ type searchTerm struct {
 type searchTerms struct {
 	list []searchTerm
 	need int
+	// common reports a common word, which is left out of the list.
+	common bool
 }
 
 type matchLevel int
@@ -141,12 +149,20 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 
 // coverage scores the share of the terms that a claim contains.
 func (t searchTerms) coverage(cl claimRow) float64 {
-	_, hits := t.hits(cl.Title, cl.Body+" "+cl.Rationale)
+	_, hits := t.hits(cl.Title, cl.Body, cl.Rationale)
 	return 4 * float64(hits) / float64(max(len(t.list), 1))
 }
 
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
+
+// wordParts returns nothing for a word that cannot be searched.
+func wordParts(word string) []string {
+	if utf8.RuneCountInString(word) > 64 {
+		return nil
+	}
+	return strings.FieldsFunc(foldText(word), wordBreak)
+}
 
 func parseTerms(query string) searchTerms {
 	var t searchTerms
@@ -155,9 +171,13 @@ func parseTerms(query string) searchTerms {
 		if len(t.list) == maxTerms {
 			break
 		}
-		parts := strings.FieldsFunc(foldText(word), wordBreak)
+		parts := wordParts(word)
+		if len(parts) == 0 {
+			continue
+		}
 		if len(parts) == 1 {
 			if commonWords[parts[0]] {
+				t.common = true
 				continue
 			}
 			parts[0] = stem(parts[0])
@@ -201,12 +221,14 @@ func (t searchTerms) match() string {
 // characters.
 func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co) }
 
-// hits counts the matched terms in the title and in both texts together. It
+// hits counts the matched terms in the title and in all texts together. It
 // returns no more than the number of distinct words that matched, so a single
 // word never answers two terms. For the limit of two terms in need, this is
-// exact in any order of words. An identifier in the query matches as a whole and
-// counts once. Separate query words also match the parts of an identifier.
-func (t searchTerms) hits(title, text string) (inTitle, total int) {
+// exact in any order of words. An identifier in the query matches as a whole
+// within one text, the longest first. If a query names identifiers that overlap,
+// this can count too few terms but never too many. Separate query words also
+// match the parts of an identifier.
+func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 	var found [maxTerms]bool
 	terms, matched := 0, make(map[string]bool)
 	hit := func(i int, word string) {
@@ -216,7 +238,7 @@ func (t searchTerms) hits(title, text string) (inTitle, total int) {
 		}
 		matched[word] = true
 	}
-	count := func(text string) int {
+	scan := func(text string) {
 		words := strings.FieldsFunc(foldText(text), wordBreak)
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
@@ -241,7 +263,17 @@ func (t searchTerms) hits(title, text string) (inTitle, total int) {
 			}
 			words = words[size:]
 		}
+	}
+	count := func(text string) int {
+		for part := range strings.SplitSeq(text, hiddenClaim) {
+			scan(part)
+		}
 		return min(terms, len(matched))
 	}
-	return count(title), count(text)
+	inTitle = count(title)
+	total = inTitle
+	for _, text := range texts {
+		total = count(text)
+	}
+	return inTitle, total
 }

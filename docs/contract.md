@@ -167,6 +167,7 @@ the remaining grant.
   text, `clm_` followed by 24 lowercase hexadecimal digits is reserved for
   claim IDs. Only currently visible IDs appear verbatim or count as search
   matches. Unknown, revoked and deleted IDs appear as `[unavailable]`.
+  This text is reserved as well and never counts as a match, whoever wrote it.
   Use `clm_example` for a literal placeholder.
 
 ### Budgets and cursors

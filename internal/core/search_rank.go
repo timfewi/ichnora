@@ -91,7 +91,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 		item.Provenance.SourceWorktree = cl.Worktree
 	}
 	score := 0.0
-	titleHits, hits := terms.hits(cl.Title, cl.Body+" "+cl.Rationale)
+	titleHits, hits := terms.hits(cl.Title, cl.Body, cl.Rationale)
 	match := terms.level(hits, titleHits)
 	item.WeakMatch = weakMatch(hits, titleHits)
 	if req.TaskID != "" && cl.Task == req.TaskID {

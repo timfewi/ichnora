@@ -50,7 +50,7 @@ func TestCandidateExaminationLimitFailsExplicitlyAfterSQLFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	visited := 0
-	err = walkClaims(ctx, st.Read(), Scope{ProjectID: "p"}, contract.SearchRequest{}, "", "", "", func(claimRow) error {
+	err = walkClaims(ctx, st.Read(), Scope{ProjectID: "p"}, contract.SearchRequest{}, searchTerms{}, "", "", func(claimRow) error {
 		visited++
 		return nil
 	})
@@ -58,7 +58,7 @@ func TestCandidateExaminationLimitFailsExplicitlyAfterSQLFilters(t *testing.T) {
 		t.Fatalf("broad search did not fail explicitly at its examination bound: visited=%d err=%v", visited, err)
 	}
 	visited = 0
-	err = walkClaims(ctx, st.Read(), Scope{ProjectID: "p"}, contract.SearchRequest{Kinds: []string{"decision"}}, "", "", "", func(cl claimRow) error {
+	err = walkClaims(ctx, st.Read(), Scope{ProjectID: "p"}, contract.SearchRequest{Kinds: []string{"decision"}}, searchTerms{}, "", "", func(cl claimRow) error {
 		visited++
 		if cl.ID != "selected-decision" {
 			t.Fatalf("kind filter selected %s", cl.ID)
@@ -67,6 +67,42 @@ func TestCandidateExaminationLimitFailsExplicitlyAfterSQLFilters(t *testing.T) {
 	})
 	if err != nil || visited != 1 {
 		t.Fatalf("SQL filter did not narrow before examination limit: visited=%d err=%v", visited, err)
+	}
+}
+
+// The index offers every word with the same beginning. Only real matches may
+// use up the limit.
+func TestLongerWordsDoNotExhaustTheLimit(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "synthetic.db"), store.Options{Readers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, created_at) VALUES ('p', 'synthetic', '');
+			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
+			WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
+			SELECT 'turn-' || i, 's', 'p', '', '', iif(i < 10000, 'theme', 'them'), '' FROM n;
+			WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
+			SELECT 'claim-' || i, 'p', 'note', iif(i < 10000, 'theme', 'them'), '', 'observed', 'observed', '{}', i, '' FROM n`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, terms := Scope{ProjectID: "p"}, parseTerms("theme")
+	turns, err := turnCandidates(ctx, st.Read(), s, contract.SearchRequest{}, terms, "", "")
+	if err != nil || len(turns) != maxSearchCandidates {
+		t.Fatalf("%d turns: %v", len(turns), err)
+	}
+	claims := 0
+	if err := walkClaims(ctx, st.Read(), s, contract.SearchRequest{}, terms, "", "", func(claimRow) error {
+		claims++
+		return nil
+	}); err != nil || claims != maxSearchCandidates {
+		t.Fatalf("%d claims: %v", claims, err)
 	}
 }
 

@@ -13,6 +13,9 @@ import (
 // user-supplied rationale. Protect these indirect references like links.
 var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 
+// hiddenClaim replaces an ID that the reader may not see. It never matches a query.
+const hiddenClaim = "[unavailable]"
+
 // Use the same rule for output and FTS matches. Erasure can remove every
 // other trace of a claim, so only a current grant or ownership permits display.
 // Keep the visibility cache local to this field and its read snapshot.
@@ -84,7 +87,7 @@ func visibleText(ctx context.Context, q querier, s Scope, text string) (string, 
 	start := 0
 	for _, span := range hidden {
 		out.WriteString(text[start:span[0]])
-		out.WriteString("[unavailable]")
+		out.WriteString(hiddenClaim)
 		start = span[1]
 	}
 	out.WriteString(text[start:])
