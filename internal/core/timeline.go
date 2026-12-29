@@ -115,22 +115,17 @@ func (c *Core) Timeline(ctx context.Context, caller Caller, req contract.Timelin
 }
 
 func taskHistory(ctx context.Context, q querier, s Scope, id string) ([]contract.TimelineEntry, error) {
-	rows, err := q.QueryContext(ctx, `SELECT revision,at,action,prior,status,reason,related,seq,position FROM (
+	var out []contract.TimelineEntry
+	for row := range eachRow(ctx, q, `SELECT revision,at,action,prior,status,reason,related,seq,position FROM (
   SELECT k.revision,k.created_at at,'checkpoint' action,'' prior,'' status,'' reason,k.id related,coalesce(j.seq,0) seq,coalesce(j.position,0) position
   FROM checkpoints k JOIN tasks t ON k.task_id=t.id LEFT JOIN task_changes j ON j.task_id=t.id AND j.revision=k.revision
   WHERE k.task_id=? AND t.project_id=? AND k.accepted=1
   UNION ALL
   SELECT x.revision,x.at,'transition',x.from_state,x.to_state,x.reason,'',coalesce(j.seq,0),coalesce(j.position,0)
   FROM transitions x JOIN tasks t ON x.task_id=t.id LEFT JOIN task_changes j ON j.task_id=t.id AND j.revision=x.revision
-  WHERE x.task_id=? AND t.project_id=?) ORDER BY revision LIMIT ?`, id, s.ProjectID, id, s.ProjectID, maxSearchCandidates+1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []contract.TimelineEntry
-	for rows.Next() {
+  WHERE x.task_id=? AND t.project_id=?) ORDER BY revision LIMIT ?`, id, s.ProjectID, id, s.ProjectID, maxSearchCandidates+1) {
 		e := contract.TimelineEntry{ID: id}
-		if err := rows.Scan(&e.Revision, &e.RecordedAt, &e.Action, &e.Previous, &e.Status, &e.Reason, &e.RelatedID, &e.Sequence, &e.Position); err != nil {
+		if err := row.Scan(&e.Revision, &e.RecordedAt, &e.Action, &e.Previous, &e.Status, &e.Reason, &e.RelatedID, &e.Sequence, &e.Position); err != nil {
 			return nil, err
 		}
 		if e.Revision == 1 && e.Action == "checkpoint" {
@@ -140,7 +135,7 @@ func taskHistory(ctx context.Context, q querier, s Scope, id string) ([]contract
 		e.Incomplete = e.Sequence == 0
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func decisionHistory(ctx context.Context, q querier, s Scope, id string, r *contract.TimelineResult) ([]contract.TimelineEntry, error) {
@@ -171,7 +166,8 @@ func decisionHistory(ctx context.Context, q querier, s Scope, id string, r *cont
 		return []contract.TimelineEntry{{ID: id, Action: "shared_projection", Status: cl.Status, Incomplete: true,
 			Decision: &contract.DecisionDetail{Title: cl.Title, Body: cl.Body, CreatedAt: cl.Created, ExpiresAt: cl.Expires, ValidFrom: cl.ValidFrom, ReviewDueAt: cl.ReviewDueAt}}}, nil
 	}
-	rows, err := q.QueryContext(ctx, `WITH RECURSIVE family(id) AS (
+	var out []contract.TimelineEntry
+	for row := range eachRow(ctx, q, `WITH RECURSIVE family(id) AS (
    SELECT ? WHERE ?='' OR EXISTS (SELECT 1 FROM claim_changes WHERE claim_id=? AND recorded_at<=?)
    UNION SELECT c.id
      FROM family f JOIN links l ON (l.from_id=f.id OR l.to_id=f.id) AND l.relation='supersedes'
@@ -182,16 +178,10 @@ func decisionHistory(ctx context.Context, q querier, s Scope, id string, r *cont
     coalesce(j.related_id,''),j.incomplete,
     EXISTS (SELECT 1 FROM family member JOIN claim_changes gap ON gap.claim_id=member.id WHERE gap.incomplete)
    FROM claim_changes j JOIN family f ON j.claim_id=f.id WHERE j.project_id=? AND (?='' OR j.recorded_at<=?)
-   ORDER BY j.seq,j.position LIMIT ?`, id, r.KnownAt, id, r.KnownAt, s.ProjectID, r.KnownAt, r.KnownAt, maxSearchCandidates+1, s.ProjectID, r.KnownAt, r.KnownAt, maxSearchCandidates+1)
-	if err != nil {
-		return nil, err
-	}
-	var out []contract.TimelineEntry
-	for rows.Next() {
+   ORDER BY j.seq,j.position LIMIT ?`, id, r.KnownAt, id, r.KnownAt, s.ProjectID, r.KnownAt, r.KnownAt, maxSearchCandidates+1, s.ProjectID, r.KnownAt, r.KnownAt, maxSearchCandidates+1) {
 		var e contract.TimelineEntry
 		var gap bool
-		if err := rows.Scan(&e.ID, &e.Revision, &e.Sequence, &e.Position, &e.RecordedAt, &e.Action, &e.Previous, &e.Status, &e.Reason, &e.RelatedID, &e.Incomplete, &gap); err != nil {
-			rows.Close()
+		if err := row.Scan(&e.ID, &e.Revision, &e.Sequence, &e.Position, &e.RecordedAt, &e.Action, &e.Previous, &e.Status, &e.Reason, &e.RelatedID, &e.Incomplete, &gap); err != nil {
 			return nil, err
 		}
 		// Erasure removes links even from views predating the pruning entry.
@@ -200,11 +190,6 @@ func decisionHistory(ctx context.Context, q querier, s Scope, id string, r *cont
 		}
 		out = append(out, e)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
 	for i := range out {
 		e := &out[i]
 		if e.RelatedID != "" {
@@ -256,28 +241,23 @@ func decisionDetail(ctx context.Context, q querier, s Scope, id, known string) (
 			}
 		}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT l.relation,l.from_id=?,c.id FROM links l
+	n := 0
+	for row := range eachRow(ctx, q, `SELECT l.relation,l.from_id=?,c.id FROM links l
    JOIN claims c ON c.id=CASE WHEN l.from_id=? THEN l.to_id ELSE l.from_id END
    WHERE (l.from_id=? OR l.to_id=?) AND `+visibleClaimSQL+`
    AND (l.relation!='derived_from' OR l.from_id=?)
    AND (?='' OR CASE WHEN c.project_id=? THEN EXISTS
        (SELECT 1 FROM claim_changes j WHERE j.claim_id=c.id AND j.recorded_at<=?) ELSE c.created_at<=? END)
-   ORDER BY l.relation,c.id LIMIT 101`, id, id, id, id, s.ProjectID, s.ProjectID, id, known, s.ProjectID, known, known)
-	if err != nil {
-		return nil, err
-	}
-	n := 0
-	for rows.Next() {
+   ORDER BY l.relation,c.id LIMIT 101`, id, id, id, id, s.ProjectID, s.ProjectID, id, known, s.ProjectID, known, known) {
 		var relation, other string
 		var outgoing bool
-		if err := rows.Scan(&relation, &outgoing, &other); err != nil {
-			rows.Close()
+		if err := row.Scan(&relation, &outgoing, &other); err != nil {
 			return nil, err
 		}
 		n++
 		if n > 100 {
 			d.LinksTruncated = true
-			break
+			continue // read to the end, so a late error still surfaces
 		}
 		switch {
 		case relation == "contradicts":
@@ -290,11 +270,6 @@ func decisionDetail(ctx context.Context, q querier, s Scope, id, known string) (
 			d.Replacements = append(d.Replacements, other)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
 	refs, err := loadRefs(ctx, q, id)
 	if err != nil {
 		return nil, err

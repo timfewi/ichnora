@@ -89,21 +89,16 @@ func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][
 }
 
 func markVisibleClaims(ctx context.Context, q querier, s Scope, ids []string, visible map[string]bool) error {
-	rows, err := q.QueryContext(ctx, `SELECT c.id FROM claims c
+	for row := range eachRow(ctx, q, `SELECT c.id FROM claims c
 		WHERE c.id IN (SELECT value FROM json_each(?)) AND `+visibleClaimSQL,
-		mustJSON(ids), s.ProjectID, s.ProjectID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+		mustJSON(ids), s.ProjectID, s.ProjectID) {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		if err := row.Scan(&id); err != nil {
 			return err
 		}
 		visible[id] = true
 	}
-	return rows.Err()
+	return nil
 }
 
 func visibleText(ctx context.Context, q querier, s Scope, text string) (string, error) {

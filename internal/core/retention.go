@@ -54,23 +54,13 @@ func (c *Core) retentionToken(ctx context.Context, q querier, req contract.Admin
 	impacted := append(append([]string{}, sel.related...), dependants...)
 	generations := map[string]int64{sel.owner: 0}
 	if len(impacted) > 0 {
-		rows, err := q.QueryContext(ctx, `SELECT DISTINCT project_id FROM claims WHERE id IN (SELECT value FROM json_each(?))`, mustJSON(impacted))
-		if err != nil {
-			return "", err
-		}
-		for rows.Next() {
+		for row := range eachRow(ctx, q, `SELECT DISTINCT project_id FROM claims WHERE id IN (SELECT value FROM json_each(?))`, mustJSON(impacted)) {
 			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
+			if err := row.Scan(&id); err != nil {
 				return "", err
 			}
 			generations[id] = 0
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return "", err
-		}
-		rows.Close()
 	}
 	for id := range generations {
 		generations[id], err = store.ProjectGeneration(ctx, q, id)
@@ -84,20 +74,7 @@ func (c *Core) retentionToken(ctx context.Context, q querier, req contract.Admin
 func (c *Core) selectFor(ctx context.Context, q querier, selector, target string) (selection, error) {
 	var sel selection
 	collect := func(query string, args ...any) ([]string, error) {
-		rows, err := q.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var out []string
-		for rows.Next() {
-			var v string
-			if err := rows.Scan(&v); err != nil {
-				return nil, err
-			}
-			out = append(out, v)
-		}
-		return out, rows.Err()
+		return texts(ctx, q, query, args...)
 	}
 	var err error
 	switch selector {
@@ -255,46 +232,22 @@ func (c *Core) countSelection(ctx context.Context, q querier, sel selection) (ma
 			}
 			counts[name] = n
 		}
-		rows, err := q.QueryContext(ctx, `SELECT DISTINCT r.claim_id FROM refs r WHERE (r.kind = 'event' AND r.ref IN
+		ids, err := texts(ctx, q, `SELECT DISTINCT r.claim_id FROM refs r WHERE (r.kind = 'event' AND r.ref IN
 			(SELECT id FROM events WHERE session_id IN (`+inList(len(args))+`))) OR (r.kind = 'turn' AND r.ref IN
 			(SELECT id FROM turns WHERE session_id IN (`+inList(len(args))+`)))`, append(args, args...)...)
 		if err != nil {
 			return nil, nil, err
 		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, nil, err
-			}
-			dependants = append(dependants, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		rows.Close()
+		dependants = append(dependants, ids...)
 	}
 	if len(sel.claims) > 0 {
-		rows, err := q.QueryContext(ctx, `WITH removed(id) AS (SELECT value FROM json_each(?))
+		ids, err := texts(ctx, q, `WITH removed(id) AS (SELECT value FROM json_each(?))
             SELECT DISTINCT child.id FROM refs r JOIN claims source ON source.id=r.ref JOIN claims child ON child.id=r.claim_id
             WHERE r.kind='claim' AND r.ref IN removed AND child.id NOT IN removed AND `+visiblePremiseSQL, mustJSON(sel.claims))
 		if err != nil {
 			return nil, nil, err
 		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, nil, err
-			}
-			dependants = append(dependants, id)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, nil, err
-		}
-		rows.Close()
+		dependants = append(dependants, ids...)
 	}
 	sort.Strings(dependants)
 	return counts, dependants, nil

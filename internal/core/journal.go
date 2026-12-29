@@ -128,20 +128,7 @@ func (j *journal) conflictChange(id, from, to string) error {
 }
 
 func (j *journal) ids(query string, args ...any) ([]string, error) {
-	rows, err := j.tx.QueryContext(j.ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return texts(j.ctx, j.tx, query, args...)
 }
 
 // Resolve sources before dependants, including converging derivations.
@@ -358,20 +345,15 @@ func (j *journal) visibilityChange(change func() error) error {
 type grant struct{ claim, project string }
 
 func (j *journal) grants() (map[grant]bool, error) {
-	rows, err := j.tx.QueryContext(j.ctx, `SELECT DISTINCT claim_id,project_id FROM grants`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	all := map[grant]bool{}
-	for rows.Next() {
+	for row := range eachRow(j.ctx, j.tx, `SELECT DISTINCT claim_id,project_id FROM grants`) {
 		var g grant
-		if err := rows.Scan(&g.claim, &g.project); err != nil {
+		if err := row.Scan(&g.claim, &g.project); err != nil {
 			return nil, err
 		}
 		all[g] = true
 	}
-	return all, rows.Err()
+	return all, nil
 }
 
 // derivatives lists the claims that rest directly on a grant found only in the

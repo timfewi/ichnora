@@ -141,7 +141,7 @@ func readChanges(ctx context.Context, q querier, s Scope, req contract.ChangesRe
 			checkpoint.Decisions = append(checkpoint.Decisions, ref.ClaimID)
 		}
 	}
-	rows, err := q.QueryContext(ctx, `WITH history(kind,id,revision,seq,position,action,recorded_at,status,checkpoint,incomplete) AS (
+	for row := range eachRow(ctx, q, `WITH history(kind,id,revision,seq,position,action,recorded_at,status,checkpoint,incomplete) AS (
    SELECT 'task',j.task_id,j.revision,j.seq,j.position,j.action,j.recorded_at,
     coalesce(x.to_state,''),coalesce(k.id,''),j.seq=0
    FROM task_changes j LEFT JOIN transitions x ON x.task_id=j.task_id AND x.revision=j.revision
@@ -154,15 +154,10 @@ func readChanges(ctx context.Context, q querier, s Scope, req contract.ChangesRe
      AND (c.task_id=? OR c.id IN (SELECT value FROM json_each(?)))
   ) SELECT kind,id,revision,seq,position,action,recorded_at,status,checkpoint,count(*) OVER(),max(incomplete) OVER()
    FROM history WHERE (?='' OR kind=?) ORDER BY seq,position LIMIT ? OFFSET ?`,
-		s.ProjectID, req.TaskID, w.After, w.Through, s.ProjectID, w.After, w.Through, req.TaskID, mustJSON(checkpoint.Decisions), req.Kind, req.Kind, req.Limit, w.Offset)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+		s.ProjectID, req.TaskID, w.After, w.Through, s.ProjectID, w.After, w.Through, req.TaskID, mustJSON(checkpoint.Decisions), req.Kind, req.Kind, req.Limit, w.Offset) {
 		var ch contract.Change
 		var incomplete bool
-		if err := rows.Scan(&ch.Kind, &ch.ID, &ch.Revision, &ch.Sequence, &ch.Position, &ch.Action, &ch.RecordedAt, &ch.Status, &ch.CheckpointID, &r.Total, &incomplete); err != nil {
+		if err := row.Scan(&ch.Kind, &ch.ID, &ch.Revision, &ch.Sequence, &ch.Position, &ch.Action, &ch.RecordedAt, &ch.Status, &ch.CheckpointID, &r.Total, &incomplete); err != nil {
 			return err
 		}
 		if incomplete {
@@ -173,5 +168,5 @@ func readChanges(ctx context.Context, q querier, s Scope, req contract.ChangesRe
 		}
 		r.Changes = append(r.Changes, ch)
 	}
-	return rows.Err()
+	return nil
 }

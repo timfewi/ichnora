@@ -208,22 +208,17 @@ func (c *Core) Projects(ctx context.Context, caller Caller) ([]Project, error) {
 func (c *Core) listProjects(ctx context.Context, q querier, where string, args ...any) ([]Project, error) {
 	// Read all mappings in a single SQLite snapshot. An unmarked prefix
 	// would make an existing project appear absent.
-	rows, err := q.QueryContext(ctx, `SELECT p.id, p.name, p.enrolled, coalesce(x.since, ''),
+	out := []Project{}
+	remaining := contract.MaxSocketResponse
+	for row := range eachRow(ctx, q, `SELECT p.id, p.name, p.enrolled, coalesce(x.since, ''),
 		r.path, r.worktree_id, r.kind, coalesce(s.missing_since, ''), coalesce(s.identity, '')
 		FROM projects p LEFT JOIN roots r ON r.project_id=p.id
 		LEFT JOIN root_state s ON s.worktree_id=r.worktree_id LEFT JOIN quarantines x ON x.project_id=p.id `+where+`
-		ORDER BY p.name, r.kind, r.path`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Project{}
-	remaining := contract.MaxSocketResponse
-	for rows.Next() {
+		ORDER BY p.name, r.kind, r.path`, args...) {
 		var p Project
 		var path, worktree, kind sql.NullString
 		var missing, identity string
-		if err := rows.Scan(&p.ID, &p.Name, &p.Enrolled, &p.QuarantinedSince, &path, &worktree, &kind, &missing, &identity); err != nil {
+		if err := row.Scan(&p.ID, &p.Name, &p.Enrolled, &p.QuarantinedSince, &path, &worktree, &kind, &missing, &identity); err != nil {
 			return nil, err
 		}
 		// Stop once the raw fields alone exceed the transport limit.
@@ -251,9 +246,6 @@ func (c *Core) listProjects(ctx context.Context, q querier, where string, args .
 		if remaining < 0 {
 			return nil, contract.Errf(contract.CodeInsufficientBudget, "project inventory exceeds the socket response limit")
 		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
 	}
 	// A slow filesystem must not hold the cursor's connection.
 	for i := range out {

@@ -24,29 +24,23 @@ type candidateEvidence struct {
 // searches never need another statement for this check.
 func readRefs(ctx context.Context, q querier, keys string, emit func(string, refRow)) error {
 	var internal []string
-	rows, err := q.QueryContext(ctx, `SELECT claim_id,role,kind,ref,detail,root,state,lost_reason
-   FROM refs WHERE claim_id IN (SELECT value FROM json_each(?))
-   ORDER BY claim_id,role,kind,ref`, keys)
-	if err != nil {
-		return err
-	}
 	// Adjacent claims often cite the same file. Keep one successful decode
 	// per cursor, keyed by every DecodeRef input. State and loss stay per row.
 	type refInput struct{ role, kind, key, detail, root string }
 	var previous refInput
 	var decoded contract.Ref
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT claim_id,role,kind,ref,detail,root,state,lost_reason
+   FROM refs WHERE claim_id IN (SELECT value FROM json_each(?))
+   ORDER BY claim_id,role,kind,ref`, keys) {
 		var r refRow
 		var id, detail string
-		if err := rows.Scan(&id, &r.Role, &r.Kind, &r.Ref, &detail, &r.Root, &r.State, &r.Lost); err != nil {
-			rows.Close()
+		if err := row.Scan(&id, &r.Role, &r.Kind, &r.Ref, &detail, &r.Root, &r.State, &r.Lost); err != nil {
 			return err
 		}
 		input := refInput{r.Role, r.Kind, r.Ref, detail, r.Root}
 		if decoded.Kind == "" || input != previous {
-			decoded, err = contract.DecodeRef(input.role, input.kind, input.key, input.detail, input.root)
-			if err != nil {
-				rows.Close()
+			var err error
+			if decoded, err = contract.DecodeRef(input.role, input.kind, input.key, input.detail, input.root); err != nil {
 				return err
 			}
 			previous = input
@@ -57,11 +51,6 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 		}
 		emit(id, r)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	if len(internal) > 0 {
 		return store.CheckReferences(ctx, q, internal)
 	}
@@ -85,23 +74,18 @@ func batchEvidence(ctx context.Context, q querier, s Scope, ids []string, now st
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.QueryContext(ctx, `WITH edges(subject,other) AS (
+	for row := range eachRow(ctx, q, `WITH edges(subject,other) AS (
    SELECT from_id,to_id FROM links WHERE relation='contradicts' AND from_id IN (SELECT value FROM json_each(?))
    UNION ALL SELECT to_id,from_id FROM links WHERE relation='contradicts' AND to_id IN (SELECT value FROM json_each(?)))
    SELECT e.subject,c.id FROM edges e CROSS JOIN claims c ON c.id=e.other
-   WHERE `+activeConflictSQL+` AND `+visibleClaimSQL+` ORDER BY e.subject,c.id`, keys, keys, now, now, s.ProjectID, s.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+   WHERE `+activeConflictSQL+` AND `+visibleClaimSQL+` ORDER BY e.subject,c.id`, keys, keys, now, now, s.ProjectID, s.ProjectID) {
 		var id, other string
-		if err := rows.Scan(&id, &other); err != nil {
+		if err := row.Scan(&id, &other); err != nil {
 			return nil, err
 		}
 		e := out[id]
 		e.conflicts = append(e.conflicts, other)
 		out[id] = e
 	}
-	return out, rows.Err()
+	return out, nil
 }

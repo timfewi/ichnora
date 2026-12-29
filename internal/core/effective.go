@@ -26,32 +26,21 @@ func asOf(ctx context.Context, q querier, s Scope, r *contract.TimelineResult, e
 			ids = append(ids, e.ID)
 		}
 	}
-	rows, err := q.QueryContext(ctx, `SELECT c.id,c.title,coalesce(c.valid_from,''),coalesce(c.expires_at,''),
-      coalesce(`+historicalStatusSQL+`,'') FROM claims c
-      WHERE c.project_id=? AND c.id IN (SELECT value FROM json_each(?))`, r.KnownAt, r.ValidAt, s.ProjectID, mustJSON(ids))
-	if err != nil {
-		return err
-	}
 	type declaration struct{ title, start, end, status string }
 	claims := make(map[string]declaration, len(ids))
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT c.id,c.title,coalesce(c.valid_from,''),coalesce(c.expires_at,''),
+      coalesce(`+historicalStatusSQL+`,'') FROM claims c
+      WHERE c.project_id=? AND c.id IN (SELECT value FROM json_each(?))`, r.KnownAt, r.ValidAt, s.ProjectID, mustJSON(ids)) {
 		var id string
 		var d declaration
-		if err := rows.Scan(&id, &d.title, &d.start, &d.end, &d.status); err != nil {
-			rows.Close()
+		if err := row.Scan(&id, &d.title, &d.start, &d.end, &d.status); err != nil {
 			return err
 		}
 		if err := contract.StoredValidity(d.start, d.end, ""); err != nil {
-			rows.Close()
 			return err
 		}
 		claims[id] = d
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	for _, id := range ids {
 		d := claims[id]
 		if d.status == "" {

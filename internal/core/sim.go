@@ -142,27 +142,22 @@ func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRe
 	if err := visibleFields(ctx, tx, s, &out.Problem); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT attempt, cause, intervention, prediction, context, proposed_at, outcome, evidence,
+	for row := range eachRow(ctx, tx, `SELECT attempt, cause, intervention, prediction, context, proposed_at, outcome, evidence,
 		evidence_sha256, evidence_worktree, observed_at FROM sim_attempts WHERE project_id = ? AND problem = ? ORDER BY id LIMIT ? OFFSET ?`,
-		s.ProjectID, req.Problem, req.Limit+1, req.Offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(out.Attempts) == req.Limit {
-			out.NextOffset = req.Offset + req.Limit
-			break
-		}
+		s.ProjectID, req.Problem, req.Limit+1, req.Offset) {
 		var a contract.SimAttempt
-		if err := rows.Scan(&a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.ProposedAt, &a.Outcome,
+		if err := row.Scan(&a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.ProposedAt, &a.Outcome,
 			&a.Evidence, &a.EvidenceSHA256, &a.EvidenceWorktree, &a.ObservedAt); err != nil {
 			return nil, 0, err
+		}
+		if len(out.Attempts) == req.Limit {
+			out.NextOffset = req.Offset + req.Limit
+			continue // read to the end, so a late error still surfaces
 		}
 		if err := visibleFields(ctx, tx, s, &a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.Outcome, &a.Evidence); err != nil {
 			return nil, 0, err
 		}
 		out.Attempts = append(out.Attempts, a)
 	}
-	return out, budget, rows.Err()
+	return out, budget, nil
 }

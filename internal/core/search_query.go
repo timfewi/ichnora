@@ -97,23 +97,13 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 	visited := 0
 	for {
 		batchArgs := append(append([]any(nil), args...), after, candidateBatch)
-		rows, err := q.QueryContext(ctx, query, batchArgs...)
-		if err != nil {
-			return err
-		}
 		var batch []claimRow
-		for rows.Next() {
-			cl, err := scanClaim(rows)
+		for row := range eachRow(ctx, q, query, batchArgs...) {
+			cl, err := scanClaim(row)
 			if err != nil {
-				rows.Close()
 				return err
 			}
 			batch = append(batch, cl)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
 		}
 		// Release the cursor before evaluating references on the same snapshot.
 		fetched := len(batch)
@@ -185,22 +175,16 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 	var after int64
 	for {
 		batchArgs := append(append([]any(nil), args...), after, candidateBatch)
-		rows, err := q.QueryContext(ctx, query, batchArgs...)
-		if err != nil {
-			return nil, err
-		}
 		count := 0
-		for rows.Next() {
+		for row := range eachRow(ctx, q, query, batchArgs...) {
 			var id, session, text, at, digest, prev, next, harness string
 			var truncated bool
-			if err := rows.Scan(&after, &id, &session, &text, &truncated, &at, &digest, &prev, &next, &harness); err != nil {
-				rows.Close()
+			if err := row.Scan(&after, &id, &session, &text, &truncated, &at, &digest, &prev, &next, &harness); err != nil {
 				return nil, err
 			}
 			count++
 			indexed := text
 			if err := visibleFields(ctx, q, s, &text); err != nil {
-				rows.Close()
 				return nil, err
 			}
 			_, hits := terms.hits("", text)
@@ -210,14 +194,12 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 			}
 			if text != indexed {
 				if ok, err := visibleMatch(ctx, match, text); err != nil {
-					rows.Close()
 					return nil, err
 				} else if !ok {
 					continue
 				}
 			}
 			if len(out) >= maxSearchCandidates {
-				rows.Close()
 				return nil, errSearchTooBroad
 			}
 			pv, trunc := preview(text)
@@ -235,11 +217,6 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 				}
 			}
 			out = append(out, ranked{item: item, group: "source", score: 4 * float64(hits) / float64(all), hits: hits, match: terms.level(hits, 0), created: at})
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
 		}
 		if count < candidateBatch {
 			return out, nil

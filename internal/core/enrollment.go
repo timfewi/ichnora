@@ -52,23 +52,18 @@ func (c *Core) registeredElsewhere(ctx context.Context, q querier, identity, pat
 		return nil, nil
 	}
 	root := identity[:strings.LastIndex(identity, ":")+1]
-	rows, err := q.QueryContext(ctx, `SELECT r.project_id, r.worktree_id, r.path, s.identity FROM root_state s JOIN roots r USING (worktree_id)
-		WHERE substr(s.identity, 1, length(?)) = ? AND r.path != ? AND r.worktree_id != ? ORDER BY r.path`, root, root, path, worktree)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT r.project_id, r.worktree_id, r.path, s.identity FROM root_state s JOIN roots r USING (worktree_id)
+		WHERE substr(s.identity, 1, length(?)) = ? AND r.path != ? AND r.worktree_id != ? ORDER BY r.path`, root, root, path, worktree) {
 		var found registeredIdentity
 		var recorded string
-		if err := rows.Scan(&found.project, &found.worktree, &found.path, &recorded); err != nil {
+		if err := row.Scan(&found.project, &found.worktree, &found.path, &recorded); err != nil {
 			return nil, err
 		}
 		if policy.SameIdentity(recorded, identity) {
 			return &found, nil
 		}
 	}
-	return nil, rows.Err()
+	return nil, nil
 }
 
 // movedCheckout stops first use from registering a moved checkout again.
