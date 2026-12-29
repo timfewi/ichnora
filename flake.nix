@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.32.8";
+      version = "0.32.12";
     in
     {
       packages = forAllSystems (
