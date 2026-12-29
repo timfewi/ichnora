@@ -89,7 +89,8 @@ runtime dependencies in GitHub Actions. The key includes the Nix store path,
 so changing a build input invalidates the cache. On a miss, Nix rebuilds the
 tool. A cache hit never skips a check.
 
-Pull requests and pushes to `main` build no Nix packages. After changing
+The Ichnora packages and the NixOS VM test run in the weekly workflow, not on
+pull requests or pushes to `main`. After changing
 `nix/`, `flake.nix`, `flake.lock`, `go.mod` or `go.sum`, run the package and
 NixOS VM checks before merging. They need KVM. To run them on GitHub instead,
 start the [weekly checks](#weekly-checks) on your branch.

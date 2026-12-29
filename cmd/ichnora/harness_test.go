@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -98,18 +99,57 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 	return e
 }
 
-// configureEnv leaves the empty state directory for the chosen service.
-func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
+// shortTempDir resolves links first. Unix socket paths are limited to about
+// 100 bytes, so a long directory falls back to /tmp.
+func shortTempDir(t testing.TB, dir string) string {
 	t.Helper()
-	// Socket paths are limited to about 100 bytes on every platform.
-	if parent == "" && len(os.TempDir()) > 64 {
-		parent = "/tmp"
+	if dir == "" {
+		dir = os.TempDir()
 	}
-	root, err := os.MkdirTemp(parent, "ich")
+	for _, candidate := range []string{dir, "/tmp"} {
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resolved) <= 64 {
+			return resolved
+		}
+	}
+	t.Fatal("no temporary directory leaves room for a socket path")
+	return ""
+}
+
+func TestServiceStartsUnderLongTemporaryDirectory(t *testing.T) {
+	base := shortTempDir(t, "")
+	short, err := os.MkdirTemp(base, "ich")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _ = filepath.EvalSymlinks(root)
+	t.Cleanup(func() { os.RemoveAll(short) })
+	long := filepath.Join(short, strings.Repeat("d", 120))
+	link := filepath.Join(short, "link")
+	if err := errors.Join(os.Mkdir(long, 0o700), os.Symlink(long, link)); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{"direct": long, "through a link": link} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", dir)
+			e := newEnv(t, nil)
+			e.must(e.root, "", "enroll", e.alpha)
+			if n := max(len(e.cfg.AgentSocket), len(e.cfg.AdminSocket)); n > 100 {
+				t.Fatalf("socket path has %d bytes", n)
+			}
+		})
+	}
+}
+
+// configureEnv leaves the empty state directory for the chosen service.
+func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
+	t.Helper()
+	root, err := os.MkdirTemp(shortTempDir(t, parent), "ich")
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &testEnv{t: t, root: root, ws: filepath.Join(root, "code"), state: filepath.Join(root, "state"),
 		logs: &syncBuffer{}}
 	e.alpha, e.beta = filepath.Join(e.ws, "alpha"), filepath.Join(e.ws, "beta")
