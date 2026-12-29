@@ -403,7 +403,7 @@ func TestMemoryContextObjective(t *testing.T) {
 		t.Fatal("objective preview changed tasks")
 	}
 	for _, req := range []contract.ContextRequest{
-		{Objective: "   "}, {Objective: "!!!"}, {Objective: strings.Repeat("é", 1025)},
+		{Objective: "   "}, {Objective: "!!!"}, {Objective: "___"}, {Objective: strings.Repeat("x", 65)}, {Objective: strings.Repeat("é", 1025)},
 		{Objective: goal, Query: "model"}, {Objective: goal, Question: "which model"},
 		{Objective: goal, Mode: "shortlist", TaskID: "tsk_example"},
 		{Objective: goal, Mode: "working_set", TaskID: "tsk_example"},
@@ -411,6 +411,11 @@ func TestMemoryContextObjective(t *testing.T) {
 		reply, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "memory_context", Arguments: req})
 		if err != nil || !reply.IsError {
 			t.Fatalf("invalid objective request %v: %v %v", req, reply, err)
+		}
+	}
+	for _, req := range []contract.ContextRequest{{Objective: "who war"}, {Query: "who war"}} {
+		if ids, _ := preview(req); len(ids) != 0 {
+			t.Fatalf("common words selected %v", ids)
 		}
 	}
 	writeFile(t, filepath.Join(e.alpha, "parser/cache.go"), "package parser // changed")

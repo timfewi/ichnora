@@ -123,10 +123,14 @@ func TestIndexCoversWordMatches(t *testing.T) {
 	// Any word finds itself. The number keeps the rows apart.
 	for _, table := range []*unicode.RangeTable{unicode.L, unicode.M} {
 		for r := rune(0); r <= unicode.MaxRune; r++ {
-			if !unicode.Is(table, r) || unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hangul, r) {
+			if !unicode.Is(table, r) {
 				continue
 			}
 			word := fmt.Sprintf("%c%dxa%cport", r, r, r)
+			// These large scripts have no case or marks, so test them in groups.
+			for first := r; unicode.In(first, unicode.Han, unicode.Hangul) && r-first < 31 && unicode.Is(table, r+1); r++ {
+				word += string(r + 1)
+			}
 			terms := parseTerms(word)
 			if _, hits := terms.hits("", word); hits != 1 || len(terms.list) != 1 {
 				t.Errorf("%U: %d hits for %d terms", r, hits, len(terms.list))

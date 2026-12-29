@@ -70,10 +70,15 @@ var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{L
 
 func objectiveQuery(goal string) string {
 	var identifiers, words []string
+	var common string
 	seen := make(map[string]bool)
 	for _, word := range wordRE.FindAllString(goal, -1) {
 		key := foldText(word)
-		if seen[key] || commonWords[key] || utf8.RuneCountInString(word) > 64 {
+		if commonWords[key] {
+			common = word
+			continue
+		}
+		if seen[key] || strings.Trim(key, "_") == "" || utf8.RuneCountInString(word) > 64 {
 			continue
 		}
 		seen[key] = true
@@ -87,6 +92,10 @@ func objectiveQuery(goal string) string {
 	// so a common action does not widen the set.
 	if len(identifiers) > 0 {
 		words = identifiers
+	}
+	// A goal of common words alone is valid and finds nothing.
+	if len(words) == 0 {
+		return common
 	}
 	return boundedTerms(words)
 }

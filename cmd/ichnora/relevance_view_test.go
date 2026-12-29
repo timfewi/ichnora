@@ -73,7 +73,15 @@ func TestSingleWordMatches(t *testing.T) {
 			t.Fatalf("query %q has no searchable word: %s", query, r.Raw)
 		}
 	}
-	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 1 {
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Tokens expire", Support: ref, Depends: ref})
+	page := e.search(e.alpha, "tokens", "--limit", "1")
+	if page.NextCursor == "" {
+		t.Fatalf("expected a second page: %+v", page)
+	}
+	if r := e.cli(e.alpha, "", "search", "them", "--limit", "1", "--cursor", page.NextCursor); r.errCode() != contract.CodeCursorExpired && r.errCode() != contract.CodeInvalid {
+		t.Fatalf("common words accept the cursor of another query: %s", r.Raw)
+	}
+	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 2 {
 		t.Fatalf("a file selection must not depend on common words: %+v", got.Items)
 	}
 }

@@ -18,8 +18,8 @@ const maxSearchCandidates = 10000
 
 var errSearchTooBroad = contract.Errf(contract.CodeInvalid, "search exceeds 10000 matching records; narrow the query or filters")
 
-func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func(claimRow) error, checkpointIDs ...string) error {
-	return walkClaimBatches(ctx, q, s, req, match, since, until, func(batch []claimRow) error {
+func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, terms searchTerms, since, until string, visit func(claimRow) error, checkpointIDs ...string) error {
+	return walkClaimBatches(ctx, q, s, req, terms, since, until, func(batch []claimRow) error {
 		for _, cl := range batch {
 			if err := visit(cl); err != nil {
 				return err
@@ -29,7 +29,8 @@ func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequ
 	}, checkpointIDs...)
 }
 
-func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, visit func([]claimRow) error, checkpointIDs ...string) error {
+func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.SearchRequest, terms searchTerms, since, until string, visit func([]claimRow) error, checkpointIDs ...string) error {
+	match := terms.match()
 	var where []string
 	var args []any
 	from := `claims c`
@@ -119,6 +120,10 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 		if match != "" {
 			visible := batch[:0]
 			for _, cl := range batch {
+				// The index also offers longer words. They must not use up the limit.
+				if _, hits := terms.hits(cl.Title, cl.Body, cl.Rationale); hits == 0 {
+					continue
+				}
 				if strings.Contains(cl.Title, "clm_") || strings.Contains(cl.Body, "clm_") || strings.Contains(cl.Rationale, "clm_") {
 					text := cl.Title + " " + cl.Body + " " + cl.Rationale
 					ok, err := visibleMatch(ctx, q, s, text, claimHighlights, cl.RowID, match)
@@ -148,7 +153,8 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 	}
 }
 
-func turnCandidates(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, terms searchTerms) ([]ranked, error) {
+func turnCandidates(ctx context.Context, q querier, s Scope, req contract.SearchRequest, terms searchTerms, since, until string) ([]ranked, error) {
+	match := terms.match()
 	where := []string{`turns_fts MATCH ?`, `t.project_id = ?`, `t.invalid = ''`}
 	args := []any{match, s.ProjectID}
 	if req.TaskID != "" {
@@ -201,14 +207,14 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 					return nil, err
 				}
 			}
-			if len(out) >= maxSearchCandidates {
-				rows.Close()
-				return nil, errSearchTooBroad
-			}
 			_, hits := terms.hits("", text)
 			all := len(terms.list)
 			if hits == 0 {
 				continue
+			}
+			if len(out) >= maxSearchCandidates {
+				rows.Close()
+				return nil, errSearchTooBroad
 			}
 			pv, trunc := preview(text)
 			item := contract.Item{ID: id, Group: "source", Kind: "turn", Preview: pv, Truncated: trunc || truncated,
