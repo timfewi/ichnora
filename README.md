@@ -36,9 +36,14 @@ No account, model, Nix or permanent service is required.
 ### Linux source build without Nix
 
 Use a recent SQLite with FTS5, JSON functions and STRICT tables. Go fetches
-the pinned modules on the first build. From the repository root, run
+the pinned modules on first use.
+
+**SQLite compatibility.** Ubuntu 24.04's SQLite 3.45.1 failed the FTS integrity
+check when restoring synthetic backups in CI. Run the following checks before
+installing. If the restore test fails, use a newer SQLite or the Nix build.
 
 ```sh
+sh scripts/doctor.sh
 CGO_ENABLED=1 go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
 ./ichnora version
 ```

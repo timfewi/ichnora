@@ -21,9 +21,9 @@ fi
 export CGO_ENABLED=1
 go version
 git --version
-printf 'Checking CGo and system SQLite with FTS5...\n'
-if ! go test -tags libsqlite3 -count=1 -run '^TestLinkedSQLiteAndPragmas$' ./internal/store; then
-  printf 'Check the Go version in go.mod, your C compiler and SQLite development headers with FTS5. See README.md.\n' >&2
+printf 'Checking CGo, system SQLite with FTS5 and backup restoration...\n'
+if ! go test -tags libsqlite3 -count=1 -run '^Test(LinkedSQLiteAndPragmas|RestoreMigratesKnownSchemaPrefixes)$' ./internal/store; then
+  printf 'Check Go, your C compiler and SQLite. For FTS integrity errors, see the SQLite compatibility note in README.md.\n' >&2
   exit 1
 fi
 printf 'Ready for Go development.\n'

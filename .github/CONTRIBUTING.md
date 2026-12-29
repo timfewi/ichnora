@@ -21,8 +21,8 @@ select tests. For live progress and package summaries, use
 `just test-report` with Python 3.
 
 Without Just, run `sh scripts/doctor.sh` and the [Go commands](../README.md#development).
-The doctor runs the store test against a temporary database. The test checks
-the actual linked SQLite library, including FTS5. For a guided example,
+The doctor checks the linked SQLite library, including FTS5 and restoration
+of synthetic backups for each known schema version. For a guided example,
 use `just demo` or `bash docs/examples/decision-demo.sh --build`.
 
 See the [architecture](../docs/architecture.md) for the request path and
