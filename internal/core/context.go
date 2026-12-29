@@ -357,14 +357,13 @@ func repeatsTitle(body, title string) bool {
 // contextReferenceMatch scores a claim about a requested file or about a symbol
 // that the query names among its accepted terms.
 func contextReferenceMatch(req contract.SearchRequest, terms searchTerms, refs []refRow) float64 {
-	symbols := queryWords(req.Query)
 	best := 0.0
 	for _, ref := range refs {
 		score := 0.0
 		if ref.Detail.Path != "" && slices.Contains(req.Files, ref.Detail.Path) {
 			score += 6
 		}
-		if ref.Detail.Symbol != "" && slices.Contains(symbols, ref.Detail.Symbol) && terms.include(ref.Detail.Symbol) {
+		if ref.Detail.Symbol != "" && terms.words[ref.Detail.Symbol] {
 			score += 6
 		}
 		best = max(best, score)

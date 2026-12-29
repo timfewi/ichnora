@@ -46,6 +46,7 @@ func TestTermHits(t *testing.T) {
 		{"unavailable", "", "The state is [Unávailable]", 0, 1},
 		{"echo_echo echo timeout", "", "echo echo echo", 0, 1},
 		{"echo_echo echo timeout", "", "echo_echo", 0, 1},
+		{"retry_after retry timeout", "", "retry after retry", 0, 1},
 		{"__new__", "", "Override __new__ first", 0, 1},
 		{"__new__", "", "A new file", 0, 0},
 		{"new", "", "Override __new__ first", 0, 0},

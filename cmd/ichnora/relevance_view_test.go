@@ -152,6 +152,12 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview("socket timeout " + strings.Join(filler[:30], " ") + " Key"); slices.Contains(got, symbol) || !slices.Contains(got, socket) {
 		t.Errorf("a word beyond the limit must have no effect: %v", got)
 	}
+	if got := preview("keys socket timeout " + strings.Join(filler[:29], " ") + " Key"); slices.Contains(got, symbol) {
+		t.Errorf("another form of the symbol must not count: %v", got)
+	}
+	if got := preview("keys socket timeout Key"); !slices.Contains(got, symbol) {
+		t.Errorf("a repeated term still names the symbol: %v", got)
+	}
 	if got := preview("[unavailable] gateway retry disks"); !slices.Equal(got, []string{one}) {
 		t.Errorf("unexpected claims for a query with a placeholder: %v", got)
 	}
@@ -171,6 +177,11 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 		t.Errorf("a hidden ID must not change the result: %v, %v", guess, other)
 	}
 	other := "clm_fedcba987654321001234567"
+	for _, id := range []string{secret, "the " + secret} {
+		if got := e.search(e.alpha, id, "--file-filter", "note.txt"); len(got.Items) != 0 {
+			t.Errorf("a hidden ID must not list a file's claims: %+v", got.Items)
+		}
+	}
 	if got := preview("--objective", secret+other+secret); len(got) != 0 {
 		t.Errorf("joined hidden IDs must find nothing: %v", got)
 	}

@@ -134,7 +134,9 @@ func (t searchTerm) key() string { return cmp.Or(t.literal, strings.Join(t.parts
 type searchTerms struct {
 	list []searchTerm
 	need int
-	// common reports a common word or a hidden ID, which are left out.
+	// words holds the accepted spellings, also of repeated terms.
+	words map[string]bool
+	// common reports a common word, which is left out of the list.
 	common bool
 }
 
@@ -183,7 +185,7 @@ func commonWord(word string, parts []string) bool {
 }
 
 func parseTerms(query string) searchTerms {
-	t := searchTerms{common: strings.Contains(query, hiddenClaim)}
+	t := searchTerms{words: make(map[string]bool)}
 	seen := make(map[string]bool)
 	for _, word := range queryWords(query) {
 		if len(t.list) == maxTerms {
@@ -197,6 +199,7 @@ func parseTerms(query string) searchTerms {
 			t.common = true
 			continue
 		}
+		t.words[word] = true
 		term := searchTerm{word: word, parts: parts}
 		if !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
 			term.literal = foldText(word)
@@ -214,14 +217,6 @@ func parseTerms(query string) searchTerms {
 		t.need = 2
 	}
 	return t
-}
-
-// include reports whether the query kept this word as a term.
-func (t searchTerms) include(word string) bool {
-	other := parseTerms(word)
-	return len(other.list) == 1 && slices.ContainsFunc(t.list, func(term searchTerm) bool {
-		return term.key() == other.list[0].key()
-	})
 }
 
 // match quotes every form so user input cannot inject FTS5 syntax. It admits
@@ -268,6 +263,9 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 		matched[match] = true
 		for _, word := range words {
+			if commonWords[word] {
+				continue
+			}
 			if !strings.Contains(word, "_") {
 				word = stem(word)
 			}

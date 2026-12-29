@@ -331,16 +331,17 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	if req.Query, err = visibleText(ctx, snapshot, s, req.Query); err != nil {
 		return nil, err
 	}
-	terms := parseTerms(req.Query)
+	terms, hidden := parseTerms(req.Query), strings.Contains(req.Query, hiddenClaim)
 	match := terms.match()
-	if req.Query != "" && match == "" && !terms.common {
+	if req.Query != "" && match == "" && !terms.common && !hidden {
 		return nil, errNoWords
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
 	// A selected task, session, file or derivation already defines relevance.
 	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
-	onlyCommon := req.Query != "" && match == "" && !selected
+	// A hidden ID is a topic that no claim can match.
+	nothing := req.Query != "" && match == "" && (!selected || hidden)
 
 	wantKind := func(k string) bool {
 		if len(req.Kinds) == 0 {
@@ -394,7 +395,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		}
 		return nil
 	}
-	if !onlyCommon {
+	if !nothing {
 		if err := walkClaimBatches(ctx, snapshot, s, req, candidates, since, until, collect, checkpointIDs...); err != nil {
 			return nil, err
 		}
