@@ -327,18 +327,22 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return nil, errRef
 		}
 	}
-	terms := parseTerms(req.Query)
+	// Any ID that the caller may not see leaves the query, so a guess tells nothing.
+	var err error
+	if req.Query, err = visibleText(ctx, snapshot, s, req.Query); err != nil {
+		return nil, err
+	}
+	terms, hidden := parseTerms(req.Query), strings.Contains(req.Query, hiddenClaim)
 	match := terms.match()
-	if req.Query != "" && !wordRE.MatchString(req.Query) {
-		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
+	if req.Query != "" && match == "" && !terms.common && !hidden {
+		return nil, errNoWords
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
 	// A selected task, session, file or derivation already defines relevance.
 	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
-	if req.Query != "" && match == "" && !selected {
-		return res, nil // common words only
-	}
+	// A hidden ID is a topic that no claim can match.
+	nothing := req.Query != "" && match == "" && (!selected || hidden)
 
 	wantKind := func(k string) bool {
 		if len(req.Kinds) == 0 {
@@ -355,16 +359,21 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	supportMemo := map[string][]string{}
 	rankNow := ev.at
 	var checkpointIDs []string
+	candidates := terms
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
+		// The whole objective ranks the claims that its shorter query selects.
+		if len(compact.goal.list) > 0 {
+			terms = compact.goal
+		}
 		if compact.taskIndex {
-			match = ""
+			match, candidates = "", searchTerms{}
 		}
 	}
 	if match == "" || selected || req.View == "all" || req.View == "review" {
 		terms.need = 0
 	}
-	err := walkClaimBatches(ctx, snapshot, s, req, match, since, until, func(batch []claimRow) error {
+	collect := func(batch []claimRow) error {
 		ids := make([]string, len(batch))
 		for i, cl := range batch {
 			ids[i] = cl.ID
@@ -374,7 +383,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return err
 		}
 		for _, cl := range batch {
-			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact)
+			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
 			if err != nil {
 				return err
 			}
@@ -388,12 +397,14 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			}
 		}
 		return nil
-	}, checkpointIDs...)
-	if err != nil {
-		return nil, err
+	}
+	if !nothing {
+		if err := walkClaimBatches(ctx, snapshot, s, req, candidates, since, until, collect, checkpointIDs...); err != nil {
+			return nil, err
+		}
 	}
 	if compact == nil && req.FileFilter == "" && match != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
-		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
+		turns, err := turnCandidates(ctx, snapshot, s, req, terms, since, until)
 		if err != nil {
 			return nil, err
 		}

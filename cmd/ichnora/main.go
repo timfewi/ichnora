@@ -569,7 +569,15 @@ func adminCommand(cmd string, fs *flag.FlagSet, parse func() ([]string, bool), c
 		req.ClaimID = pos[0]
 	case "space":
 		fs.Func("path", "limit the space to projects at or below this directory", func(v string) (err error) {
-			req.Path, err = filepath.Abs(v)
+			// Resolve links before "..", or the space could cover other projects.
+			if !filepath.IsAbs(v) {
+				wd, err := os.Getwd()
+				if err != nil {
+					return err
+				}
+				v = wd + "/" + v
+			}
+			req.Path, err = filepath.EvalSymlinks(v)
 			return err
 		})
 		pos, ok := parse()

@@ -102,9 +102,10 @@ primary checkout is at or below that directory. Members see the claims shared
 with the space, including projects that join later. None exists by default.
 Removing a space ends its grants. A space name cannot change its path.
 
-Shared claims rank after the project's own claims in the same group and need
-to match at least as well. They never hide a project claim. `shared_from`
-names the space. Prompt recall leaves out every shared claim.
+Within a group, shared claims rank after the project's own claims of the same
+match strength. They need to match at least as well as the best own claim,
+unless they conflict with a returned claim. They never hide a project claim.
+`shared_from` names the space. Prompt recall leaves out every shared claim.
 
 Repeating `share` for the same claim and recipient returns the active grant.
 After revocation, a new grant has a new ID. Repeating `revoke` only confirms
@@ -155,15 +156,18 @@ the remaining grant.
   `projection: "compact"` keeps ranked IDs and verdicts.
 - Queries ignore case, Latin diacritics, common English and German words and
   regular endings, so `archiving` finds `archived`. The parts of an identifier
-  such as `retry_limit` must appear in
-  sequence, while separate words also find an identifier that contains them. A query of common words alone
-  finds nothing. With three or more topic words, a claim needs two of them.
+  such as `retry_limit` must appear unchanged and in sequence, while separate words also find
+  an identifier that contains them. An identifier of common words only, such
+  as `to_be` or `__new__`, must be spelled the same. A query uses at most 32 distinct words of
+  up to 64 characters. Common words alone find nothing, and source turns always
+  need a topic word. With three or more topic words, a claim needs two of them.
   Without such a match, `search` and `context` return claims with one of the
   words in the title, then in the text. `omitted.weak` counts weaker matches
   left out. `view: "all"` and requests limited to a task, session, file or
   source claim list every match.
 - `weak_match` marks an item that contains only one query word, outside its
-  title. Prompt recall leaves such items out.
+  title. Prompt recall leaves such items out. A claim about a requested file,
+  or in `context` about a symbol that the query names, is never marked.
 - The direct conflict partners of a matching claim are kept if they contain any
   query word. `conflicts_with` names every visible partner.
 - An optional `question` (2,048 bytes) can trigger one bounded local
@@ -174,6 +178,8 @@ the remaining grant.
   text, `clm_` followed by 24 lowercase hexadecimal digits is reserved for
   claim IDs. Only currently visible IDs appear verbatim or count as search
   matches. Unknown, revoked and deleted IDs appear as `[unavailable]`.
+  This text is reserved as well and never counts as a match, whoever wrote it,
+  nor does a word joined to it such as `port[unavailable]`.
   Use `clm_example` for a literal placeholder.
 
 ### Budgets and cursors
@@ -229,12 +235,13 @@ Working claims require observed or inferred status, current or durable
 applicability and no active conflict. Conflicts, leads and source turns may also appear in the
 default view. Check status and applicability independently.
 
-`author` names the client that wrote a claim, task or checkpoint. The MCP bridge
-sends the client name and version from the MCP handshake and the CLI sends
-`cli`. Set `ICHNORA_AUTHOR` to replace either. `evidence` returns `author` and
-`read` lists it under `provenance` or beside `origin` for checkpoints. The
-label is self-reported. Use it to trace a record, never to trust or authorize
-one. Search omits it to save space, and records from before 0.30.0 have none.
+`author` names the client that wrote a claim or checkpoint. A new task starts
+with a checkpoint. The MCP bridge sends the client name and version from the MCP
+handshake and the CLI sends `cli`. Set `ICHNORA_AUTHOR` to replace either.
+`evidence` returns `author` and `read` lists it under `provenance` for claims
+or beside `origin` for checkpoints. The label is self-reported. Use it to
+trace a record, never to trust or authorize one. Search omits it to save
+space, and records from before 0.30.0 have none.
 
 Support references (`support[]`) use `ref` for `event`, `turn`, `claim`,
 `checkpoint` and `attempt`. Caller assertions (`check` and `external`) may

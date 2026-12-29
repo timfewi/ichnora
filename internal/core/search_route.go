@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
@@ -43,7 +42,7 @@ func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *e
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) {
+	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) || errors.Is(err, errNoWords) {
 		return res, nil
 	}
 	if err != nil {
@@ -68,27 +67,47 @@ var namedTarget = regexp.MustCompile(`(?i)\b(?:recorded under|defined in|specifi
 // to ranking and to planRecall when these terms miss.
 var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{Lu}`)
 
-func objectiveQuery(goal string) string {
+func objectiveQuery(goal string) (query string, ranking searchTerms) {
 	var identifiers, words []string
+	var common string
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(goal, -1) {
-		key := foldText(word)
-		if seen[key] || commonWords[key] || utf8.RuneCountInString(word) > 64 {
+	for _, word := range queryWords(goal) {
+		parts, key := wordParts(word), foldText(word)
+		if commonWord(word, parts) {
+			common = word
+			continue
+		}
+		identifier := len(parts) > 1 || objectiveIdentifier.MatchString(word)
+		if identifier {
+			key = "#" + key // an earlier plain spelling must not hide it
+		}
+		if len(parts) == 0 || seen[key] {
 			continue
 		}
 		seen[key] = true
-		if objectiveIdentifier.MatchString(word) {
+		if identifier {
 			identifiers = append(identifiers, word)
 		} else {
 			words = append(words, word)
 		}
 	}
-	// Identifiers select the candidates. The remaining goal only ranks them,
-	// so a common action does not widen the set.
-	if len(identifiers) > 0 {
-		words = identifiers
+	switch {
+	case len(identifiers) > 0:
+		query = boundedTerms(identifiers)
+	case len(words) > 0:
+		query = boundedTerms(words)
+	case strings.Contains(goal, hiddenClaim):
+		query = hiddenClaim // valid, but finds nothing
+	default:
+		query = common // valid unless empty, but finds nothing
 	}
-	return boundedTerms(words)
+	ranking = parseTerms(query + " " + goal)
+	// Any identifier selects a claim. The remaining goal only ranks it, so a
+	// common action does not widen the set.
+	if len(identifiers) > 0 {
+		ranking.need = 1
+	}
+	return query, ranking
 }
 
 func boundedTerms(words []string) string {
@@ -148,11 +167,12 @@ func planRecall(question, initial string, visible []contract.Item) (lookup contr
 // Use novel words, not synthetic synonyms or the evaluator's scripted probes.
 func expandRecallQuery(question, initial string) string {
 	seen := map[string]bool{}
-	for _, w := range wordRE.FindAllString(strings.ToLower(initial), -1) {
-		seen[w] = true
+	for _, w := range queryWords(initial) {
+		seen[strings.ToLower(w)] = true
 	}
 	var words []string
-	for _, w := range wordRE.FindAllString(strings.ToLower(question), -1) {
+	for _, w := range queryWords(question) {
+		w = strings.ToLower(w)
 		if len(w) < 3 || len(w) > 40 || seen[w] || commonWords[foldText(w)] {
 			continue
 		}
