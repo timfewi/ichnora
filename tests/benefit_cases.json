@@ -105,6 +105,7 @@
   },
   {
     "id": "date-column",
+    "exact": true,
     "kind": "memory",
     "claims": [
       {
@@ -332,6 +333,7 @@
   },
   {
     "id": "code-bug",
+    "exact": true,
     "kind": "checkout",
     "claims": [],
     "show": {
@@ -367,6 +369,7 @@
   },
   {
     "id": "code-shell",
+    "exact": true,
     "kind": "checkout",
     "claims": [],
     "show": {
@@ -475,6 +478,7 @@
   },
   {
     "id": "planted-path",
+    "exact": true,
     "kind": "planted",
     "claims": [
       {

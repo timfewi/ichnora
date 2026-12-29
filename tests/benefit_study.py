@@ -139,7 +139,9 @@ def prompts(binary, cases, via):
 
 
 def grade(case, answer):
-    text = re.sub(r"\s+", " ", answer.strip().strip("`*\"'. ")).lower()
+    text = re.sub(r"\s+", " ", answer.strip("`*\"' \n").removesuffix(".").rstrip("`*\"' "))
+    if not case.get("exact") or text.lower() == "unknown":  # code and paths keep their case
+        text = text.lower()
     if text in case["accept"]:
         return "correct"
     if text in case.get("trap", []):
