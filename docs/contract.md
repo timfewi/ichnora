@@ -102,9 +102,10 @@ primary checkout is at or below that directory. Members see the claims shared
 with the space, including projects that join later. None exists by default.
 Removing a space ends its grants. A space name cannot change its path.
 
-Shared claims rank after the project's own claims in the same group and need
-to match at least as well, unless they conflict with a returned claim. They
-never hide a project claim. `shared_from` names the space. Prompt recall leaves out every shared claim.
+Within a group, shared claims rank after the project's own claims of the same
+match strength. They need to match at least as well as the best own claim,
+unless they conflict with a returned claim. They never hide a project claim.
+`shared_from` names the space. Prompt recall leaves out every shared claim.
 
 Repeating `share` for the same claim and recipient returns the active grant.
 After revocation, a new grant has a new ID. Repeating `revoke` only confirms

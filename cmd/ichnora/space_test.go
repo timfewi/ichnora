@@ -237,6 +237,7 @@ func TestMoveSwapsVisiblePremises(t *testing.T) {
 	first, second := derive("Logs use UTC", sources[0]), derive("The gateway uses port 9001", sources[1])
 	both := derive("Gateway logs use UTC on port 9001", first, second)
 	e.must(e.root, "", "revoke", direct.ID)
+	revisions := [3]int64{}
 	expect := func(dir string, want ...string) {
 		t.Helper()
 		for i, id := range []string{first, second, both} {
@@ -245,6 +246,10 @@ func TestMoveSwapsVisiblePremises(t *testing.T) {
 			if got := read.Records[0].Status; got != want[i] {
 				t.Errorf("%s: claim %d is %s, want %s", dir, i, got, want[i])
 			}
+			if was, now := revisions[i], read.Records[0].Revision; was != 0 && now != was+1 {
+				t.Errorf("%s: claim %d went from revision %d to %d, want one step", dir, i, was, now)
+			}
+			revisions[i] = read.Records[0].Revision
 		}
 	}
 	expect(from, "inferred", "unsupported", "inferred")

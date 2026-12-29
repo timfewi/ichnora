@@ -309,10 +309,19 @@ func (j *journal) visibilityChange(change func() error) error {
 	if err != nil {
 		return err
 	}
-	if err := j.availability(missingFrom(after, before), false); err != nil {
-		return err
+	lost, gained := missingFrom(after, before), missingFrom(before, after)
+	cause := "premise_changed"
+	switch {
+	case len(lost)+len(gained) == 0:
+		return nil
+	case len(gained) == 0:
+		cause = "support_lost"
+	case len(lost) == 0:
+		cause = "support_restored"
 	}
-	return j.availability(missingFrom(before, after), true)
+	// One pass, so a claim never records a state between the two.
+	_, err = j.recompute(append(lost, gained...), cause)
+	return err
 }
 
 type premiseEdge struct{ claim, source string }
@@ -348,16 +357,4 @@ func missingFrom(some, all map[premiseEdge]bool) []string {
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
-}
-
-func (j *journal) availability(ids []string, granted bool) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	action := "support_lost"
-	if granted {
-		action = "support_restored"
-	}
-	_, err := j.recompute(ids, action)
-	return err
 }
