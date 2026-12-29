@@ -160,11 +160,12 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
 
 // hiddenWord stands for a hidden ID in a text. Like the ID in the index, it
-// joins an adjacent word. No query word contains it.
-var hiddenWord = strings.Repeat("\U0010FFFD", 4)
+// joins an adjacent word. Unicode reserves the character for internal use, and
+// no query word contains it.
+var hiddenWord = strings.Repeat("\U0010FFFF", 4)
 
 func queryWords(query string) []string {
-	return wordRE.FindAllString(strings.NewReplacer(hiddenClaim, " ", "\U0010FFFD", " ").Replace(query), -1)
+	return wordRE.FindAllString(strings.NewReplacer(hiddenClaim, " ", "\U0010FFFF", " ").Replace(query), -1)
 }
 
 // wordParts returns nothing for a word that cannot be searched.
@@ -252,7 +253,7 @@ func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicod
 // hits counts the matched terms in the title and in all texts together. It
 // returns no more than the number of distinct words that matched, so a single
 // word never answers two terms. For the limit of two terms in need, this is
-// exact in any order of words. An identifier in the query matches as a whole
+// exact in any order of words. Higher counts only rank and may be too high. An identifier in the query matches as a whole
 // within one text, the longest first. If a query names identifiers that overlap,
 // this can count too few terms but never too many. Separate query words also
 // match the parts of an identifier.

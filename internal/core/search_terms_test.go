@@ -39,7 +39,7 @@ func TestTermHits(t *testing.T) {
 		{"__new__", "", "__new__port[unavailable] and [unavailable]port__new__", 0, 0},
 		{"__new__", "", "__new__[unavailable]", 0, 0},
 		{"port gateway", "", "x\u0378port and gateway", 0, 1},
-		{"\U0010FFFD \U0010FFFD\U0010FFFD\U0010FFFD\U0010FFFD", "", "It follows [unavailable]", 0, 0},
+		{"\U0010FFFF \U0010FFFF\U0010FFFF\U0010FFFF\U0010FFFF", "", "It follows [unavailable]", 0, 0},
 		{"port gateway", "", "port[unavailable] and [unavailable]gateway", 0, 0},
 		{"port gateway", "", "port_[unavailable], [unavailable] gateway", 0, 2},
 		{"unavailable", "", "The state is [UNAVAILABLE]", 0, 1},

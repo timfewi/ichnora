@@ -170,6 +170,18 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if other := preview("--objective", "clm_fedcba987654321001234567 AlphaZeta gateway"); !slices.Equal(guess, other) {
 		t.Errorf("a hidden ID must not change the result: %v, %v", guess, other)
 	}
+	other := "clm_fedcba987654321001234567"
+	for _, id := range []string{secret, other} {
+		capture("Widget77 "+strings.Replace(id, "_", " ", 1), "It is spelled out", note)
+	}
+	many := strings.Repeat("clm_ID ", 9)
+	for _, goal := range []string{"Widget77 clm_ID", many + "Widget77", "clm_ID"} {
+		first := preview("--objective", strings.ReplaceAll(goal, "clm_ID", secret))
+		second := preview("--objective", strings.ReplaceAll(goal, "clm_ID", other))
+		if !slices.Equal(first, second) || (goal == "clm_ID") != (len(first) == 0) {
+			t.Errorf("%s: a hidden ID must not rank claims: %v, %v", goal, first, second)
+		}
+	}
 	joined := "clm_111111111111111111111111"
 	for _, title := range []string{"port" + joined + " " + secret, "portable port" + joined + " " + secret} {
 		capture(title, "It has two references", note)

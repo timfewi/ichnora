@@ -30,7 +30,7 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if len(req.Objective) > 2048 {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
 		}
-		req.Query, selection.goal = objectiveQuery(req.Objective)
+		req.Query, _ = objectiveQuery(req.Objective)
 		if req.Query == "" {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
 		}
@@ -62,6 +62,13 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 	s, ev, err := c.lookupScope(ctx, db, caller)
 	if err != nil {
 		return nil, 0, err
+	}
+	if req.Objective != "" {
+		// Hidden IDs must neither select nor rank claims.
+		if req.Question, err = visibleText(ctx, db, s, req.Objective); err != nil {
+			return nil, 0, err
+		}
+		req.Query, selection.goal = objectiveQuery(req.Question)
 	}
 	res := &contract.ContextResult{Scope: s.info()}
 	block := &contract.ContextBlock{Notice: Notice}
