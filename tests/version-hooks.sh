@@ -4,7 +4,9 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/internal/contract"
-cp -R .githooks .bump-version.py .version-bumps.sh "$tmp/"
+cp -R .githooks "$tmp/"
+mkdir "$tmp/scripts"
+cp scripts/bump-version.py scripts/check-version.sh "$tmp/scripts/"
 cd "$tmp"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE ICHNORA_BUMP
 git init -q -b main
@@ -32,11 +34,11 @@ echo second >change
 git add change
 ICHNORA_BUMP=minor git commit -qm Feature
 check_version 1.3.0
-python3 .bump-version.py patch
+python3 scripts/bump-version.py patch
 git add flake.nix internal/contract/contract.go
 git commit -qm Explicit
 check_version 1.3.1
-./.version-bumps.sh "$base..HEAD"
+./scripts/check-version.sh "$base..HEAD"
 
 echo third >change
 git add change

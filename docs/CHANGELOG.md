@@ -1,0 +1,42 @@
+# Changelog
+
+Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
+for published downloads.
+
+## Unreleased
+
+- Check the local Go and SQLite setup with `just doctor`. Run the temporary
+  decision demo with `just demo` or `bash docs/examples/decision-demo.sh --build`.
+- Use `just check` for Go formatting checks, vet and tests. The optional
+  Nix checks now use `just check-nix`. Linux CI also tests system SQLite.
+- Personal direnv and devenv configuration stays local. Maintenance scripts
+  moved to [scripts](../scripts/). See [Contributing](../.github/CONTRIBUTING.md)
+  for the release workflow and version hooks.
+
+## 0.25.0
+
+The NixOS module keeps the activation epoch across reboots when the
+declared facts are unchanged. Sessions receive only the agent socket path.
+See the [upgrade instructions](operations.md#upgrade-the-module-to-0250).
+
+## 0.24.1
+
+The memory skill explains how to handle moved and recreated checkouts.
+
+## 0.24.0
+
+Restarted workers can reconnect with [private handoffs](continuity.md).
+
+## 0.23.0
+
+Agents can [recover interrupted tasks](operations.md#recover-interrupted-work)
+and opt in to recording runs.
+
+## 0.22.0
+
+Missing checkouts retain their project memory. Moving a checkout requires
+an [owner-approved relocation](operations.md#move-a-checkout) to restore access.
+
+## 0.21.0
+
+Context previews can select search terms from a task objective.

@@ -5,4 +5,4 @@ set -euo pipefail
 if git rev-parse --verify -q MERGE_HEAD >/dev/null || ! git rev-parse --verify -q HEAD >/dev/null; then
   exit 0
 fi
-exec python3 .bump-version.py --staged "${ICHNORA_BUMP:-patch}"
+exec python3 scripts/bump-version.py --staged "${ICHNORA_BUMP:-patch}"

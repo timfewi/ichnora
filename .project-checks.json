@@ -5,7 +5,7 @@
   "checks": [
     {
       "name": "format",
-      "argv": ["just", "fmt-check"],
+      "argv": ["just", "fmt-check-all"],
       "requires": [
         "just",
         "python3",

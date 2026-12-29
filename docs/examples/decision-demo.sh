@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ! ichnora=$(command -v "${1:-ichnora}"); then
-  printf 'Ichnora not found. Put it on PATH or pass the binary path.\n' >&2
-  exit 127
-fi
-ichnora=$(realpath -- "$ichnora")
 if ! command -v jq >/dev/null; then
   printf 'This demo needs jq to display selected CLI results.\n' >&2
   exit 127
@@ -17,6 +12,7 @@ fi
 unset ICHNORA_SOCKET ICHNORA_ADMIN_SOCKET
 
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ichnora-demo.XXXXXX")
+demo_dir=$(realpath -- "$demo_dir")
 cleanup() {
   if [[ -n ${service_pid:-} ]] && kill "$service_pid" 2>/dev/null; then
     wait "$service_pid"
@@ -26,6 +22,16 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ ${1:-} == --build ]]; then
+  ichnora="$demo_dir/ichnora"
+  CGO_ENABLED=1 go build -tags libsqlite3 -o "$ichnora" ./cmd/ichnora
+else
+  if ! ichnora=$(command -v "${1:-ichnora}"); then
+    printf 'Ichnora not found. Put it on PATH or pass the binary path.\n' >&2
+    exit 127
+  fi
+  ichnora=$(realpath -- "$ichnora")
+fi
 
 export ICHNORA_CONFIG="$demo_dir/config.json"
 project="$demo_dir/workspace/example"

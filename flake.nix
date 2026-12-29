@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.25.0";
+      version = "0.26.0";
     in
     {
       packages = forAllSystems (
@@ -75,20 +75,45 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          shell = import ./devenv.nix;
+          goPackages = [
+            pkgs.git
+            pkgs.go_1_26
+            pkgs.pkg-config
+            pkgs.python3
+            pkgs.sqlite
+          ];
+          env = {
+            CGO_ENABLED = "1";
+            GOTOOLCHAIN = "local";
+            GOFLAGS = "-tags=libsqlite3";
+          };
         in
         {
-          default = pkgs.mkShell (
-            shell { inherit pkgs inputs; }
-            // {
-              # Upstream's rust-tests output is the compiled core without the scanner.
-              passthru.projectCheckCore = inputs.project-check.checks.${system}.rust-tests;
-            }
-          );
-          go = pkgs.mkShell (shell {
-            inherit pkgs inputs;
-            goOnly = true;
-          });
+          default = pkgs.mkShell {
+            inherit env;
+            packages = goPackages ++ [
+              inputs.project-check.packages.${system}.project-check
+              pkgs.bashInteractive
+              pkgs.coreutils
+              pkgs.deadnix
+              pkgs.govulncheck
+              pkgs.jq
+              pkgs.just
+              pkgs.nix
+              pkgs.nixfmt
+              pkgs.prettier
+              pkgs.ripgrep
+              pkgs.shfmt
+              pkgs.statix
+              pkgs.zizmor
+            ];
+            # Upstream's rust-tests output is the compiled core without the scanner.
+            passthru.projectCheckCore = inputs.project-check.checks.${system}.rust-tests;
+          };
+          go = pkgs.mkShell {
+            inherit env;
+            packages = goPackages;
+          };
         }
       );
 
