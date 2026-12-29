@@ -70,9 +70,6 @@ var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{L
 func objectiveQuery(goal string) (query string, ranking searchTerms) {
 	var identifiers, words []string
 	var common string
-	if strings.Contains(goal, hiddenClaim) {
-		common = hiddenClaim
-	}
 	seen := make(map[string]bool)
 	for _, word := range queryWords(goal) {
 		parts, key := wordParts(word), foldText(word)
@@ -99,6 +96,8 @@ func objectiveQuery(goal string) (query string, ranking searchTerms) {
 		query = boundedTerms(identifiers)
 	case len(words) > 0:
 		query = boundedTerms(words)
+	case strings.Contains(goal, hiddenClaim):
+		query = hiddenClaim // valid, but finds nothing
 	default:
 		query = common // valid unless empty, but finds nothing
 	}

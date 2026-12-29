@@ -182,6 +182,18 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 			t.Errorf("a hidden ID must not list a file's claims: %+v", got.Items)
 		}
 	}
+	var task contract.ResumeResult
+	e.must(e.alpha, "{}", "task", "create", "--title", "Machines", "--checkpoint-stdin").into(t, &task)
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Third machine", TaskID: task.Task.ID,
+		Support: []contract.Ref{note}, Depends: []contract.Ref{note}})
+	for _, goal := range []string{secret, "the " + secret, secret + " the"} {
+		if got := preview("--objective", goal, "--task", task.Task.ID); len(got) != 0 {
+			t.Errorf("%s: a hidden ID must not list a task's claims: %v", goal, got)
+		}
+	}
+	if got := preview("--objective", "the", "--task", task.Task.ID); len(got) != 1 {
+		t.Errorf("common words must list the task's claims: %v", got)
+	}
 	if got := preview("--objective", secret+other+secret); len(got) != 0 {
 		t.Errorf("joined hidden IDs must find nothing: %v", got)
 	}
