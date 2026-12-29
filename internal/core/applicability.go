@@ -56,21 +56,16 @@ func (c *Core) evaluatorAt(ctx context.Context, q querier, at time.Time) (*evalu
 	env, gap := c.environment()
 	e := &evaluator{sources: make(map[sourceKey]verdict), c: c, ctx: ctx, at: at, now: at.Format(contract.TimeFormat), env: env, envGap: gap, roots: map[string]mappedRoot{},
 		heads: map[string]headCheck{}, tabula: map[documentKey]sectionSelection{}}
-	rows, err := q.QueryContext(ctx, `SELECT worktree_id, path, coalesce(s.identity, '')
-		FROM roots LEFT JOIN root_state s USING (worktree_id) WHERE s.missing_since IS NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT worktree_id, path, coalesce(s.identity, '')
+		FROM roots LEFT JOIN root_state s USING (worktree_id) WHERE s.missing_since IS NULL`) {
 		var wt string
 		var r mappedRoot
-		if err := rows.Scan(&wt, &r.path, &r.identity); err != nil {
+		if err := row.Scan(&wt, &r.path, &r.identity); err != nil {
 			return nil, err
 		}
 		e.roots[wt] = r
 	}
-	return e, rows.Err()
+	return e, nil
 }
 
 type mappedRoot struct {

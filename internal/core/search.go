@@ -590,22 +590,9 @@ func appendOnce(list []string, s string) []string {
 
 // conflictsOf lists unresolved contradictions with other active, visible claims.
 func conflictsOf(ctx context.Context, q querier, s Scope, id, now string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT c.id FROM links l JOIN claims c ON c.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
+	return texts(ctx, q, `SELECT c.id FROM links l JOIN claims c ON c.id = CASE WHEN l.from_id = ? THEN l.to_id ELSE l.from_id END
 		WHERE l.relation = 'contradicts' AND (l.from_id = ? OR l.to_id = ?) AND `+activeConflictSQL+`
 		AND `+visibleClaimSQL+` ORDER BY c.id`, id, id, id, now, now, s.ProjectID, s.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var o string
-		if err := rows.Scan(&o); err != nil {
-			return nil, err
-		}
-		out = append(out, o)
-	}
-	return out, rows.Err()
 }
 
 func firstN(s []string, n int) []string {
@@ -929,15 +916,10 @@ func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn 
 		}
 		parts = append(parts, strconv.Itoa(int(own)))
 	}
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT c.project_id FROM grants g JOIN claims c ON c.id = g.claim_id
-		WHERE g.project_id = ? ORDER BY c.project_id`, s.ProjectID)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT DISTINCT c.project_id FROM grants g JOIN claims c ON c.id = g.claim_id
+		WHERE g.project_id = ? ORDER BY c.project_id`, s.ProjectID) {
 		var p string
-		if err := rows.Scan(&p); err != nil {
+		if err := row.Scan(&p); err != nil {
 			return "", err
 		}
 		g, err := store.ProjectGeneration(ctx, q, p)
@@ -946,5 +928,5 @@ func (c *Core) scopeVersion(ctx context.Context, q querier, s Scope, includeOwn 
 		}
 		parts = append(parts, p+"="+strconv.Itoa(int(g)))
 	}
-	return strings.Join(parts, ":"), rows.Err()
+	return strings.Join(parts, ":"), nil
 }

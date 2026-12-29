@@ -276,14 +276,9 @@ func (c *Core) checkMove(ctx context.Context, q querier, out *Relocation, m *Roo
 
 // checkOccupied compares all destinations with one pass over the registry.
 func (c *Core) checkOccupied(ctx context.Context, q querier, out *Relocation, accept bool) error {
-	rows, err := q.QueryContext(ctx, `SELECT path, project_id, worktree_id FROM roots ORDER BY path`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT path, project_id, worktree_id FROM roots ORDER BY path`) {
 		var path, project, worktree string
-		if err := rows.Scan(&path, &project, &worktree); err != nil {
+		if err := row.Scan(&path, &project, &worktree); err != nil {
 			return err
 		}
 		for _, m := range out.Moves {
@@ -303,7 +298,7 @@ func (c *Core) checkOccupied(ctx context.Context, q querier, out *Relocation, ac
 			}
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 func (c *Core) checkExecutions(ctx context.Context, q querier, out *Relocation, m *RootMove) error {

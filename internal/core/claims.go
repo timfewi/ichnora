@@ -311,29 +311,18 @@ func turnSupportRoots(ctx context.Context, q querier, session, turn, cutoff stri
 		query += ` AND ingested_at <= ?`
 		args = append(args, cutoff)
 	}
-	rows, err := q.QueryContext(ctx, query+` LIMIT ?`, append(args, maxTurnSupportEvents+1)...)
-	if err != nil {
-		return nil, false, err
-	}
 	type source struct{ id, native, adapter, basis, flags, invalid string }
 	var sources []source
-	for rows.Next() {
-		if len(sources) == maxTurnSupportEvents {
-			rows.Close()
-			return nil, false, errTurnSupportLimit
-		}
+	for row := range eachRow(ctx, q, query+` LIMIT ?`, append(args, maxTurnSupportEvents+1)...) {
 		var source source
-		if err := rows.Scan(&source.id, &source.native, &source.adapter, &source.basis, &source.flags, &source.invalid); err != nil {
-			rows.Close()
+		if err := row.Scan(&source.id, &source.native, &source.adapter, &source.basis, &source.flags, &source.invalid); err != nil {
 			return nil, false, err
+		}
+		if len(sources) == maxTurnSupportEvents {
+			return nil, false, errTurnSupportLimit
 		}
 		sources = append(sources, source)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, false, err
-	}
-	rows.Close()
 	set := map[string]bool{}
 	versioned := false
 	for _, source := range sources {
@@ -697,36 +686,25 @@ func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int
 		g.memo[key] = nil
 		return nil, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT kind, ref, root, state, detail FROM refs WHERE claim_id = ? AND role = 'support'`, id)
-	if err != nil {
-		return nil, err
-	}
 	var refs []refRow
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT kind, ref, root, state, detail FROM refs WHERE claim_id = ? AND role = 'support'`, id) {
 		var r refRow
 		r.Role = "support"
 		var detail string
-		if err := rows.Scan(&r.Kind, &r.Ref, &r.Root, &r.State, &detail); err != nil {
-			rows.Close()
+		if err := row.Scan(&r.Kind, &r.Ref, &r.Root, &r.State, &detail); err != nil {
 			return nil, err
 		}
 		if g.project != "" && g.project != owner && privateSupport(r.Kind) {
 			continue
 		}
 		if r.State == "ok" && (r.Kind == "file" || r.Kind == "ast" || r.Kind == "json_field" || r.Kind == "attempt") {
-			r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail, r.Root)
-			if err != nil {
-				rows.Close()
+			var err error
+			if r.Detail, err = contract.DecodeRef(r.Role, r.Kind, r.Ref, detail, r.Root); err != nil {
 				return nil, err
 			}
 		}
 		refs = append(refs, r)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
 	return g.fromRefs(ctx, q, id, kind, created, worktree, refs, depth)
 }
 
@@ -947,20 +925,10 @@ func (c *Core) Update(ctx context.Context, caller Caller, req contract.UpdateReq
 
 // loseSupport marks every reference to a source as lost and returns the claims affected.
 func loseSupport(ctx context.Context, tx *sql.Tx, kind, ref, reason string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT claim_id FROM refs WHERE kind = ? AND ref = ?`, kind, ref)
+	ids, err := texts(ctx, tx, `SELECT DISTINCT claim_id FROM refs WHERE kind = ? AND ref = ?`, kind, ref)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	rows.Close()
 	_, err = tx.ExecContext(ctx, `UPDATE refs SET state = 'lost', lost_reason = ? WHERE kind = ? AND ref = ?`, reason, kind, ref)
 	return ids, err
 }

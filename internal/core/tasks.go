@@ -417,15 +417,10 @@ func (c *Core) pageTasks(ctx context.Context, db querier, s Scope, kind, cursor 
 	if page.Start > page.Total {
 		return page, nil, errCursor
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+taskColumns+from+` ORDER BY
-        CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT ? OFFSET ?`, append(args, limit, page.Start)...)
-	if err != nil {
-		return page, nil, err
-	}
-	defer rows.Close()
 	tasks := []contract.Task{}
-	for rows.Next() {
-		t, err := scanTask(rows)
+	for row := range eachRow(ctx, db, `SELECT `+taskColumns+from+` ORDER BY
+        CASE state WHEN 'active' THEN 0 WHEN 'reopened' THEN 0 WHEN 'blocked' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT ? OFFSET ?`, append(args, limit, page.Start)...) {
+		t, err := scanTask(row)
 		if err != nil {
 			return page, nil, err
 		}
@@ -435,7 +430,7 @@ func (c *Core) pageTasks(ctx context.Context, db querier, s Scope, kind, cursor 
 		tasks = append(tasks, t)
 	}
 	page.SetLength(len(tasks))
-	return page, tasks, rows.Err()
+	return page, tasks, nil
 }
 
 // Resume builds the working context of one explicitly selected task afresh
@@ -615,24 +610,14 @@ func (v *taskView) resume(ctx context.Context, budget int, jobs []contract.Line)
 		add("completed", done, "", "", nil)
 	}
 	var children []struct{ id, body, session string }
-	crow, err := db.QueryContext(ctx, `SELECT id, body, coalesce(session_id, '') FROM checkpoints WHERE task_id = ? AND accepted = 0
-		ORDER BY created_at DESC LIMIT 10`, t.ID)
-	if err != nil {
-		return nil, err
-	}
-	for crow.Next() {
+	for row := range eachRow(ctx, db, `SELECT id, body, coalesce(session_id, '') FROM checkpoints WHERE task_id = ? AND accepted = 0
+		ORDER BY created_at DESC LIMIT 10`, t.ID) {
 		var ch struct{ id, body, session string }
-		if err := crow.Scan(&ch.id, &ch.body, &ch.session); err != nil {
-			crow.Close()
+		if err := row.Scan(&ch.id, &ch.body, &ch.session); err != nil {
 			return nil, err
 		}
 		children = append(children, ch)
 	}
-	if err := crow.Err(); err != nil {
-		crow.Close()
-		return nil, err
-	}
-	crow.Close()
 	for _, ch := range children {
 		body, err := contract.StoredCheckpoint(ch.body)
 		if err != nil {

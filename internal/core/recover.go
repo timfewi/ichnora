@@ -266,21 +266,16 @@ func runOutcome(j contract.Job) (outcome, reason string) {
 // recordedRuns lists the newest marker of each name and every running one.
 // Runs without a known end come first, so a small budget drops them last.
 func (v *taskView) recordedRuns(ctx context.Context, runs taskRuns, attention map[string]bool) ([]contract.RecordedRun, error) {
-	rows, err := v.db.QueryContext(ctx, `SELECT run_id, name, revision, started_at, finished_at, outcome, reason
-		FROM run_markers WHERE task_id = ? ORDER BY started_at DESC, run_id`, v.task.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	newest := map[string]string{} // Newest retained start per name.
 	for _, j := range runs.latest {
 		newest[j.Name] = max(newest[j.Name], j.Started)
 	}
 	listed := map[string]bool{}
 	var open, ended []contract.RecordedRun
-	for rows.Next() {
+	for row := range eachRow(ctx, v.db, `SELECT run_id, name, revision, started_at, finished_at, outcome, reason
+		FROM run_markers WHERE task_id = ? ORDER BY started_at DESC, run_id`, v.task.ID) {
 		var r contract.RecordedRun
-		if err := rows.Scan(&r.ID, &r.Name, &r.Revision, &r.StartedAt, &r.FinishedAt, &r.Outcome, &r.Reason); err != nil {
+		if err := row.Scan(&r.ID, &r.Name, &r.Revision, &r.StartedAt, &r.FinishedAt, &r.Outcome, &r.Reason); err != nil {
 			return nil, err
 		}
 		state, retained := runs.states[r.ID]
@@ -314,7 +309,7 @@ func (v *taskView) recordedRuns(ctx context.Context, runs taskRuns, attention ma
 			open = append(open, r)
 		}
 	}
-	return append(open, ended...), rows.Err()
+	return append(open, ended...), nil
 }
 
 // checkRecording refuses a changed or closed task and a repeated event. It

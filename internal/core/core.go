@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -120,6 +121,44 @@ type querier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// dbRow reads the current row, or returns the error that ended the query.
+type dbRow func(dest ...any) error
+
+func (r dbRow) Scan(dest ...any) error { return r(dest...) }
+
+// eachRow closes the cursor when the loop ends. A failed query or cursor yields
+// one last row whose Scan returns the error, so scan first in the loop body.
+func eachRow(ctx context.Context, q querier, query string, args ...any) iter.Seq[dbRow] {
+	return func(yield func(dbRow) bool) {
+		rows, err := q.QueryContext(ctx, query, args...)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				if !yield(rows.Scan) {
+					return
+				}
+			}
+			err = rows.Err()
+		}
+		if err != nil {
+			yield(func(...any) error { return err })
+		}
+	}
+}
+
+// texts collects a single text column.
+func texts(ctx context.Context, q querier, query string, args ...any) ([]string, error) {
+	var out []string
+	for row := range eachRow(ctx, q, query, args...) {
+		var text string
+		if err := row.Scan(&text); err != nil {
+			return nil, err
+		}
+		out = append(out, text)
+	}
+	return out, nil
+}
+
 var (
 	errNoScope   = contract.Errf(contract.CodeOutOfScope, "no enrolled project contains the caller's working directory")
 	errForbidden = contract.Errf(contract.CodeForbidden, "the caller's role does not permit this operation")
@@ -146,27 +185,18 @@ func (c *Core) enclosingRoot(ctx context.Context, q querier, path string) (Scope
 	if c.pol.Excluded(path) {
 		return Scope{}, path, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT r.path, r.worktree_id, p.id, p.name
-		FROM roots r JOIN projects p ON p.id = r.project_id WHERE p.enrolled = 1`)
-	if err != nil {
-		return Scope{}, path, err
-	}
-	defer rows.Close()
 	var best Scope
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT r.path, r.worktree_id, p.id, p.name
+		FROM roots r JOIN projects p ON p.id = r.project_id WHERE p.enrolled = 1`) {
 		var s Scope
-		if err := rows.Scan(&s.Root, &s.Worktree, &s.ProjectID, &s.Project); err != nil {
+		if err := row.Scan(&s.Root, &s.Worktree, &s.ProjectID, &s.Project); err != nil {
 			return Scope{}, path, err
 		}
 		if policy.Within(s.Root, path) && len(s.Root) > len(best.Root) {
 			best = s
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return Scope{}, path, err
-	}
 	if best.Root != "" {
-		rows.Close()
 		active, _, err := c.activeRoot(ctx, q, best.Root)
 		return active, path, err
 	}

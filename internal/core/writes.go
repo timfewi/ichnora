@@ -181,31 +181,23 @@ func visibleReceipt(ctx context.Context, q querier, s Scope, id int64, op string
 	// Never trust the serialized result to name its own authorized subjects.
 	// Check both the write inputs (including inherited decisions) and each
 	// identifier that would leave the service in the replay.
-	rows, err := q.QueryContext(ctx, `SELECT kind,subject_id,CASE kind
+	allowed := map[subject]bool{}
+	for row := range eachRow(ctx, q, `SELECT kind,subject_id,CASE kind
   WHEN 'claim' THEN EXISTS (SELECT 1 FROM claims c WHERE c.id=subject_id AND `+visibleClaimSQL+`)
   WHEN 'task' THEN EXISTS (SELECT 1 FROM tasks WHERE id=subject_id AND project_id=?)
   WHEN 'checkpoint' THEN EXISTS (SELECT 1 FROM checkpoints k JOIN tasks t ON k.task_id=t.id WHERE k.id=subject_id AND t.project_id=?)
   WHEN 'turn' THEN EXISTS (SELECT 1 FROM turns WHERE id=subject_id AND project_id=?)
   WHEN 'event' THEN EXISTS (SELECT 1 FROM events WHERE id=subject_id AND project_id=?)
-  END FROM receipt_subjects WHERE receipt_id=?`, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, id)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	allowed := map[subject]bool{}
-	for rows.Next() {
+  END FROM receipt_subjects WHERE receipt_id=?`, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, s.ProjectID, id) {
 		var ref subject
 		var visible bool
-		if err := rows.Scan(&ref.kind, &ref.id, &visible); err != nil {
+		if err := row.Scan(&ref.kind, &ref.id, &visible); err != nil {
 			return err
 		}
 		if !visible {
 			return errRef
 		}
 		allowed[ref] = true
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	for _, claim := range a.IDs {
 		if !allowed[subject{"claim", claim}] {

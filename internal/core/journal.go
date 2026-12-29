@@ -127,20 +127,7 @@ func (j *journal) conflictChange(id, from, to string) error {
 }
 
 func (j *journal) ids(query string, args ...any) ([]string, error) {
-	rows, err := j.tx.QueryContext(j.ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return texts(j.ctx, j.tx, query, args...)
 }
 
 // Resolve sources before dependants, including converging derivations.
@@ -319,22 +306,17 @@ type premiseEdge struct{ claim, source string }
 
 // sharedPremises lists derivations that rest on a visible foreign claim.
 func (j *journal) sharedPremises() (map[premiseEdge]bool, error) {
-	rows, err := j.tx.QueryContext(j.ctx, `SELECT r.claim_id,r.ref FROM refs r JOIN claims child ON child.id=r.claim_id
-      JOIN claims source ON source.id=r.ref
-      WHERE r.kind='claim' AND r.role='support' AND child.project_id!=source.project_id AND `+visiblePremiseSQL)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	edges := map[premiseEdge]bool{}
-	for rows.Next() {
+	for row := range eachRow(j.ctx, j.tx, `SELECT r.claim_id,r.ref FROM refs r JOIN claims child ON child.id=r.claim_id
+      JOIN claims source ON source.id=r.ref
+      WHERE r.kind='claim' AND r.role='support' AND child.project_id!=source.project_id AND `+visiblePremiseSQL) {
 		var e premiseEdge
-		if err := rows.Scan(&e.claim, &e.source); err != nil {
+		if err := row.Scan(&e.claim, &e.source); err != nil {
 			return nil, err
 		}
 		edges[e] = true
 	}
-	return edges, rows.Err()
+	return edges, nil
 }
 
 // missingFrom returns the claims of edges that are in all but not in some.

@@ -140,16 +140,11 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 				}
 			}
 		}
-		rows, err := db.QueryContext(ctx, `SELECT x.harness, j.key, sum(j.value) FROM sessions x, json_each(x.boundaries) j
-			WHERE x.project_id = ? GROUP BY x.harness, j.key`, s.ProjectID)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		for row := range eachRow(ctx, db, `SELECT x.harness, j.key, sum(j.value) FROM sessions x, json_each(x.boundaries) j
+			WHERE x.project_id = ? GROUP BY x.harness, j.key`, s.ProjectID) {
 			var harness, boundary string
 			var n int
-			if err := rows.Scan(&harness, &boundary, &n); err != nil {
+			if err := row.Scan(&harness, &boundary, &n); err != nil {
 				return nil, 0, err
 			}
 			adapter, ok := res.Adapters[harness]
@@ -158,9 +153,6 @@ func (c *Core) Status(ctx context.Context, caller Caller, req contract.StatusReq
 				res.Adapters[harness] = adapter
 			}
 			adapter.ObservedBoundaries[boundary] = n
-		}
-		if err := rows.Err(); err != nil {
-			return nil, 0, err
 		}
 	}
 	return res, budget, nil

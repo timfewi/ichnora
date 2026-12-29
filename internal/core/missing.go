@@ -114,23 +114,12 @@ func (c *Core) ObserveRoots(ctx context.Context) error {
 	if c.cfg.ReadOnlyWorktree != "" {
 		return nil
 	}
-	rows, err := c.store.Read().QueryContext(ctx, `SELECT r.path FROM roots r LEFT JOIN root_state s USING (worktree_id)
+	paths, err := texts(ctx, c.store.Read(), `SELECT r.path FROM roots r LEFT JOIN root_state s USING (worktree_id)
 		WHERE coalesce(s.identity, '') = '' AND s.missing_since IS NULL ORDER BY r.path`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	var paths, present, missing []string
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return err
-		}
-		paths = append(paths, path)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
+	var present, missing []string
 	for _, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -180,30 +169,22 @@ type absence struct {
 // absences lists changes that the stored state does not record yet. A nil
 // selection covers the complete inventory, independent of response limits.
 func (c *Core) absences(ctx context.Context, q querier, selected map[string]bool) ([]absence, error) {
-	rows, err := q.QueryContext(ctx, `SELECT r.project_id, r.worktree_id, r.path, coalesce(s.identity, ''), s.missing_since IS NOT NULL
-		FROM roots r JOIN projects p ON p.id = r.project_id LEFT JOIN root_state s USING (worktree_id)
-		WHERE p.enrolled = 1 AND NOT EXISTS (SELECT 1 FROM quarantines WHERE project_id = p.id)
-		ORDER BY r.project_id, r.path`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	type mapping struct {
 		project, worktree, path, identity string
 		recorded                          bool
 	}
 	var roots []mapping
-	for rows.Next() {
+	for row := range eachRow(ctx, q, `SELECT r.project_id, r.worktree_id, r.path, coalesce(s.identity, ''), s.missing_since IS NOT NULL
+		FROM roots r JOIN projects p ON p.id = r.project_id LEFT JOIN root_state s USING (worktree_id)
+		WHERE p.enrolled = 1 AND NOT EXISTS (SELECT 1 FROM quarantines WHERE project_id = p.id)
+		ORDER BY r.project_id, r.path`) {
 		var r mapping
-		if err := rows.Scan(&r.project, &r.worktree, &r.path, &r.identity, &r.recorded); err != nil {
+		if err := row.Scan(&r.project, &r.worktree, &r.path, &r.identity, &r.recorded); err != nil {
 			return nil, err
 		}
 		if selected == nil || selected[r.project] {
 			roots = append(roots, r)
 		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
 	}
 	// A slow filesystem must not hold the cursor's connection.
 	var out []absence

@@ -27,27 +27,23 @@ type SpacesResult struct {
 
 func listSpaces(ctx context.Context, q querier) (SpacesResult, error) {
 	out := SpacesResult{Spaces: []Space{}}
-	rows, err := q.QueryContext(ctx, `SELECT sp.name, sp.path,
+	for row := range eachRow(ctx, q, `SELECT sp.name, sp.path,
 		(SELECT count(DISTINCT claim_id) FROM shares WHERE to_space = sp.id AND revoked_at IS NULL),
 		(SELECT json_group_array(name) FROM (SELECT p.name FROM space_members m JOIN projects p ON p.id = m.project_id
 			WHERE m.space_id = sp.id AND p.enrolled = 1 ORDER BY p.name))
-		FROM spaces sp ORDER BY sp.name`)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+		FROM spaces sp ORDER BY sp.name`) {
 		var sp Space
 		var members string
-		if err := rows.Scan(&sp.Name, &sp.Path, &sp.Claims, &members); err != nil {
+		if err := row.Scan(&sp.Name, &sp.Path, &sp.Claims, &members); err != nil {
 			return out, err
 		}
+		var err error
 		if sp.Projects, err = contract.StoredList(members); err != nil {
 			return out, err
 		}
 		out.Spaces = append(out.Spaces, sp)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Spaces lists every space.
