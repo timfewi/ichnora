@@ -128,8 +128,9 @@ the remaining grant.
   eight words after skipping common English filler words. The full goal
   can trigger the same bounded follow-up as `question`. Use a focused
   `query` when an incidental identifier would distract from the goal.
-- `stale` in a context result counts matching claims left out because an
-  input changed, expired or cannot be checked. An empty preview with a count
+- `stale` in a context result counts claims that match the main query but were
+  left out because an input changed, expired or cannot be checked. A follow-up
+  lookup adds nothing to it. An empty preview with a count
   does not mean that nothing was recorded. List them with `search` and
   `view: "review"`.
 - With `context_explain`, `context --explain` or `memory_context` with

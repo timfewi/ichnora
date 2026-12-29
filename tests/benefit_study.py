@@ -101,7 +101,8 @@ def seed(service, project, cases):
 def lookup(service, project, question, via):
     if via == "recall":
         return service.call(project, "recall", stdin=json.dumps(dict(query=question)))["context"]
-    found = service.call(project, "context", question)["result"].get("context")
+    result = service.call(project, "context", question)["result"]
+    found = {key: result[key] for key in ("context", "stale") if result.get(key)}
     return json.dumps(found, ensure_ascii=False) if found else ""
 
 

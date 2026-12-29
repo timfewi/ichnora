@@ -198,6 +198,11 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 	if got := count("renamed checkrunner manifest"); got.Stale != 2 || got.Context != nil {
 		t.Fatalf("want two stale matches and no preview, got %+v", got)
 	}
+	for _, query := range []string{"what is it", "the at"} {
+		if got := count(query); got.Stale != 0 {
+			t.Fatalf("common words %q report %d stale claims", query, got.Stale)
+		}
+	}
 	if got := count("submarine"); got.Stale != 0 {
 		t.Fatalf("unrelated query reports %d stale claims", got.Stale)
 	}
