@@ -73,7 +73,7 @@ func objectiveQuery(goal string) (query string, ranking searchTerms) {
 	seen := make(map[string]bool)
 	for _, word := range queryWords(goal) {
 		parts, key := wordParts(word), foldText(word)
-		if len(parts) == 1 && commonWords[parts[0]] {
+		if commonWord(word, parts) {
 			common = word
 			continue
 		}

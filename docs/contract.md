@@ -138,7 +138,7 @@ the remaining grant.
   regular endings, so `archiving` finds `archived`. The parts of an identifier
   such as `retry_limit` must appear in sequence, while separate words also find
   an identifier that contains them. An identifier of common words only, such
-  as `to_be`, must be spelled the same. A query uses at most 32 distinct words of
+  as `to_be` or `__new__`, must be spelled the same. A query uses at most 32 distinct words of
   up to 64 characters. Common words alone find nothing, and source turns always
   need a topic word. With three or more topic words, a claim needs two of them.
   Without such a match, `search` and `context` return claims with one of the

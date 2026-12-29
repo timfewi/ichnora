@@ -158,4 +158,10 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview("--objective", "fix foobar FooBar deployment"); !slices.Equal(got, []string{exact}) {
 		t.Errorf("a plain spelling must not hide the identifier: %v", got)
 	}
+	secret := "clm_0123456789abcdef01234567"
+	capture("AlphaBeta gateway", "It follows "+secret, note)
+	guess := preview("--objective", secret+" AlphaZeta gateway")
+	if other := preview("--objective", "clm_fedcba987654321001234567 AlphaZeta gateway"); !slices.Equal(guess, other) {
+		t.Errorf("a hidden ID must not change the result: %v, %v", guess, other)
+	}
 }

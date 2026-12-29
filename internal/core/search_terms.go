@@ -171,6 +171,12 @@ func wordParts(word string) []string {
 	return strings.FieldsFunc(foldText(word), wordBreak)
 }
 
+// commonWord reports a plain common word. An identifier such as "__new__" is
+// none, although its only part is.
+func commonWord(word string, parts []string) bool {
+	return len(parts) == 1 && commonWords[parts[0]] && !strings.Contains(word, "_")
+}
+
 func parseTerms(query string) searchTerms {
 	var t searchTerms
 	seen := make(map[string]bool)
@@ -182,16 +188,15 @@ func parseTerms(query string) searchTerms {
 		if len(parts) == 0 {
 			continue
 		}
-		if len(parts) == 1 {
-			if commonWords[parts[0]] {
-				t.common = true
-				continue
-			}
-			parts[0] = stem(parts[0])
+		if commonWord(word, parts) {
+			t.common = true
+			continue
 		}
 		term := searchTerm{word: word, parts: parts}
-		if len(parts) > 1 && !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
+		if !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
 			term.literal = foldText(word)
+		} else if len(parts) == 1 {
+			parts[0] = stem(parts[0])
 		}
 		if key := term.key(); !seen[key] {
 			seen[key] = true
@@ -221,7 +226,7 @@ func (t searchTerms) match() string {
 	for i, term := range t.list {
 		forms[i] = `"` + term.word + `"`
 		base := term.parts[0]
-		if len(term.parts) > 1 || len(base) < minStem {
+		if len(term.parts) > 1 || term.literal != "" || len(base) < minStem {
 			continue
 		}
 		base = base[:min(len(base), max(prefixStem, len(base)-maxSuffix))]
@@ -249,13 +254,17 @@ func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicod
 // match the parts of an identifier.
 func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 	var found [maxTerms]bool
-	terms, matched := 0, make(map[string]bool)
-	hit := func(i int, word string) {
+	// An identifier is one match but uses all its words.
+	terms, matched, used := 0, make(map[string]bool), make(map[string]bool)
+	hit := func(i int, match string, words ...string) {
 		if !found[i] {
 			found[i] = true
 			terms++
 		}
-		matched[word] = true
+		matched[match] = true
+		for _, word := range words {
+			used[stem(word)] = true
+		}
 	}
 	scan := func(words []string) {
 		for len(words) > 0 {
@@ -266,17 +275,17 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 				}
 			}
 			if size > 1 {
-				hit(longest, t.list[longest].word)
+				hit(longest, t.list[longest].word, words[:size]...)
 			}
 			for i, term := range t.list {
-				if size > 1 || len(term.parts) > 1 || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
+				if size > 1 || len(term.parts) > 1 || term.literal != "" || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
 					continue
 				}
 				if base == "" {
 					base = stem(words[0])
 				}
 				if sameStem(term.parts[0], base) {
-					hit(i, base)
+					hit(i, base, words[0])
 				}
 			}
 			words = words[size:]
@@ -294,7 +303,7 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 					if word != term.literal {
 						return word
 					}
-					hit(i, word)
+					hit(i, word, word)
 					return "\x00"
 				})
 			}
@@ -302,7 +311,7 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 				scan(strings.FieldsFunc(piece, wordBreak))
 			}
 		}
-		return min(terms, len(matched))
+		return min(terms, len(matched), len(used))
 	}
 	inTitle = count(title)
 	total = inTitle

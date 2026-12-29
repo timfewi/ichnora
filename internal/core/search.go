@@ -376,7 +376,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return err
 		}
 		for _, cl := range batch {
-			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
+			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, candidates, supportMemo, rankNow, compact != nil)
 			if err != nil {
 				return err
 			}
