@@ -84,7 +84,7 @@ jobs:
           scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . project-check#supply-chain)
           # Keep package names and versions out of this step's logs.
           "$scanner/bin/check-supply-chain" go.mod flake.lock 2>&1 |
-            awk '/^project-check: advisory / { n++ } END { print n+0, "advisories. Run check-supply-chain locally for details." }'
+            awk '/^(project-check|checkflow): advisory / { n++ } END { print n+0, "advisories. Run check-supply-chain locally for details." }'
       - name: Resolve the pinned project-check core
         id: core
         run: |

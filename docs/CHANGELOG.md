@@ -5,6 +5,11 @@ for published downloads.
 
 ## Unreleased
 
+- Repository checks now use Checkflow with `.checkflow/config.json`. The
+  pre-commit hook runs `checkflow fast`, so commit inside `nix develop .`.
+- `ichnora run` recognizes `checkflow` and still accepts `project-check`.
+  It follows [Checkflow's configuration order](executions.md#checkflow),
+  including the older `.project-checks.json`.
 - Check the local Go and SQLite setup with `just doctor`. Run the temporary
   decision demo with `just demo` or `bash docs/examples/decision-demo.sh --build`.
 - Use `just check` for Go formatting checks, vet and tests. The optional
