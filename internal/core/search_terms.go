@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -9,15 +10,18 @@ import (
 
 const maxTerms = 32
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{N}_]+`)
+var wordRE = regexp.MustCompile(`[\p{L}\p{N}\p{Co}_]+`)
 
-// commonWords name no topic. They select nothing unless a query has no others.
+// commonWords name no topic. They neither select claims nor count as a match.
+// The last English line holds the pieces of contractions such as "don't". Words
+// that also name something technical, such as "bin", stay searchable.
 var commonWords = wordSet(`a about after again all also am an and any anything are as at be been before but by can
 	could did do does everything explain for from get give had has have he her here him his how i if in into is it
 	its just know let many may me more most my need new no not now of ok okay on one only or our out please she
 	should show so some something such tell than thank thanks that the their them then there these they thing things
 	think this those to too us use using very want was we were what when where which while who why will with would
 	yes you your
+	aren couldn d didn doesn don hadn hasn haven isn ll m re s shouldn t ve wasn weren won wouldn
 	aber alle als am auch auf aus bei bis bitte da danke dann das dass dein dem den denn der des die diese dieser
 	dieses dir doch du ein eine einem einen einer eines er es fur gibt haben hat hier ich ihr im ist ja jetzt kann
 	kannst kein keine konnen mach machen mal man mehr mein mir mit muss nach nein nicht noch nochmal nun nur ob oder
@@ -60,6 +64,9 @@ func foldText(text string) string {
 	}, strings.ToLower(text))
 }
 
+// minStem keeps short words such as "bed" whole.
+const minStem = 3
+
 var wordEndings = []string{"ing", "ed", "es", "er", "en", "e", "s"}
 
 // stem removes inflections that English and German share closely enough to
@@ -68,7 +75,7 @@ func stem(word string) string {
 	for {
 		base := word
 		for _, ending := range wordEndings {
-			if cut, found := strings.CutSuffix(word, ending); found && len(cut) >= 3 && !strings.HasSuffix(word, "ss") {
+			if cut, found := strings.CutSuffix(word, ending); found && len(cut) >= minStem && !strings.HasSuffix(word, "ss") {
 				base = cut
 				break
 			}
@@ -80,27 +87,27 @@ func stem(word string) string {
 	}
 }
 
-// A stem of this length may match a longer derived form such as a noun.
-const prefixStem = 5
+// A stem of at least prefixStem bytes also matches a derived form that is up to
+// maxSuffix bytes longer, such as a noun.
+const prefixStem, maxSuffix = 5, 5
 
 func sameStem(a, b string) bool {
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	return a == b || len(a) >= prefixStem && len(b)-len(a) <= 5 && strings.HasPrefix(b, a)
+	return a == b || len(a) >= prefixStem && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a)
 }
 
-// searchTerm holds the stems of one query word. An identifier with
-// underscores has several and matches when all of them do.
+// searchTerm is one query word. An ordinary word has its stem as the only
+// part. The parts of an identifier with underscores must appear in sequence.
 type searchTerm struct {
 	word  string
-	stems []string
+	parts []string
 }
 
 type searchTerms struct {
-	list   []searchTerm
-	need   int
-	common bool
+	list []searchTerm
+	need int
 }
 
 type matchLevel int
@@ -109,106 +116,106 @@ const (
 	matchFull  matchLevel = iota // enough of the query
 	matchTitle                   // too few terms, but one names the claim
 	matchWord                    // a coincidence in the text
-	matchNone
 )
 
 func (t searchTerms) level(hits, titleHits int) matchLevel {
 	switch {
 	case hits >= t.need:
 		return matchFull
-	case t.common || hits == 0:
-		return matchNone
 	case titleHits > 0:
 		return matchTitle
 	}
 	return matchWord
 }
 
+// weakMatch marks a claim that shares a single word with the query, outside its title.
+func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
+
 func parseTerms(query string) searchTerms {
-	var topic, common searchTerms
+	var t searchTerms
 	seen := make(map[string]bool)
 	for _, word := range wordRE.FindAllString(foldText(query), -1) {
-		if utf8.RuneCountInString(word) > 64 {
+		parts := strings.FieldsFunc(word, wordBreak)
+		if len(parts) == 0 || utf8.RuneCountInString(word) > 64 || len(t.list) == maxTerms {
 			continue
 		}
-		term := searchTerm{word: word}
-		for part := range strings.FieldsFuncSeq(word, wordBreak) {
-			term.stems = append(term.stems, stem(part))
+		if len(parts) == 1 {
+			if commonWords[parts[0]] {
+				continue
+			}
+			parts[0] = stem(parts[0])
 		}
-		key := strings.Join(term.stems, "_")
-		if key == "" || seen[key] {
-			continue
+		if key := strings.Join(parts, "_"); !seen[key] {
+			seen[key] = true
+			t.list = append(t.list, searchTerm{word, parts})
 		}
-		seen[key] = true
-		into := &topic
-		if commonWords[word] {
-			into = &common
-		}
-		if len(into.list) < maxTerms {
-			into.list = append(into.list, term)
-		}
-	}
-	if len(topic.list) == 0 {
-		common.need, common.common = len(common.list), true
-		return common
 	}
 	// One shared word is a coincidence in a longer prompt.
-	topic.need = 1
-	if len(topic.list) > 2 {
-		topic.need = 2
+	t.need = 1
+	if len(t.list) > 2 {
+		t.need = 2
 	}
-	return topic
+	return t
 }
 
-// match quotes every form so user input cannot inject FTS5 syntax. It may
-// admit unrelated longer words, which hits rejects.
+// match quotes every form so user input cannot inject FTS5 syntax. It admits
+// every claim that hits can count and unrelated longer words, which hits rejects.
 func (t searchTerms) match() string {
-	var forms []string
-	for _, term := range t.list {
-		forms = append(forms, `"`+term.word+`"`)
-		if len(term.stems) > 1 {
+	forms := make([]string, len(t.list))
+	for i, term := range t.list {
+		base := term.parts[0]
+		if len(term.parts) > 1 || len(base) < minStem {
+			forms[i] = `"` + term.word + `"`
 			continue
 		}
-		if base := term.stems[0]; len(base) > 3 {
-			forms = append(forms, `"`+base+`" *`)
-		} else {
-			for _, ending := range append(wordEndings, "") {
-				forms = append(forms, `"`+base+ending+`"`)
-			}
-		}
+		base = base[:min(len(base), max(prefixStem, len(base)-maxSuffix))]
+		forms[i] = `"` + strings.ToValidUTF8(base, "") + `" *`
 	}
 	return strings.Join(forms, " OR ")
 }
 
-func wordBreak(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+// wordBreak separates words like the FTS5 tokenizer, which keeps private-use
+// characters.
+func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co) }
 
-// hits counts the terms in the title and in both texts together.
+// hits counts the matched terms in the title and in both texts together. It
+// returns no more than the number of distinct words that matched, so a single
+// word never answers two terms. For the limit of two terms in need, this is
+// exact in any order of words. An identifier counts as one word.
 func (t searchTerms) hits(title, text string) (inTitle, total int) {
-	var found [maxTerms]int
-	count := func(text string) (n int) {
-		for word := range strings.FieldsFuncSeq(foldText(text), wordBreak) {
-			base := ""
+	var found [maxTerms]bool
+	terms, matched := 0, make(map[string]bool)
+	hit := func(i int, word string) {
+		if !found[i] {
+			found[i] = true
+			terms++
+		}
+		matched[word] = true
+	}
+	count := func(text string) int {
+		words := strings.FieldsFunc(foldText(text), wordBreak)
+		for len(words) > 0 {
+			size, base := 1, ""
 			for i, term := range t.list {
-				for j, part := range term.stems {
-					if found[i]&(1<<j) != 0 || part[0] != word[0] {
-						continue
-					}
-					if base == "" {
-						base = stem(word)
-					}
-					if sameStem(part, base) {
-						found[i] |= 1 << j
-					}
+				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) {
+					hit(i, term.word)
+					size = n
 				}
 			}
-		}
-		for i, term := range t.list {
-			if found[i] == 1<<len(term.stems)-1 {
-				n++
+			for i, term := range t.list {
+				if size > 1 || len(term.parts) > 1 || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
+					continue
+				}
+				if base == "" {
+					base = stem(words[0])
+				}
+				if sameStem(term.parts[0], base) {
+					hit(i, base)
+				}
 			}
+			words = words[size:]
 		}
-		return n
+		return min(terms, len(matched))
 	}
-	inTitle = count(title)
-	return inTitle, count(text)
+	return count(title), count(text)
 }

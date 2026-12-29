@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -98,9 +99,56 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 	return e
 }
 
+// shortTempDir returns an absolute directory without links. Unix socket paths
+// are limited to about 100 bytes, so a long TMPDIR falls back to /tmp.
+func shortTempDir(t testing.TB) string {
+	t.Helper()
+	for _, candidate := range []string{os.TempDir(), "/tmp"} {
+		resolved, err := filepath.Abs(candidate)
+		if err == nil {
+			resolved, err = filepath.EvalSymlinks(resolved)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(resolved) <= 64 {
+			return resolved
+		}
+	}
+	t.Fatal("no temporary directory leaves room for a socket path")
+	return ""
+}
+
+func TestServiceStartsUnderLongTemporaryDirectory(t *testing.T) {
+	short, err := os.MkdirTemp(shortTempDir(t), "ich")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	long := filepath.Join(short, strings.Repeat("d", 120))
+	link := filepath.Join(short, "link")
+	if err := errors.Join(os.Mkdir(long, 0o700), os.Symlink(long, link)); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(short)
+	for name, dir := range map[string]string{"direct": long, "through a link": link, "relative": "link", "short": "."} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TMPDIR", dir)
+			e := newEnv(t, nil)
+			e.must(e.root, "", "enroll", e.alpha)
+			if n := max(len(e.cfg.AgentSocket), len(e.cfg.AdminSocket)); n > 100 {
+				t.Fatalf("socket path has %d bytes", n)
+			}
+		})
+	}
+}
+
 // configureEnv leaves the empty state directory for the chosen service.
 func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
 	t.Helper()
+	if parent == "" {
+		parent = shortTempDir(t)
+	}
 	root, err := os.MkdirTemp(parent, "ich")
 	if err != nil {
 		t.Fatal(err)

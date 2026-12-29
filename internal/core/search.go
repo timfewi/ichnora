@@ -296,7 +296,7 @@ func (c *Core) Search(ctx context.Context, caller Caller, req contract.SearchReq
 
 func compactItems(items []contract.Item) {
 	for i, it := range items {
-		items[i] = contract.Item{ID: it.ID, Group: it.Group, Kind: it.Kind, Status: it.Status, Revision: it.Revision, Applicability: it.Applicability, ReasonCode: it.ReasonCode, ReviewDue: it.ReviewDue, ConflictCount: len(it.ConflictsWith)}
+		items[i] = contract.Item{ID: it.ID, Group: it.Group, Kind: it.Kind, Status: it.Status, Revision: it.Revision, Applicability: it.Applicability, ReasonCode: it.ReasonCode, ReviewDue: it.ReviewDue, WeakMatch: it.WeakMatch, ConflictCount: len(it.ConflictsWith)}
 	}
 }
 
@@ -329,11 +329,16 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	}
 	terms := parseTerms(req.Query)
 	match := terms.match()
-	if req.Query != "" && match == "" {
+	if req.Query != "" && !wordRE.MatchString(req.Query) {
 		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
+	// A selected task, session, file or derivation already defines relevance.
+	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
+	if req.Query != "" && match == "" && !selected {
+		return res, nil // common words only
+	}
 
 	wantKind := func(k string) bool {
 		if len(req.Kinds) == 0 {
@@ -356,8 +361,6 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			match = ""
 		}
 	}
-	// A selected task, session, file or derivation already defines relevance.
-	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
 	if match == "" || selected || req.View == "all" || req.View == "review" {
 		terms.need = 0
 	}
@@ -389,7 +392,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	if err != nil {
 		return nil, err
 	}
-	if compact == nil && req.FileFilter == "" && req.Query != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
+	if compact == nil && req.FileFilter == "" && match != "" && wantKind("source") && req.View != "history" && req.View != "review" && req.DerivedFrom == "" {
 		turns, err := turnCandidates(ctx, snapshot, s, req, match, since, until, terms)
 		if err != nil {
 			return nil, err
@@ -400,9 +403,6 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		all = append(all, turns...)
 	}
 
-	for i := range all {
-		all[i].item.WeakMatch = all[i].match == matchWord
-	}
 	// Conflicts take priority even under a small response budget.
 	sort.SliceStable(all, func(i, j int) bool {
 		a, b := all[i], all[j]

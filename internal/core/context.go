@@ -344,6 +344,8 @@ func repeatsTitle(body, title string) bool {
 	return found && (suffix == "" || strings.ContainsRune(" :;,.!?", rune(suffix[0])))
 }
 
+// contextReferenceMatch scores a claim about a requested file or about a symbol
+// that the query names.
 func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {
 	symbols := wordRE.FindAllString(req.Query, 32)
 	best := 0.0
@@ -352,7 +354,7 @@ func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {
 		if ref.Detail.Path != "" && slices.Contains(req.Files, ref.Detail.Path) {
 			score += 6
 		}
-		if ref.Detail.Symbol != "" && slices.Contains(symbols, ref.Detail.Symbol) {
+		if ref.Detail.Symbol != "" && !commonWords[foldText(ref.Detail.Symbol)] && slices.Contains(symbols, ref.Detail.Symbol) {
 			score += 6
 		}
 		best = max(best, score)
