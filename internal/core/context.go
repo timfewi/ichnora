@@ -92,6 +92,7 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 			return nil, 0, err
 		}
 		items, partial = contextItems(found)
+		res.Stale = found.Omitted.Stale
 		partial = partial || !found.Complete || found.Followup != nil && !found.Followup.Complete
 		block.Omitted = block.Omitted || partial || len(items) > limit
 		block.Items = items[:min(len(items), limit)]

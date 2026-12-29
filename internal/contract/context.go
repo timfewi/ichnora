@@ -22,6 +22,7 @@ type ContextResult struct {
 	Selection   string              `json:"selection,omitempty"`
 	Shortlist   *Shortlist          `json:"shortlist,omitempty"`
 	Context     *ContextBlock       `json:"context,omitempty"`
+	Stale       int                 `json:"stale,omitempty" jsonschema:"matching claims left out because their inputs changed, expired or cannot be checked. List them with memory_search and view review"`
 	Explanation *ContextExplanation `json:"explanation,omitempty"`
 }
 

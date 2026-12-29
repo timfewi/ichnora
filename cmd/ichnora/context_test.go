@@ -176,6 +176,38 @@ func TestMemoryContextParityAndChangedEvidence(t *testing.T) {
 	}
 }
 
+func TestMemoryContextReportsStaleMatches(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	rule := contract.Ref{Kind: "file", Path: "rule.txt"}
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "one\n")
+	old := e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "Runner renamed to checkrunner", Depends: []contract.Ref{rule}},
+		contract.ClaimInput{Kind: "decision", Title: "Checkrunner uses one manifest", Depends: []contract.Ref{rule}},
+		contract.ClaimInput{Kind: "decision", Title: "Lighthouse color", Body: "Seen next to the checkrunner.", Depends: []contract.Ref{rule}})
+	count := func(query string) contract.ContextResult {
+		t.Helper()
+		var got contract.ContextResult
+		e.must(e.alpha, "", "context", query).into(t, &got)
+		return got
+	}
+	if got := count("checkrunner manifest"); got.Stale != 0 || got.Context == nil {
+		t.Fatalf("current claims reported as stale: %+v", got)
+	}
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "two\n")
+	if got := count("renamed checkrunner manifest"); got.Stale != 2 || got.Context != nil {
+		t.Fatalf("want two stale matches and no preview, got %+v", got)
+	}
+	if got := count("submarine"); got.Stale != 0 {
+		t.Fatalf("unrelated query reports %d stale claims", got.Stale)
+	}
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Runner is now called checkrunner",
+		ExpiresAt: "2099-01-01T00:00:00Z", Supersedes: old[:1]})
+	if got := count("renamed checkrunner manifest"); got.Stale != 1 || got.Context == nil {
+		t.Fatalf("replaced claims must not count, got %+v", got)
+	}
+}
+
 func TestMemoryContextSmallBudgetKeepsConflictCaveats(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha)
