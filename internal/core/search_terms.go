@@ -10,15 +10,18 @@ import (
 
 const maxTerms = 32
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{N}_]+`)
+var wordRE = regexp.MustCompile(`[\p{L}\p{N}\p{Co}_]+`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
+// The last English line holds the pieces of contractions such as "don't". Words
+// that also name something technical, such as "bin", stay searchable.
 var commonWords = wordSet(`a about after again all also am an and any anything are as at be been before but by can
 	could did do does everything explain for from get give had has have he her here him his how i if in into is it
 	its just know let many may me more most my need new no not now of ok okay on one only or our out please she
 	should show so some something such tell than thank thanks that the their them then there these they thing things
 	think this those to too us use using very want was we were what when where which while who why will with would
 	yes you your
+	aren couldn d didn doesn don hadn hasn haven isn ll m re s shouldn t ve wasn weren won wouldn
 	aber alle als am auch auf aus bei bis bitte da danke dann das dass dein dem den denn der des die diese dieser
 	dieses dir doch du ein eine einem einen einer eines er es fur gibt haben hat hier ich ihr im ist ja jetzt kann
 	kannst kein keine konnen mach machen mal man mehr mein mir mit muss nach nein nicht noch nochmal nun nur ob oder
@@ -171,39 +174,48 @@ func (t searchTerms) match() string {
 	return strings.Join(forms, " OR ")
 }
 
-func wordBreak(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+// wordBreak separates words like the FTS5 tokenizer, which keeps private-use
+// characters.
+func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co) }
 
-// hits counts the terms in the title and in both texts together. A word of the
-// claim answers one term at most, however often it occurs.
+// hits counts the matched terms in the title and in both texts together. It
+// returns no more than the number of distinct words that matched, so a single
+// word never answers two terms. For the limit of two terms in need, this is
+// exact in any order of words. An identifier counts as one word.
 func (t searchTerms) hits(title, text string) (inTitle, total int) {
 	var found [maxTerms]bool
-	var used []string
-	count := func(text string) {
+	terms, matched := 0, make(map[string]bool)
+	hit := func(i int, word string) {
+		if !found[i] {
+			found[i] = true
+			terms++
+		}
+		matched[word] = true
+	}
+	count := func(text string) int {
 		words := strings.FieldsFunc(foldText(text), wordBreak)
-		for at, word := range words {
-			base := ""
+		for len(words) > 0 {
+			size, base := 1, ""
 			for i, term := range t.list {
-				if found[i] || term.parts[0][0] != word[0] {
-					continue
-				}
-				if n := len(term.parts); n > 1 {
-					found[i] = at+n <= len(words) && slices.Equal(words[at:at+n], term.parts)
-				} else if !commonWords[word] {
-					if base == "" {
-						base = stem(word)
-					}
-					if found[i] = sameStem(term.parts[0], base) && !slices.Contains(used, base); found[i] {
-						used = append(used, base)
-					}
-				}
-				if found[i] {
-					total++
+				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) {
+					hit(i, term.word)
+					size = n
 				}
 			}
+			for i, term := range t.list {
+				if size > 1 || len(term.parts) > 1 || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
+					continue
+				}
+				if base == "" {
+					base = stem(words[0])
+				}
+				if sameStem(term.parts[0], base) {
+					hit(i, base)
+				}
+			}
+			words = words[size:]
 		}
+		return min(terms, len(matched))
 	}
-	count(title)
-	inTitle = total
-	count(text)
-	return inTitle, total
+	return count(title), count(text)
 }

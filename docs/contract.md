@@ -129,8 +129,9 @@ the remaining grant.
   `working` (default), `history`, `review` or `all`. Review includes conflicts,
   leads, stale, expired and review-due claims. Filter by `kinds`, `task_id`,
   `session_id`, direct `derived_from`, or inclusive `since` and `until`
-  (observation or creation time). `files` boosts rank, and a claim about one of
-  them needs only one query word. `file_filter` requires
+  (observation or creation time). `files` boosts rank. A claim about one of them
+  needs only one query word. In context previews this also applies to a claim
+  about a code symbol that the query names. `file_filter` requires
   an exact local file, AST or JSON-field path relative to the project.
   `projection: "compact"` keeps ranked IDs and verdicts.
 - Queries ignore case, Latin diacritics, common English and German words and
@@ -143,8 +144,8 @@ the remaining grant.
   source claim list every match.
 - `weak_match` marks an item that contains only one query word, outside its
   title. Prompt recall leaves such items out.
-- A claim in conflict with a returned claim is kept if it contains any query
-  word. `conflicts_with` names every visible partner.
+- The direct conflict partners of a matching claim are kept if they contain any
+  query word. `conflicts_with` names every visible partner.
 - An optional `question` (2,048 bytes) can trigger one bounded local
   `followup` on the first working page. It shares the response budget.
   Primary totals and cursors exclude it. Request history explicitly when needed.

@@ -62,7 +62,7 @@ func TestSingleWordMatches(t *testing.T) {
 	if got := e.search(e.alpha, "token timeout"); len(got.Items) != 1 || got.Items[0].WeakMatch || !recalled("token timeout") {
 		t.Fatalf("a word in the title is enough: %+v", got.Items)
 	}
-	for _, query := range []string{"them", "the at", "what is it"} {
+	for _, query := range []string{"them", "the at", "what is it", "don't"} {
 		if got := e.search(e.alpha, query); len(got.Items) != 0 || !got.Complete || recalled(query) {
 			t.Fatalf("common words %q selected %+v", query, got.Items)
 		}
