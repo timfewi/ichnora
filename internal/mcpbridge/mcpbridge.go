@@ -3,6 +3,7 @@
 package mcpbridge
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -158,6 +159,19 @@ func evidenceSchema() *jsonschema.Schema {
 	return &s
 }
 
+// clientName returns the name and version the harness sent at initialization.
+func clientName(s *mcp.Server) string {
+	for session := range s.Sessions() {
+		if p := session.InitializeParams(); p != nil && p.ClientInfo != nil && p.ClientInfo.Name != "" {
+			if p.ClientInfo.Version == "" {
+				return p.ClientInfo.Name
+			}
+			return p.ClientInfo.Name + "/" + p.ClientInfo.Version
+		}
+	}
+	return ""
+}
+
 // Server builds the MCP server.
 func Server(version string, client server.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ichnora", Version: version}, &mcp.ServerOptions{Instructions: Instructions})
@@ -175,6 +189,8 @@ func Server(version string, client server.Client) *mcp.Server {
 		}
 	})
 	call := func(ctx context.Context, op string, req any) (*mcp.CallToolResult, any, error) {
+		client := client
+		client.Author = cmp.Or(client.Author, clientName(s))
 		out, perr := client.Call(ctx, op, req)
 		res := &mcp.CallToolResult{IsError: perr != nil}
 		if out == nil && perr != nil {

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.29.0"
+	ReleaseVersion  = "0.30.0"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
@@ -28,6 +28,17 @@ const (
 	// TimeFormat is fixed-width UTC, so stored timestamps sort lexically.
 	TimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 )
+
+// Author reduces a client-supplied label to at most 64 printable characters.
+func Author(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._/@+-", r) {
+			return r
+		}
+		return '-'
+	}, strings.TrimSpace(s))
+	return strings.Trim(s[:min(len(s), 64)], "-")
+}
 
 // Code is a documented protocol error code.
 type Code string

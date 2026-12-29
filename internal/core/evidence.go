@@ -66,6 +66,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	res.ValidFrom, res.ReviewDueAt, res.ExpiresAt = cl.ValidFrom, cl.ReviewDueAt, cl.Expires
 	res.ReviewDue = cl.ReviewDueAt != "" && cl.ReviewDueAt <= ev.now
 	res.DecisionRecord = cl.Kind == "decision"
+	_, res.Author = originLabel(cl.Origin)
 	projected, err := projectRefs(ctx, db, s, refs, cl.Project != s.ProjectID)
 	if err != nil {
 		return nil, 0, err

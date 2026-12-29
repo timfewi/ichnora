@@ -507,7 +507,7 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 		if err := checkReplacements(ctx, tx, s, req); err != nil {
 			return err
 		}
-		origin := mustJSON(map[string]string{"role": "capture", "via": "service"})
+		origin := caller.origin()
 		var touched []string
 		for _, p := range prepared {
 			if len(p.in.Supersedes) > 0 && p.validFrom > a.at {

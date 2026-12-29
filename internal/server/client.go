@@ -18,7 +18,9 @@ import (
 type Client struct {
 	Socket string
 	// Role optionally narrows the socket's roles (comma-separated).
-	Role    string
+	Role string
+	// Author labels written records with the calling client.
+	Author  string
 	Timeout time.Duration
 }
 
@@ -54,6 +56,9 @@ func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract
 	httpReq.Header.Set("Content-Type", "application/json")
 	if c.Role != "" {
 		httpReq.Header.Set(RoleHeader, c.Role)
+	}
+	if author := contract.Author(c.Author); author != "" {
+		httpReq.Header.Set(AuthorHeader, author)
 	}
 	// A socket request has exactly one destination. Following a redirect
 	// could submit the same mutation a second time.

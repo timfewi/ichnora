@@ -73,6 +73,7 @@
         "decision_record": {
           "type": "boolean"
         },
+        "author": { "type": "string", "minLength": 1, "maxLength": 64 },
         "source_worktree": {
           "type": "string"
         },

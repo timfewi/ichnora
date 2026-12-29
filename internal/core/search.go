@@ -211,19 +211,19 @@ func preview(s string) (string, bool) {
 	return contract.Truncate(s, contract.PreviewBytes)
 }
 
-func originLabel(origin string) string {
+func originLabel(origin string) (label, author string) {
 	var o map[string]string
 	if json.Unmarshal([]byte(origin), &o) != nil {
-		return "unknown"
+		return "unknown", ""
 	}
-	label := o["role"]
+	label = o["role"]
 	if o["harness"] != "" {
 		label += ":" + o["harness"]
 	}
 	if o["session"] != "" {
 		label += " " + o["session"]
 	}
-	return label
+	return label, o["author"]
 }
 
 // Search runs scoped, deterministic lexical retrieval. Scope is applied in
@@ -696,10 +696,11 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 				}
 			}
 		}
+		origin, author := originLabel(cl.Origin)
 		data := withoutEmpty(map[string]any{"kind": cl.Kind, "title": cl.Title, "body": cl.Body, "rationale": cl.Rationale,
 			"alternatives": alts, "consequences": effects, "task_id": cl.Task, "status_reason": cl.Reason, "replaced_by": cl.SupersededBy,
 			"conflicts_with": conflicts, "refs": outRefs, "independent_support": len(roots), "derivation": cl.Transform,
-			"provenance": withoutEmpty(map[string]any{"origin": originLabel(cl.Origin), "created_at": contract.Seconds(cl.Created),
+			"provenance": withoutEmpty(map[string]any{"origin": origin, "author": author, "created_at": contract.Seconds(cl.Created),
 				"event_time": contract.Seconds(cl.EventTime), "validated_at": contract.Seconds(cl.Validated), "expires_at": cl.Expires, "valid_from": cl.ValidFrom, "review_due_at": cl.ReviewDueAt})})
 		if cl.ReviewDueAt != "" && cl.ReviewDueAt <= ev.now {
 			data["review_due"] = true
@@ -748,8 +749,12 @@ func (c *Core) readOne(ctx context.Context, db querier, ev *evaluator, s Scope, 
 		if err := projectCheckpoint(ctx, db, s, &cp); err != nil {
 			return contract.Record{}, false, err
 		}
-		return contract.Record{ID: id, Type: "checkpoint", Data: raw(map[string]any{"task_id": task, "revision": revision,
-			"accepted": accepted, "origin": originLabel(origin), "created_at": created, "checkpoint": cp})}, true, nil
+		label, author := originLabel(origin)
+		data := map[string]any{"task_id": task, "revision": revision, "accepted": accepted, "origin": label, "created_at": created, "checkpoint": cp}
+		if author != "" {
+			data["author"] = author
+		}
+		return contract.Record{ID: id, Type: "checkpoint", Data: raw(data)}, true, nil
 	case strings.HasPrefix(id, "evt_"):
 		var e struct {
 			Session, Kind, Ingested, Source, Digest, Adapter, Flags, Tool, Outcome, Text, Invalid, Basis string

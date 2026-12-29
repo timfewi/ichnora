@@ -248,7 +248,7 @@ func (c *Core) Task(ctx context.Context, caller Caller, req contract.TaskRequest
 		return nil
 	}
 	plan.apply = func(tx *sql.Tx, a *acknowledgement) error {
-		origin := mustJSON(map[string]string{"role": "capture"})
+		origin := caller.origin()
 		checkDecisions := func(cp contract.Checkpoint) error {
 			for _, id := range cp.Decisions {
 				if _, ok, err := inScopeClaim(ctx, tx, s, id); err != nil {
