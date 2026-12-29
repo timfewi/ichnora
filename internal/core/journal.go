@@ -327,15 +327,15 @@ func (j *journal) visibilityChange(change func() error) error {
 type premiseEdge struct{ claim, source string }
 
 // sharedPremises lists derivations that rest on a visible foreign claim, also
-// through other foreign claims that the same project can see.
+// through any other claims that the same project can see.
 func (j *journal) sharedPremises() (map[premiseEdge]bool, error) {
 	rows, err := j.tx.QueryContext(j.ctx, `WITH RECURSIVE premises(claim,project,source) AS (
       SELECT child.id,child.project_id,source.id FROM refs r JOIN claims child ON child.id=r.claim_id
       JOIN claims source ON source.id=r.ref
       WHERE r.kind='claim' AND r.role='support' AND child.project_id!=source.project_id AND `+visiblePremiseSQL+`
-      UNION SELECT p.claim,p.project,g.claim_id FROM premises p JOIN refs r ON r.claim_id=p.source
-      JOIN grants g ON g.claim_id=r.ref AND g.project_id=p.project
-      WHERE r.kind='claim' AND r.role='support')
+      UNION SELECT p.claim,p.project,c.id FROM premises p JOIN refs r ON r.claim_id=p.source JOIN claims c ON c.id=r.ref
+      WHERE r.kind='claim' AND r.role='support' AND (c.project_id=p.project OR
+      EXISTS (SELECT 1 FROM grants g WHERE g.claim_id=c.id AND g.project_id=p.project)))
       SELECT claim,source FROM premises`)
 	if err != nil {
 		return nil, err

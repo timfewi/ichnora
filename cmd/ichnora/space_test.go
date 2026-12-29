@@ -290,3 +290,38 @@ func TestDerivativeFollowsAnIndirectPremise(t *testing.T) {
 	share()
 	expect("source shared again", "inferred")
 }
+
+func TestDerivativeFollowsPremisesAcrossProjects(t *testing.T) {
+	e := newEnv(t, nil)
+	alpha, beta := e.enroll(e.alpha), e.enroll(e.beta)
+	expiry := futureExpiry()
+	base := e.captureIDs(e.beta,
+		contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: expiry},
+		contract.ClaimInput{Kind: "decision", Title: "Ports start at 9000", ExpiresAt: expiry})
+	share := func(claim, to string) string {
+		var grant core.Share
+		e.must(e.root, "", "share", claim, "--to", to).into(t, &grant)
+		return grant.ID
+	}
+	derive := func(dir, title string, premises ...string) string {
+		return e.captureIDs(dir, contract.ClaimInput{Kind: "summary", Title: title, DerivedFrom: premises})[0]
+	}
+	baseGrant := share(base[0], alpha)
+	middle := derive(e.alpha, "Logs use UTC", base[0])
+	middleGrant := share(middle, beta)
+	mixed := derive(e.beta, "Gateway logs use UTC on port 9001", middle, base[1])
+	share(mixed, alpha)
+	last := derive(e.alpha, "Gateway reports use UTC", mixed)
+	expect := func(stage, status string) {
+		t.Helper()
+		var read contract.ReadResult
+		e.must(e.alpha, "", "read", last).into(t, &read)
+		if got := read.Records[0].Status; got != status {
+			t.Errorf("%s: got %s, want %s", stage, got, status)
+		}
+	}
+	e.must(e.root, "", "revoke", middleGrant)
+	expect("own premise remains", "inferred")
+	e.must(e.root, "", "revoke", baseGrant)
+	expect("no visible premise left", "unsupported")
+}
