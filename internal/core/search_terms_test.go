@@ -36,9 +36,45 @@ func TestTermHits(t *testing.T) {
 		{"gateway unavailable timeout", "See [unavailable]", "gateway [unavailable]", 0, 1},
 		{"gateway unavailable timeout", "", "gateway unavailable", 0, 2},
 		{"pump_limit", "", "pump [unavailable] limit", 0, 0},
+		{"__new__", "", "__new__port[unavailable] and [unavailable]port__new__", 0, 0},
+		{"__new__", "", "__new__[unavailable]", 0, 0},
+		{"port gateway", "", "x\u0378port and gateway", 0, 1},
+		{"\U0010FFFF \U0010FFFF\U0010FFFF\U0010FFFF\U0010FFFF", "", "It follows [unavailable]", 0, 0},
+		{"port gateway", "", "port[unavailable] and [unavailable]gateway", 0, 0},
+		{"port gateway", "", "port_[unavailable], [unavailable] gateway", 0, 2},
+		{"unavailable", "", "The state is [UNAVAILABLE]", 0, 1},
+		{"unavailable", "", "The state is [Unávailable]", 0, 1},
+		{"echo_echo echo timeout", "", "echo echo echo", 0, 1},
+		{"echo_echo echo timeout", "", "echo_echo", 0, 1},
+		{"limit_in limits_out timeout", "", "limit_in limits_out", 0, 2},
+		{"limits_out limit_in timeout", "", "limit_in limits_out", 0, 2},
+		{"limits_in limits timeout", "", "limits in limits", 0, 1},
+		{"retry_after retry timeout", "", "retry after retry", 0, 1},
+		{"__new__", "", "Override __new__ first", 0, 1},
+		{"__new__", "", "A new file", 0, 0},
+		{"new", "", "Override __new__ first", 0, 0},
+		{"in_use in_us timeout", "", "in_use in_us", 0, 2},
+		{"retry_limits", "", "Set retry_limit first", 0, 0},  // a different name
+		{"in_use in_use_flag flag", "", "in_use flag", 0, 2}, // both are query words
+		{"gateway [unavailable] timeout", "", "gateway unavailable", 0, 1},
 		{"ΦΩΣ", "φως", "", 1, 1},
 		{"hop", "hộp", "", 1, 1},
 		{"hộp", "ho\u0323\u0302p", "", 1, 1},
+		{"to_be", "To be or not to be", "", 0, 0},
+		{"to_be", "", "Set TO_BE first", 0, 1},
+		{"to_be", "To be auto_begin", "", 0, 0},
+		{"to_be gateway timeout", "", "To be a gateway with auto_begin", 0, 1},
+		{"to__be to_be", "", "Set to_be first", 0, 1},
+		{"to_be to__be", "", "Set to_be first", 0, 1},
+		{"in_use in_use_flag timeout", "", "in_use flag", 0, 1},
+		{"in_use_flag in_use timeout", "", "in_use flag", 0, 1},
+		{"in_use in_use_flag timeout", "", "in_use_flag", 0, 1},
+		{"in_use in_use_flag timeout", "", "in_use or in_use_flag", 0, 2},
+		{"to_be pump_limit", "", "pump to_be limit", 0, 1},
+		{"to_be to__be", "", "Set to_be, not to__be", 0, 2},
+		{"Widget42", "", "Widget and Widget4", 0, 0},
+		{"Widget", "", "Widget42", 0, 0},
+		{"Widget42", "", "both widget42s", 0, 1},
 		{"man", "man pages", "", 1, 1},
 		{"dir", "dir command", "", 1, 1},
 		{"GET", "Retry GET requests", "", 1, 1},
@@ -171,5 +207,14 @@ func TestIndexCoversWordMatches(t *testing.T) {
 	}
 	if matched <= len(words) {
 		t.Fatalf("only %d pairs matched", matched)
+	}
+}
+
+func TestFollowupKeepsOtherSpellingsOfThePlaceholder(t *testing.T) {
+	if got := expandRecallQuery("Why [UNAVAILABLE] or [unavailable]?", "gateway"); got != "unavailable" {
+		t.Errorf("got %q", got)
+	}
+	if got := expandRecallQuery("Is it [unavailable]?", "gateway"); got != "" {
+		t.Errorf("got %q", got)
 	}
 }

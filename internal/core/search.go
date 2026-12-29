@@ -326,16 +326,22 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return nil, errRef
 		}
 	}
-	terms := parseTerms(req.Query)
+	// Any ID that the caller may not see leaves the query, so a guess tells nothing.
+	var err error
+	if req.Query, err = visibleText(ctx, snapshot, s, req.Query); err != nil {
+		return nil, err
+	}
+	terms, hidden := parseTerms(req.Query), strings.Contains(req.Query, hiddenClaim)
 	match := terms.match()
-	if req.Query != "" && match == "" && !terms.common {
+	if req.Query != "" && match == "" && !terms.common && !hidden {
 		return nil, errNoWords
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
 		Notice: Notice, Budget: contract.BudgetInfo{MaxBytes: budget, Unit: contract.BudgetUnit}}
 	// A selected task, session, file or derivation already defines relevance.
 	selected := req.TaskID != "" || req.SessionID != "" || req.FileFilter != "" || req.DerivedFrom != ""
-	onlyCommon := req.Query != "" && match == "" && !selected
+	// A hidden ID is a topic that no claim can match.
+	nothing := req.Query != "" && match == "" && (!selected || hidden)
 
 	wantKind := func(k string) bool {
 		if len(req.Kinds) == 0 {
@@ -355,6 +361,10 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	candidates := terms
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
+		// The whole objective ranks the claims that its shorter query selects.
+		if len(compact.goal.list) > 0 {
+			terms = compact.goal
+		}
 		if compact.taskIndex {
 			match, candidates = "", searchTerms{}
 		}
@@ -372,7 +382,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return err
 		}
 		for _, cl := range batch {
-			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact)
+			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
 			if err != nil {
 				return err
 			}
@@ -385,7 +395,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		}
 		return nil
 	}
-	if !onlyCommon {
+	if !nothing {
 		if err := walkClaimBatches(ctx, snapshot, s, req, candidates, since, until, collect, checkpointIDs...); err != nil {
 			return nil, err
 		}
