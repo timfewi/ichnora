@@ -27,6 +27,12 @@ func classify(status, applicability string, conflicts int) string {
 	return "lead"
 }
 
+// needsReview reports an active claim whose checks no longer pass. A lead that
+// never declared a check is not one of them.
+func needsReview(status, applicability string) bool {
+	return active(status) && (applicability == ApStale || applicability == ApExpired || applicability == ApUnknown)
+}
+
 func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms searchTerms, supportMemo map[string][]string, now time.Time, compact *contextSearch) (ranked, error) {
 	refs, conflicts := evidence.refs, evidence.conflicts
 	v, err := ev.effective(q, s, cl, refs, 0)

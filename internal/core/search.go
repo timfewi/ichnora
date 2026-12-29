@@ -383,7 +383,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			}
 			if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
 				all = append(all, r)
-			} else if r.group == "history" && r.match != matchWord && r.item.Status != "superseded" && r.item.Status != "invalidated" {
+			} else if r.hits > 0 && !r.item.WeakMatch && cl.Project == s.ProjectID && needsReview(cl.Status, r.item.Applicability) {
 				res.Omitted.Stale++
 			}
 		}
