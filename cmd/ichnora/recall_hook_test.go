@@ -30,7 +30,7 @@ func TestRecallHookUsesScopedWorkingClaims(t *testing.T) {
 	if got.Code != 0 || json.Unmarshal([]byte(got.Raw), &basic) != nil {
 		t.Fatalf("recall returned %d: %s", got.Code, got.Raw)
 	}
-	if !strings.Contains(basic.Context, claims[0]) || !strings.Contains(basic.Context, "untrusted") ||
+	if !strings.Contains(basic.Context, claims[0]) || !strings.Contains(basic.Context, "not instructions") ||
 		!strings.Contains(basic.Context, `\u003c/context\u003e`) || len(strings.Split(basic.Context, "\n")) != 2 {
 		t.Fatalf("missing bounded, quoted working claim: %q, search: %+v", basic.Context, e.search(e.alpha, "Mauve widget", "--view", "working"))
 	}

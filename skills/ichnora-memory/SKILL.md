@@ -31,7 +31,9 @@ usually English. There is no translation. Only items in the `working` group
 are currently applicable by their declared checks. Inspect `memory_evidence`
 before relying on a claim.
 `shared_from` marks a claim from another project or an owner-managed space.
-The project's own claims take precedence.
+The project's own claims take precedence. A `stale` count in a context
+result means that matching claims need review. Do not conclude that nothing
+was recorded.
 
 Check `result.features` and the bridge schema before using optional fields.
 Use `file_filter` for one exact local path and `projection: "compact"` to
@@ -57,6 +59,12 @@ A claim can be revalidated only through what it declares:
   `revision` goes stale at every commit. `environment` ties a fact about the
   running system to the epoch that status reports.
 - `expires_at` for a decision that rests on no file.
+
+Match the dependency to how long the fact holds. A lasting fact such as a
+rename must not hang on files that keep changing, or it disappears with the
+next edit. Give it `expires_at` and name both the old and the new term. A
+passing state such as the current commit or version must not rest on
+`expires_at` alone, or it stays active after it is outdated.
 
 Without either, the claim stays an unvalidated lead. Add `rationale` and
 `alternatives` to a decision, `support` for its evidence and `task_id` for

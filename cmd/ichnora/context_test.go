@@ -176,6 +176,114 @@ func TestMemoryContextParityAndChangedEvidence(t *testing.T) {
 	}
 }
 
+func TestMemoryContextReportsStaleMatches(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	rule := contract.Ref{Kind: "file", Path: "rule.txt"}
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "one\n")
+	old := e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "Runner renamed to checkrunner", Depends: []contract.Ref{rule}},
+		contract.ClaimInput{Kind: "decision", Title: "Checkrunner uses one manifest", Depends: []contract.Ref{rule}},
+		contract.ClaimInput{Kind: "decision", Title: "Lighthouse color", Body: "Seen next to the checkrunner hangar.", Depends: []contract.Ref{rule}})
+	count := func(query string) contract.ContextResult {
+		t.Helper()
+		var got contract.ContextResult
+		e.must(e.alpha, "", "context", query).into(t, &got)
+		return got
+	}
+	if got := count("checkrunner manifest"); got.Stale != 0 || got.Context == nil {
+		t.Fatalf("current claims reported as stale: %+v", got)
+	}
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "two\n")
+	if got := count("renamed checkrunner manifest"); got.Stale != 2 || got.Context != nil {
+		t.Fatalf("want two stale matches and no preview, got %+v", got)
+	}
+	for _, query := range []string{"what is it", "the at"} {
+		if got := count(query); got.Stale != 0 {
+			t.Fatalf("common words %q report %d stale claims", query, got.Stale)
+		}
+	}
+	// The second word occurs only in the text of one claim.
+	for _, query := range []string{"submarine", "hangar"} {
+		if got := count(query); got.Stale != 0 {
+			t.Fatalf("query %q reports %d stale claims", query, got.Stale)
+		}
+	}
+	// A claim about a requested file is never a weak match.
+	var named contract.ContextResult
+	if e.must(e.alpha, "", "context", "hangar", "--file", rule.Path).into(t, &named); named.Stale != 1 {
+		t.Fatalf("a stale claim about the requested file must count, got %+v", named)
+	}
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Runner is now called checkrunner",
+		ExpiresAt: "2099-01-01T00:00:00Z", Supersedes: old[:1]})
+	if got := count("renamed checkrunner manifest"); got.Stale != 1 || got.Context == nil {
+		t.Fatalf("replaced claims must not count, got %+v", got)
+	}
+
+	// A selected task lists all its claims, but only matching ones count.
+	var task contract.ResumeResult
+	e.must(e.alpha, "{}", "task", "create", "--title", "Runner work", "--checkpoint-stdin").into(t, &task)
+	writeFile(t, filepath.Join(e.alpha, "gone.txt"), "one\n")
+	gone := []contract.Ref{{Kind: "file", Path: "gone.txt"}}
+	e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "Harbor crane limit", TaskID: task.Task.ID, Depends: gone},
+		contract.ClaimInput{Kind: "decision", Title: "Harbor crane schedule", TaskID: task.Task.ID, Depends: gone, ValidFrom: "2098-01-01T00:00:00Z"},
+		contract.ClaimInput{Kind: "decision", Title: "Harbor crane idea", TaskID: task.Task.ID},
+		contract.ClaimInput{Kind: "decision", Title: "Tidal gate", TaskID: task.Task.ID, Depends: gone})
+	if err := os.Remove(filepath.Join(e.alpha, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"context", "harbor crane"}, {"context", "harbor crane", "--task", task.Task.ID}} {
+		var got contract.ContextResult
+		if e.must(e.alpha, "", args...).into(t, &got); got.Stale != 1 {
+			t.Fatalf("%v: only the claim with the deleted file needs review, got %+v", args, got)
+		}
+	}
+	// The identifier selects claims. The other words of an objective only rank them.
+	for objective, want := range map[string]int{"update Qwen4 harbor crane limit": 0, "update harbor crane limit": 1} {
+		for _, args := range [][]string{nil, {"--task", task.Task.ID}} {
+			var got contract.ContextResult
+			if e.must(e.alpha, "", append([]string{"context", "--objective", objective}, args...)...).into(t, &got); got.Stale != want {
+				t.Fatalf("%q %v: want %d stale claims, got %+v", objective, args, want, got)
+			}
+		}
+	}
+	// All words of an objective decide whether a match is weak, as when ranking.
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Canal lock limit", Body: "Applies to Qwen4.", Depends: []contract.Ref{rule}})
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "three\n")
+	for objective, want := range map[string]int{"Qwen4 canal lock": 1, "Qwen4 pontoon bridge": 0} {
+		var got contract.ContextResult
+		if e.must(e.alpha, "", "context", "--objective", objective).into(t, &got); got.Stale != want {
+			t.Fatalf("%q: want %d stale claims, got %+v", objective, want, got)
+		}
+	}
+	// A conflict stays in the preview with its failed check, so it is not left out.
+	first := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Lantern oil limit", Body: "Ten.", ExpiresAt: "2099-01-01T00:00:00Z"})
+	second := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Lantern oil limit", Body: "Twenty.", Depends: []contract.Ref{rule}, Contradicts: first})
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "four\n")
+	conflict := count("lantern oil")
+	if conflict.Stale != 0 || conflict.Context == nil || !slices.ContainsFunc(conflict.Context.Items, func(item contract.ContextItem) bool {
+		return item.ID == second[0] && item.Group == "conflict" && item.ReasonCode == "file_digest_changed"
+	}) {
+		t.Fatalf("a stale conflict must be shown and not counted, got %+v", conflict.Context)
+	}
+	var followed contract.ContextResult
+	if e.must(e.alpha, "", "context", "submarine", "--question", "What is the harbor crane limit?").into(t, &followed); followed.Stale != 0 {
+		t.Fatalf("a follow-up lookup must not add to the count, got %+v", followed)
+	}
+
+	// Of two claims with one matching word, only the one about the named symbol counts.
+	source := filepath.Join(e.alpha, "store.go")
+	writeFile(t, source, "package store\n\ntype Sprocket struct{ ID int }\n")
+	e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "First storage rule", Body: "Applies to a Sprocket.", Depends: []contract.Ref{{Kind: "ast", Path: "store.go", Symbol: "Sprocket"}}},
+		contract.ClaimInput{Kind: "decision", Title: "Second storage rule", Body: "Applies to a Sprocket.", Depends: []contract.Ref{{Kind: "file", Path: "store.go"}}})
+	writeFile(t, source, "package store\n\ntype Sprocket struct{ ID string }\n")
+	if got := count("Sprocket"); got.Stale != 1 {
+		t.Fatalf("want only the stale claim about the symbol, got %+v", got)
+	}
+}
+
 func TestMemoryContextSmallBudgetKeepsConflictCaveats(t *testing.T) {
 	e := newEnv(t, nil)
 	e.enroll(e.alpha)

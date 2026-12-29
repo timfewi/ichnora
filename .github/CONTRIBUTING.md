@@ -118,6 +118,29 @@ in the same Go-only shell, run `nix develop .#go` and then
 `python3 tests/compare_benchmarks.py PATH` with a separate baseline checkout
 at `PATH`.
 
+## Benefit study
+
+`tests/benefit_study.py` checks whether memory helps or harms answers to
+synthetic tasks. Each task runs with the checkout alone, a plain notes file,
+Ichnora, and Ichnora without the claims for that task. The tasks include
+replaced and outdated claims, claims that contradict a file and claims with
+planted instructions. Without `--runner` it runs offline and reports what
+Ichnora delivers.
+
+```sh
+nix develop .#go -c go build -tags libsqlite3 -o /tmp/ichnora ./cmd/ichnora
+python3 tests/benefit_study.py /tmp/ichnora
+python3 tests/benefit_study.py /tmp/ichnora --via recall --runner 'COMMAND'
+```
+
+The runner reads one prompt on standard input and prints the answer. It sends
+the synthetic prompts to its model provider and may cost money, so run it only
+with the agreement of the account owner. Disable its own memory, project
+instructions and tools. Repeat runs before comparing versions, and keep
+results out of Git. The tasks need a single answer from a small set of claims,
+where a plain notes file can do as well. They do not show how an agent works
+in a large or long-running project.
+
 ## Prepare a Linux release
 
 Update the [changelog](../docs/CHANGELOG.md) and wait for checks on the

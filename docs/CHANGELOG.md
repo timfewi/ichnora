@@ -5,6 +5,10 @@ for published downloads.
 
 ## Unreleased
 
+- The notice on memory results states what was checked and that a current source
+  takes precedence. A `stale` count in context results reports matching claims
+  that need review. `tests/benefit_study.py` compares answers with and without
+  memory on [synthetic tasks](../.github/CONTRIBUTING.md#benefit-study).
 - Owners can share a claim with a [space](operations.md#spaces), a named group
   of projects. None exists by default. The database moves to schema 12.
 - Claims and checkpoints record which client wrote them. `evidence` and

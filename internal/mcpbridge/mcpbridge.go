@@ -31,7 +31,8 @@ instead of reading or writing memory.
 
 Use ichnora context QUERY (memory_context) for a compact preview. Pass --task
 TASK_ID (MCP: task_id) to preview an explicitly selected task without resuming it.
-If result.context is absent, there is no memory block to use.
+If result.context is absent, there is no memory block to use. result.stale
+counts matching claims that need review with ichnora search --view review.
 With working_set_v1, checkpoint the next step's required inputs early.
 If lost, request memory_context with task_id and mode working_set once before
 repeating full reads. Check revision, step and delivered data. Refresh stale

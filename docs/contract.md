@@ -129,6 +129,15 @@ the remaining grant.
   eight words after skipping common English filler words. The full goal
   can trigger the same bounded follow-up as `question`. Use a focused
   `query` when an incidental identifier would distract from the goal.
+- `stale` in a context result counts the project's own claims that match the
+  main query but were left out because an input changed, expired or cannot be
+  checked. Weak matches, unvalidated leads and claims that are not valid yet do
+  not count, and a follow-up lookup adds nothing. With `objective`, the
+  shortened query selects the claims and all words of the goal decide whether a
+  match is weak, as when the preview ranks a claim. A common word names no
+  symbol, so `is` never points to a method `Is`. An empty preview with a count
+  does not mean that nothing was recorded. List them with `search` and
+  `view: "review"`.
 - With `context_explain`, `context --explain` or `memory_context` with
   `explain: true` returns `explanation` in place of the preview. It fits the
   same preview to the same budget once and reports its envelope size in
