@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -74,6 +75,9 @@ func (c *Core) AddSpace(ctx context.Context, caller Caller, req contract.AdminRe
 		// Checkout mappings are stored as resolved paths.
 		if path, err = filepath.EvalSymlinks(path); err != nil {
 			return out, contract.Errf(contract.CodeInvalid, "path does not exist")
+		}
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			return out, contract.Errf(contract.CodeInvalid, "path is not a directory")
 		}
 		if path == "/" {
 			path = "" // every project

@@ -77,6 +77,7 @@ func TestSpaceMembershipFollowsItsRule(t *testing.T) {
 	for _, args := range [][]string{
 		{"share", claim}, {"share", claim, "--to", "one", "--space", "all"}, {"share", claim, "--space", "missing"},
 		{"space", "add", "team", "--path", e.ws}, {"space", "add", "bad name"}, {"space", "add", "x", "--path", group + "/missing"},
+		{"space", "add", "x", "--path", filepath.Join(inside, ".git/HEAD")},
 		{"space", "remove", "missing"}, {"space", "rename", "team"},
 	} {
 		if r := e.cli(e.root, "", args...); r.OK {
@@ -142,11 +143,14 @@ func TestProjectMatchesComeBeforeSharedOnes(t *testing.T) {
 	if err := os.Chdir(e.beta); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.cli(e.beta, `{"query":"how are release tags signed"}`, "recall"); strings.Contains(r.Raw, "clm_") {
+	if r := e.cli(e.beta, `{"query":"how are release tags signed"}`, "recall"); r.Code != 0 || strings.Contains(r.Raw, "clm_") {
 		t.Errorf("prompt recall must add neither shared nor weak claims: %s", r.Raw)
 	}
 
 	own := e.captureIDs(e.beta, contract.ClaimInput{Kind: "decision", Title: "Release tags stay unsigned here, no key is signed in", ExpiresAt: expiry})[0]
+	if r := e.cli(e.beta, `{"query":"release tags signed key"}`, "recall"); r.Code != 0 || !strings.Contains(r.Raw, own) || strings.Contains(r.Raw, shared) {
+		t.Errorf("prompt recall must add the project's own claim only: %s", r.Raw)
+	}
 	if got := ids(e.search(e.beta, "release tags signed key").Items); !slices.Equal(got, []string{own, shared}) {
 		t.Fatalf("the project's own claim must come first: %v", got)
 	}
