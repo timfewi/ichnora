@@ -346,7 +346,7 @@ func repeatsTitle(body, title string) bool {
 // contextReferenceMatch scores a claim about a requested file or about a symbol
 // that the query names.
 func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {
-	symbols := wordRE.FindAllString(req.Query, 32)
+	symbols := wordRE.FindAllString(req.Query, -1)
 	best := 0.0
 	for _, ref := range refs {
 		score := 0.0

@@ -2,8 +2,10 @@ package core
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestTermHits(t *testing.T) {
@@ -24,6 +26,12 @@ func TestTermHits(t *testing.T) {
 		{"calculation calculator tax", "", "calculate the calculator", 0, 2},
 		{"retry_limit retry timeout", "", "set retry_limit", 0, 1},
 		{"retry retry_limit timeout", "", "retry until retry_limit", 0, 2},
+		{"retry_limit retry_limit_max timeout", "", "retry_limit_max", 0, 1},
+		{"retry_limit_max retry_limit timeout", "", "retry_limit_max", 0, 1},
+		{"retry_limit retry_limit_max timeout", "", "retry_limit below retry_limit_max", 0, 2},
+		{"man", "man pages", "", 1, 1},
+		{"dir", "dir command", "", 1, 1},
+		{"GET", "Retry GET requests", "", 1, 1},
 		{"I don't know, isn't it", "Don't", "we don't and it isn't", 0, 0},
 		// The parts of an identifier stay together.
 		{"pump_pressure_limit", "", "Set PUMP_PRESSURE_LIMIT first", 0, 1},
@@ -58,6 +66,26 @@ func TestIndexCoversWordMatches(t *testing.T) {
 	for _, word := range words {
 		if _, err := db.Exec(`INSERT INTO words VALUES (?)`, word); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// Any word finds itself. The leading number keeps the rows apart.
+	for _, table := range []*unicode.RangeTable{unicode.L, unicode.M} {
+		for r := rune(0); r <= unicode.MaxRune; r++ {
+			if !unicode.Is(table, r) || unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hangul, r) {
+				continue
+			}
+			word := fmt.Sprintf("%dxa%cport", r, r)
+			terms := parseTerms(word)
+			if _, hits := terms.hits("", word); hits != 1 || len(terms.list) != 1 {
+				t.Errorf("%U: %d hits for %d terms", r, hits, len(terms.list))
+			}
+			if _, err := db.Exec(`INSERT INTO words VALUES (?)`, word); err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			if err := db.QueryRow(`SELECT count(*) > 0 FROM words WHERE words MATCH ? AND word = ?`, terms.match(), word).Scan(&found); err != nil || !found {
+				t.Errorf("%U: %s does not select the same word: %v", r, terms.match(), err)
+			}
 		}
 	}
 	matched := 0
