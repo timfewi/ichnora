@@ -16,7 +16,10 @@ const candidateBatch = 500
 // ranked set. Callers can narrow task, kind, session, terms or time range.
 const maxSearchCandidates = 10000
 
-var errSearchTooBroad = contract.Errf(contract.CodeInvalid, "search exceeds 10000 matching records; narrow the query or filters")
+var (
+	errSearchTooBroad = contract.Errf(contract.CodeInvalid, "search exceeds 10000 matching records; narrow the query or filters")
+	errNoWords        = contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
+)
 
 func walkClaims(ctx context.Context, q querier, s Scope, req contract.SearchRequest, terms searchTerms, since, until string, visit func(claimRow) error, checkpointIDs ...string) error {
 	return walkClaimBatches(ctx, q, s, req, terms, since, until, func(batch []claimRow) error {

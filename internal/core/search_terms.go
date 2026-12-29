@@ -10,7 +10,9 @@ import (
 
 const maxTerms = 32
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]+`)
+// wordRE finds words and identifiers. Marks and underscores alone, such as the
+// variation selector of an emoji, are not indexed.
+var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
 // The last English line holds the pieces of contractions such as "don't". Words
@@ -153,6 +155,14 @@ func (t searchTerms) coverage(cl claimRow) float64 {
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
 
+// wordParts returns nothing for a word that cannot be searched.
+func wordParts(word string) []string {
+	if utf8.RuneCountInString(word) > 64 {
+		return nil
+	}
+	return strings.FieldsFunc(foldText(word), wordBreak)
+}
+
 func parseTerms(query string) searchTerms {
 	var t searchTerms
 	seen := make(map[string]bool)
@@ -160,8 +170,8 @@ func parseTerms(query string) searchTerms {
 		if len(t.list) == maxTerms {
 			break
 		}
-		parts := strings.FieldsFunc(foldText(word), wordBreak)
-		if len(parts) == 0 || utf8.RuneCountInString(word) > 64 {
+		parts := wordParts(word)
+		if len(parts) == 0 {
 			continue
 		}
 		if len(parts) == 1 {
@@ -227,7 +237,7 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 		matched[word] = true
 	}
-	count := func(text string) int {
+	scan := func(text string) {
 		words := strings.FieldsFunc(foldText(text), wordBreak)
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
@@ -251,6 +261,11 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 				}
 			}
 			words = words[size:]
+		}
+	}
+	count := func(text string) int {
+		for part := range strings.SplitSeq(text, hiddenClaim) {
+			scan(part)
 		}
 		return min(terms, len(matched))
 	}

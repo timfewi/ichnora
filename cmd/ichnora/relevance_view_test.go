@@ -63,6 +63,11 @@ func TestSingleWordMatches(t *testing.T) {
 	if got := e.search(e.alpha, "token timeout"); len(got.Items) != 1 || got.Items[0].WeakMatch || !recalled("token timeout") {
 		t.Fatalf("a word in the title is enough: %+v", got.Items)
 	}
+	hidden := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "See clm_0123456789abcdef01234567",
+		Body: "It names a gateway.", Support: ref, Depends: ref})[0]
+	if got := e.search(e.alpha, "gateway unavailable timeout"); len(got.Items) != 1 || got.Items[0].ID != hidden || !got.Items[0].WeakMatch {
+		t.Fatalf("the replacement of a hidden ID must not match: %+v", got.Items)
+	}
 	for _, query := range []string{"them", "the at", "what is it", "don't"} {
 		if got := e.search(e.alpha, query); len(got.Items) != 0 || !got.Complete || recalled(query) {
 			t.Fatalf("common words %q selected %+v", query, got.Items)
@@ -74,6 +79,11 @@ func TestSingleWordMatches(t *testing.T) {
 		}
 	}
 	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Tokens expire", Support: ref, Depends: ref})
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Rotation interval",
+		Body: "The interval is documented in " + strings.Repeat("x", 70) + ".", Support: ref, Depends: ref})
+	if got := e.search(e.alpha, "interval", "--question", "Which interval applies?"); len(got.Items) != 1 || got.Followup != nil {
+		t.Fatalf("a follow-up without a searchable word must be left out: %+v", got)
+	}
 	page := e.search(e.alpha, "tokens", "--limit", "1")
 	if page.NextCursor == "" {
 		t.Fatalf("expected a second page: %+v", page)
@@ -81,7 +91,7 @@ func TestSingleWordMatches(t *testing.T) {
 	if r := e.cli(e.alpha, "", "search", "them", "--limit", "1", "--cursor", page.NextCursor); r.errCode() != contract.CodeCursorExpired && r.errCode() != contract.CodeInvalid {
 		t.Fatalf("common words accept the cursor of another query: %s", r.Raw)
 	}
-	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 2 {
+	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 4 {
 		t.Fatalf("a file selection must not depend on common words: %+v", got.Items)
 	}
 }

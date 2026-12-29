@@ -413,7 +413,7 @@ func TestMemoryContextObjective(t *testing.T) {
 			t.Fatalf("invalid objective request %v: %v %v", req, reply, err)
 		}
 	}
-	for _, req := range []contract.ContextRequest{{Objective: "who war"}, {Query: "who war"}} {
+	for _, req := range []contract.ContextRequest{{Objective: "who war"}, {Query: "who war"}, {Objective: "who ❤️"}, {Query: "who ❤️"}} {
 		if ids, _ := preview(req); len(ids) != 0 {
 			t.Fatalf("common words selected %v", ids)
 		}
