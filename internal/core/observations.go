@@ -43,10 +43,6 @@ func (o *observations) sampleJob(j contract.Job, since time.Time) {
 	if j.InvalidatedBy != "" {
 		return
 	}
-	_, higher := configPriority(j)
-	for _, path := range higher {
-		o.sample(path, "file", since)
-	}
 	for _, w := range j.Inputs {
 		o.sample(w.Path, w.Kind, since)
 	}
@@ -69,12 +65,7 @@ func (b *board) refresh() {
 		if j.InvalidatedBy != "" {
 			continue
 		}
-		if path := b.shadowedConfig(*j); path != "" {
-			j.InvalidatedBy = path
-			j.Reason = "changed"
-			j.Seq = b.tick()
-			continue
-		}
+
 		for _, input := range j.Inputs {
 			reason := b.difference(input)
 			if reason == "" {

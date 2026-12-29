@@ -124,10 +124,7 @@ of existing observations and leases. They cannot declare paths or run commands.
 
 At the checkout root, `run NAME -- checkflow fast` and `full` also
 inspect the matching profile of a v2 or v3 manifest (up to 1 MiB).
-The old command name `project-check` remains recognized. The service checks
-`.husky/checks/config.json`, `.checkflow/config.json` and `.project-checks.json`
-in that order. Adding a higher priority file invalidates earlier results.
-Files
+The service reads `.githooks/checks/config.json`. Files
 and trailing-slash directories in `input_paths` augment explicit inputs for
 that run only. The manifest itself participates. The service shares up to
 16 distinct automatic observations per refresh. Invalid, inaccessible,

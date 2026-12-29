@@ -54,7 +54,7 @@ func projectCheck(argv []string) (profile string, structured bool) {
 		return "", false
 	}
 	switch filepath.Base(argv[0]) {
-	case "checkflow", "project-check":
+	case "checkflow":
 	default:
 		return "", false
 	}

@@ -3,8 +3,8 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/aa994752b26810444f71141fd14eb427c0748824";
-    project-check = {
-      url = "github:timfewi/checkflow/6e3dc1267add84fc07ee2d56d086beca8d228ad6";
+    checkflow = {
+      url = "github:timfewi/checkflow/e6beca1076edafe68039614d8d2fc90bb5ad9116";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
@@ -21,7 +21,7 @@
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
-      version = "0.27.1";
+      version = "0.28.0";
     in
     {
       packages = forAllSystems (
@@ -92,7 +92,7 @@
           default = pkgs.mkShell {
             inherit env;
             packages = goPackages ++ [
-              inputs.project-check.packages.${system}.checkflow
+              inputs.checkflow.packages.${system}.checkflow
               pkgs.bashInteractive
               pkgs.coreutils
               pkgs.deadnix
@@ -108,7 +108,7 @@
               pkgs.zizmor
             ];
             # Upstream's rust-tests output is the compiled core without the scanner.
-            passthru.projectCheckCore = inputs.project-check.checks.${system}.rust-tests;
+            passthru.checkflowCore = inputs.checkflow.checks.${system}.rust-tests;
           };
           go = pkgs.mkShell {
             inherit env;

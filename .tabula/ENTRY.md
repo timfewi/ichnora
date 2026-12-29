@@ -7,7 +7,7 @@ for agent setup and a checkpoint demo, and the
 The `Justfile` runs `just doctor` for the toolchain, `just demo`
 for a temporary project and `just check` for Go checks with system SQLite.
 In the Nix shell, `just check-nix` and `.githooks/pre-commit` run the fast
-checks in `.checkflow/config.json`. Check helpers live in `.githooks/checks/`.
+checks in `.githooks/checks/config.json`. Check helpers live in `.githooks/checks/`.
 The Linux flake also builds a portable executable with static SQLite and musl.
 
 ## Follow a request
@@ -93,7 +93,7 @@ available. Leases cover restarts. No process handle enters SQLite.
 
 The [Linux reader](../internal/policy/observe_linux.go) applies the
 [path policy](../internal/policy/policy.go) to files and trees. [Manifest
-hints](../internal/core/projectcheck.go) track Checkflow inputs and configuration precedence.
+hints](../internal/core/projectcheck.go) track Checkflow inputs from the native hook manifest.
 Ambiguous manifest or report fields leave verification unknown.
 [Observations](../internal/core/observations.go) apply each reading to every
 dependent run and preserve the first invalidation. The [coordinator](../internal/core/execution_store.go)

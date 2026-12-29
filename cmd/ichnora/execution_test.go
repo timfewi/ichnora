@@ -261,7 +261,7 @@ func TestExecutionPolicyAndMCP(t *testing.T) {
 
 func TestExecutionStructured(t *testing.T) {
 	e := newEnv(t, nil)
-	script := filepath.Join(e.root, "project-check")
+	script := filepath.Join(e.root, "checkflow")
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestExecutionStructured(t *testing.T) {
 
 func TestExecutionManifest(t *testing.T) {
 	e := newEnv(t, nil)
-	bin := filepath.Join(e.root, "project-check")
+	bin := filepath.Join(e.root, "checkflow")
 	exe, err := exec.LookPath("sh")
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestExecutionManifest(t *testing.T) {
 	if err = os.Chmod(bin, 0755); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(e.alpha, ".project-checks.json")
+	path := filepath.Join(e.alpha, ".githooks/checks/config.json")
 	writeFile(t, path, `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["parser/"]},{"profiles":["full"]}]}`)
 	for _, profile := range []string{"fast", "full"} {
 		if r := e.cli(e.alpha, "", "run", profile, "--", bin, profile); r.Code != 0 {
@@ -359,51 +359,10 @@ func TestExecutionManifest(t *testing.T) {
 	if got := verify("switch", []string{"parser/"}); got.Applicability != "current" {
 		t.Fatal(got)
 	}
-	if got := jobs(t, e, "overflow").Jobs[0]; got.InvalidatedBy != ".project-checks.json" {
+	if got := jobs(t, e, "overflow").Jobs[0]; got.InvalidatedBy != ".githooks/checks/config.json" {
 		t.Fatal(got)
 	}
 
-}
-
-func TestCheckflowConfigPriority(t *testing.T) {
-	e := newEnv(t, nil)
-	bin := filepath.Join(e.root, "checkflow")
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, bin, "#!"+sh+"\nexit 0\n")
-	if err := os.Chmod(bin, 0755); err != nil {
-		t.Fatal(err)
-	}
-	const manifest = `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["parser/"]}]}`
-	previous, priorPath := "", ""
-	for _, tc := range []struct{ name, path string }{
-		{"legacy", ".project-checks.json"},
-		{"standalone", ".checkflow/config.json"},
-		{"hooks", ".husky/checks/config.json"},
-	} {
-		writeFile(t, filepath.Join(e.alpha, tc.path), manifest)
-		if previous != "" {
-			if got := jobs(t, e, previous).Jobs[0]; got.InvalidatedBy != priorPath {
-				t.Fatal(got)
-			}
-		}
-		if r := e.cli(e.alpha, "", "run", tc.name, "--", bin, "fast"); r.Code != 0 {
-			t.Fatal(r)
-		}
-		if got := jobs(t, e, tc.name).Jobs[0]; got.Applicability != "current" {
-			t.Fatal(got)
-		}
-		previous, priorPath = tc.name, tc.path
-	}
-	writeFile(t, filepath.Join(e.alpha, ".husky/checks/config.json"), "invalid")
-	if r := e.cli(e.alpha, "", "run", "broken", "--", bin, "fast"); r.Code != 0 {
-		t.Fatal(r)
-	}
-	if got := jobs(t, e, "broken").Jobs[0]; got.Reason != "manifest_invalid" {
-		t.Fatal(got)
-	}
 }
 
 func TestExecutionRetention(t *testing.T) {
@@ -645,9 +604,9 @@ func TestExecutionReportEvidence(t *testing.T) {
 	if err := os.Chmod(script, 0755); err != nil {
 		t.Fatal(err)
 	}
-	manifest := filepath.Join(e.alpha, ".husky/checks/config.json")
+	manifest := filepath.Join(e.alpha, ".githooks/checks/config.json")
 	writeFile(t, manifest, `{"version":3,"checks":[{"profiles":["fast"],"input_paths":["parser/"]}]}`)
-	e.must(e.alpha, "", "watch", "config", ".husky/checks/config.json")
+	e.must(e.alpha, "", "watch", "config", ".githooks/checks/config.json")
 	for _, tc := range []struct{ name, report, state, reason string }{
 		{"pass", `{"version":1,"profile":"fast","status":"passed","checks":[{"name":"unit","status":"passed","returncode":0,"diagnostics":"sensitive"}]}`, "current", "inputs_match"},
 		{"conflict", `{"version":1,"profile":"fast","status":"failed","checks":[{"name":"unit","status":"failed","returncode":1}]}`, "unknown", "report_conflict"},
