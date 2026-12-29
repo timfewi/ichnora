@@ -152,7 +152,7 @@ func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRe
 		}
 		if len(out.Attempts) == req.Limit {
 			out.NextOffset = req.Offset + req.Limit
-			break
+			continue // read to the end, so a late error still surfaces
 		}
 		if err := visibleFields(ctx, tx, s, &a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.Outcome, &a.Evidence); err != nil {
 			return nil, 0, err

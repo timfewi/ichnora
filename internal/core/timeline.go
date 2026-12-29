@@ -257,7 +257,7 @@ func decisionDetail(ctx context.Context, q querier, s Scope, id, known string) (
 		n++
 		if n > 100 {
 			d.LinksTruncated = true
-			break
+			continue // read to the end, so a late error still surfaces
 		}
 		switch {
 		case relation == "contradicts":

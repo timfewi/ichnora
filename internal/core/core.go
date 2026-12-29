@@ -127,7 +127,8 @@ type dbRow func(dest ...any) error
 func (r dbRow) Scan(dest ...any) error { return r(dest...) }
 
 // eachRow closes the cursor when the loop ends. A failed query or cursor yields
-// one last row whose Scan returns the error, so scan first in the loop body.
+// one last row whose Scan returns the error, so scan first in the loop body and
+// do not leave the loop early on success.
 func eachRow(ctx context.Context, q querier, query string, args ...any) iter.Seq[dbRow] {
 	return func(yield func(dbRow) bool) {
 		rows, err := q.QueryContext(ctx, query, args...)
