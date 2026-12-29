@@ -69,8 +69,8 @@ func TestSingleWordMatches(t *testing.T) {
 		}
 	}
 	for _, query := range []string{strings.Repeat("x", 65), "___"} {
-		if r := e.cli(e.alpha, "", "search", query, "--file-filter", "now.txt"); strings.Contains(r.Raw, id) {
-			t.Fatalf("query %q must not list the whole selection: %s", query, r.Raw)
+		if r := e.cli(e.alpha, "", "search", query, "--file-filter", "now.txt"); r.errCode() != contract.CodeInvalid {
+			t.Fatalf("query %q has no searchable word: %s", query, r.Raw)
 		}
 	}
 	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 1 {

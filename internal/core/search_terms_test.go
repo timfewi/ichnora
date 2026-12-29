@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+	"unicode/utf8"
 )
 
 func TestTermHits(t *testing.T) {
@@ -32,6 +33,8 @@ func TestTermHits(t *testing.T) {
 		{"retry limit timeout", "", "set retry_limit", 0, 2},
 		{"timeout limit retry", "", "set retry_limit", 0, 2},
 		{"___", "___", "", 0, 0},
+		{"hop", "hộp", "", 1, 1},
+		{"hộp", "ho\u0323\u0302p", "", 1, 1},
 		{"man", "man pages", "", 1, 1},
 		{"dir", "dir command", "", 1, 1},
 		{"GET", "Retry GET requests", "", 1, 1},
@@ -46,6 +49,52 @@ func TestTermHits(t *testing.T) {
 		if inTitle, total := parseTerms(tc.query).hits(tc.title, tc.text); inTitle != tc.inTitle || total != tc.total {
 			t.Errorf("%q in %q, %q: got %d of %d hits, want %d of %d", tc.query, tc.title, tc.text, inTitle, total, tc.inTitle, tc.total)
 		}
+	}
+}
+
+func TestSequencesStayWithinOneField(t *testing.T) {
+	terms := parseTerms("gateway clm_0123456789abcdef01234567 timeout")
+	if inTitle, total := terms.hits("gateway clm", "0123456789abcdef01234567 clm", "0123456789abcdef01234567"); inTitle != 1 || total != 1 {
+		t.Fatalf("got %d of %d hits", inTitle, total)
+	}
+}
+
+func TestFoldingMatchesIndex(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`CREATE VIRTUAL TABLE letters USING fts5(letter, tokenize = 'unicode61 remove_diacritics 2');
+		CREATE VIRTUAL TABLE folded USING fts5vocab(letters, 'instance')`); err != nil {
+		t.Fatal(err)
+	}
+	for r := rune(utf8.RuneSelf); r < 0x3000; r++ {
+		if unicode.IsLetter(r) {
+			if _, err := db.Exec(`INSERT INTO letters (rowid, letter) VALUES (?, ?)`, r, string(r)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rows, err := db.Query(`SELECT doc, term FROM folded WHERE length(CAST(term AS BLOB)) = 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	n := 0
+	for ; rows.Next(); n++ {
+		var letter rune
+		var want string
+		if err := rows.Scan(&letter, &want); err != nil {
+			t.Fatal(err)
+		}
+		if got := foldText(string(letter)); got != want {
+			t.Errorf("%c folds to %q, want %q", letter, got, want)
+		}
+	}
+	if err := rows.Err(); err != nil || n < 400 {
+		t.Fatalf("checked %d letters: %v", n, err)
 	}
 }
 

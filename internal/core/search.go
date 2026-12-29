@@ -328,7 +328,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	}
 	terms := parseTerms(req.Query)
 	match := terms.match()
-	if req.Query != "" && !wordRE.MatchString(req.Query) {
+	if req.Query != "" && match == "" && !terms.common {
 		return nil, contract.Errf(contract.CodeInvalid, "query must contain at least one searchable word")
 	}
 	res := &contract.SearchResult{Scope: s.info(), View: req.View, Items: []contract.Item{}, Complete: true,
