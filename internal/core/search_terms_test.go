@@ -20,6 +20,11 @@ func TestTermHits(t *testing.T) {
 		{"alpha alphabet gamma", "", "alphabet, alphabet and alphabets", 0, 1},
 		{"calculator calculation tax", "", "calculate twice, calculated once", 0, 1},
 		{"alpha alphabet gamma", "", "alpha and alphabet", 0, 2},
+		{"calculator calculation tax", "", "calculate the calculator", 0, 2},
+		{"calculation calculator tax", "", "calculate the calculator", 0, 2},
+		{"retry_limit retry timeout", "", "set retry_limit", 0, 1},
+		{"retry retry_limit timeout", "", "retry until retry_limit", 0, 2},
+		{"I don't know, isn't it", "Don't", "we don't and it isn't", 0, 0},
 		// The parts of an identifier stay together.
 		{"pump_pressure_limit", "", "Set PUMP_PRESSURE_LIMIT first", 0, 1},
 		{"pump_pressure_limit", "", "the pump pressure limit", 0, 1},
@@ -49,6 +54,7 @@ func TestIndexCoversWordMatches(t *testing.T) {
 		schedule scheduler schedules scheduling inter internal international internationalize migrate migration migrations
 		alpha alphabet token tokens tokenizer rückgabe rückgaben größe größen straße straßen öl öle проверка проверки проверкой
 		port ports porting report reports reported class classes process processes retry_limit retry limit`)
+	words = append(words, "x\ue000port", "\ue000")
 	for _, word := range words {
 		if _, err := db.Exec(`INSERT INTO words VALUES (?)`, word); err != nil {
 			t.Fatal(err)
