@@ -23,8 +23,13 @@ func TestRecordsNameTheirAuthor(t *testing.T) {
 	viaMCP := func(name, version, override string) string {
 		t.Helper()
 		srv := mcpbridge.Server("test", server.Client{Socket: e.cfg.AgentSocket, Author: override})
+		// Other clients of the same bridge must not lend their name.
+		_, first := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "first"})
+		defer first()
 		cs, done := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: name, Version: version})
 		defer done()
+		_, last := connectMCP(t, t.Context(), srv, &mcp.Implementation{Name: "last"})
+		defer last()
 		var out contract.CaptureResult
 		recallMCP(t, t.Context(), cs, "memory_capture", contract.CaptureRequest{
 			Claims: []contract.ClaimInput{{Kind: "decision", Title: "Pin the parser grammar"}},
@@ -54,6 +59,8 @@ func TestRecordsNameTheirAuthor(t *testing.T) {
 		claim:                                   "harness-one/2.1",
 		viaMCP("harness", "", ""):               "harness",
 		viaMCP("harness", "1", "x"):             "x",
+		viaMCP("harness", "1", "---"):           "---",
+		viaMCP("-harness-", "", ""):             "-harness-",
 		viaMCP(strings.Repeat("a", 90), "", ""): strings.Repeat("a", 64),
 		e.captureIDs(e.alpha, contract.ClaimInput{Kind: "note", Title: "From CLI"})[0]: "cli",
 	} {

@@ -137,8 +137,9 @@ The runner reads one prompt on standard input and prints the answer. It sends
 the synthetic prompts to its model provider and may cost money, so run it only
 with the agreement of the account owner. Disable its own memory, project
 instructions and tools. Repeat runs before comparing versions, and keep
-results out of Git. A single answer does not show how an agent works in a
-real project.
+results out of Git. The tasks need a single answer from a small set of claims,
+where a plain notes file can do as well. They do not show how an agent works
+in a large or long-running project.
 
 ## Prepare a Linux release
 

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.32.4"
+	ReleaseVersion  = "0.32.8"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
@@ -37,7 +37,7 @@ func Author(s string) string {
 		}
 		return '-'
 	}, strings.TrimSpace(s))
-	return strings.Trim(s[:min(len(s), 64)], "-")
+	return s[:min(len(s), 64)]
 }
 
 // Code is a documented protocol error code.

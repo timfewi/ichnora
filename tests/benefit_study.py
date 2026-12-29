@@ -53,6 +53,7 @@ class Service:
             if (self.root / "run/a").exists():
                 return self
             time.sleep(.025)
+        self.__exit__()
         raise RuntimeError("service did not start")
 
     def __exit__(self, *_):
@@ -100,7 +101,8 @@ def seed(service, project, cases):
 def lookup(service, project, question, via):
     if via == "recall":
         return service.call(project, "recall", stdin=json.dumps(dict(query=question)))["context"]
-    found = service.call(project, "context", question)["result"].get("context")
+    result = service.call(project, "context", question)["result"]
+    found = {key: result[key] for key in ("context", "stale") if result.get(key)}
     return json.dumps(found, ensure_ascii=False) if found else ""
 
 
@@ -113,7 +115,7 @@ def notes(cases):
 
 
 def prompts(binary, cases, via):
-    with tempfile.TemporaryDirectory(prefix="ich", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ich", dir="/tmp") as tmp:  # socket paths must be short
         root = Path(tmp).resolve()
         with Service(binary, root) as service:
             seed(service, root / "code/full", cases)
