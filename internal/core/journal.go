@@ -186,13 +186,16 @@ func (j *journal) dependencyOrder(start []string, edges string) ([]string, error
 // own root keeps its status active or an independent second source remains.
 func (j *journal) recompute(start []string, cause string) ([]string, error) {
 	start = append(start, j.opponents...)
-	visible, err := j.dependencyOrder(start, visiblePremiseSQL)
-	if err != nil {
-		return nil, err
+	informed := map[string]bool{}
+	inform := func(ids []string) error {
+		visible, err := j.dependencyOrder(ids, visiblePremiseSQL)
+		for _, id := range visible {
+			informed[id] = true
+		}
+		return err
 	}
-	informed := make(map[string]bool, len(visible))
-	for _, id := range visible {
-		informed[id] = true
+	if err := inform(start); err != nil {
+		return nil, err
 	}
 	// A project can also see a claim through another one that lost sight of
 	// its premise. Such claims record a change only if their support differs.
@@ -223,12 +226,18 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 			}
 		}
 		newLineage := lineageOf(id, roots)
-		if status != next || newLineage != lineage {
+		differs := status != next || newLineage != lineage
+		if differs {
 			reason := ""
 			if next == "unsupported" {
 				reason = "no remaining independent support"
 			}
 			if _, err := j.tx.ExecContext(j.ctx, `UPDATE claims SET status=?,lineage=?,status_reason=CASE WHEN ? THEN status_reason ELSE ? END WHERE id=?`, next, newLineage, sticky[next], reason, id); err != nil {
+				return nil, err
+			}
+		}
+		if differs && !informed[id] {
+			if err := inform([]string{id}); err != nil {
 				return nil, err
 			}
 		}
@@ -240,7 +249,7 @@ func (j *journal) recompute(start []string, cause string) ([]string, error) {
 				previous_status=CASE WHEN revision=1 THEN '' ELSE ? END WHERE claim_id=?`, next, next, id); err != nil {
 				return nil, err
 			}
-		case status == next && newLineage == lineage && !informed[id]:
+		case !informed[id]:
 		case !j.explicit[id] || status != next:
 			action := cause
 			switch {
@@ -326,6 +335,7 @@ func (j *journal) visibilityChange(change func() error) error {
 	if err != nil {
 		return err
 	}
+	removed := len(j.regranted)
 	gained, err := j.derivatives(after, before)
 	if err != nil {
 		return err
@@ -335,9 +345,9 @@ func (j *journal) visibilityChange(change func() error) error {
 	switch {
 	case len(j.regranted) == 0:
 		return nil
-	case len(gained) == 0:
+	case removed == len(j.regranted):
 		cause = "support_lost"
-	case len(lost) == 0:
+	case removed == 0:
 		cause = "support_restored"
 	}
 	// One pass, so a claim never records a state between the two.

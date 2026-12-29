@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"slices"
@@ -374,4 +375,45 @@ func TestDerivativeFollowsAnotherProjectsPremise(t *testing.T) {
 	expect("independent support unchanged", dirs[2], mixed, "inferred", kept)
 	share(base, projects[1])
 	expect("premise restored", dirs[0], last, "inferred", before+2)
+}
+
+func TestIndirectChangesReachTheirDerivatives(t *testing.T) {
+	e := newEnv(t, nil)
+	alpha, beta := e.enroll(e.alpha), e.enroll(e.beta)
+	derive := func(dir, title string, premises ...string) string {
+		return e.captureIDs(dir, contract.ClaimInput{Kind: "summary", Title: title, DerivedFrom: premises})[0]
+	}
+	share := func(claim, to string) string {
+		var grant core.Share
+		e.must(e.root, "", "share", claim, "--to", to).into(t, &grant)
+		return grant.ID
+	}
+	base := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: futureExpiry()})[0]
+	grant := share(base, beta)
+	middle := derive(e.alpha, "Logs use UTC", base)
+	share(middle, beta)
+	remote := derive(e.beta, "Gateway logs use UTC", middle)
+	share(remote, alpha)
+	last := derive(e.alpha, "Reports use UTC", remote, base)
+	db, err := sql.Open("ichnora_sqlite3", "file:"+filepath.Join(e.state, dbName)+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	expect := func(claim string, want ...string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow(`SELECT group_concat(action, ' ' ORDER BY revision) FROM claim_changes WHERE claim_id = ?`, claim).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != strings.Join(want, " ") {
+			t.Errorf("recorded %q, want %q", got, want)
+		}
+	}
+	e.must(e.root, "", "revoke", grant)
+	expect(remote, "created", "support_lost")
+	expect(last, "created", "support_lost")
+	share(base, beta)
+	expect(remote, "created", "support_lost", "support_restored")
+	expect(last, "created", "support_lost", "support_restored")
 }
