@@ -92,7 +92,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 	score := 0.0
 	titleHits, hits := terms.hits(cl.Title, cl.Body, cl.Rationale)
 	match := terms.level(hits, titleHits)
-	item.WeakMatch = weakMatch(hits, titleHits)
+	item.WeakMatch = weakMatch(hits, titleHits) && req.FileFilter == ""
 	if req.TaskID != "" && cl.Task == req.TaskID {
 		score += 8
 		item.Reasons = append(item.Reasons, "task match")

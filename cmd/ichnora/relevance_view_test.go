@@ -56,9 +56,11 @@ func TestSingleWordMatches(t *testing.T) {
 	if len(got.Items) != 1 || !got.Items[0].WeakMatch || recalled("scheduler timeout") {
 		t.Fatalf("a single word in the text must stay weak: %+v", got.Items)
 	}
-	got = e.search(e.alpha, "scheduler timeout", "--file", "now.txt")
-	if len(got.Items) != 1 || got.Items[0].WeakMatch {
-		t.Fatalf("a claim about the given file is no coincidence: %+v", got.Items)
+	for _, flag := range []string{"--file", "--file-filter"} {
+		got = e.search(e.alpha, "scheduler timeout", flag, "now.txt")
+		if len(got.Items) != 1 || got.Items[0].WeakMatch {
+			t.Fatalf("%s: a claim about the given file is no coincidence: %+v", flag, got.Items)
+		}
 	}
 	if got := e.search(e.alpha, "token timeout"); len(got.Items) != 1 || got.Items[0].WeakMatch || !recalled("token timeout") {
 		t.Fatalf("a word in the title is enough: %+v", got.Items)
