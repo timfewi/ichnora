@@ -133,8 +133,9 @@ func eachRow(ctx context.Context, q querier, query string, args ...any) iter.Seq
 		rows, err := q.QueryContext(ctx, query, args...)
 		if err == nil {
 			defer rows.Close()
+			row := dbRow(rows.Scan)
 			for rows.Next() {
-				if !yield(rows.Scan) {
+				if !yield(row) {
 					return
 				}
 			}
