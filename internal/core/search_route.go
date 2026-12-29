@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
@@ -43,7 +42,7 @@ func (c *Core) searchLookup(ctx context.Context, db *sql.Tx, s Scope, primary *e
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) {
+	if probeCtx.Err() == context.DeadlineExceeded || errors.Is(err, errSearchTooBroad) || errors.Is(err, errNoWords) {
 		return res, nil
 	}
 	if err != nil {
@@ -70,10 +69,15 @@ var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{L
 
 func objectiveQuery(goal string) string {
 	var identifiers, words []string
+	var common string
 	seen := make(map[string]bool)
 	for _, word := range wordRE.FindAllString(goal, -1) {
-		key := foldText(word)
-		if seen[key] || commonWords[key] || utf8.RuneCountInString(word) > 64 {
+		parts, key := wordParts(word), foldText(word)
+		if len(parts) == 1 && commonWords[parts[0]] {
+			common = word
+			continue
+		}
+		if len(parts) == 0 || seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -87,6 +91,10 @@ func objectiveQuery(goal string) string {
 	// so a common action does not widen the set.
 	if len(identifiers) > 0 {
 		words = identifiers
+	}
+	// A goal of common words alone is valid and finds nothing.
+	if len(words) == 0 {
+		return common
 	}
 	return boundedTerms(words)
 }
