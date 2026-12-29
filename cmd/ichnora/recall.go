@@ -114,7 +114,7 @@ func projectRecall(ctx context.Context, client server.Client, query string) stri
 	defer cancel()
 	req := contract.SearchRequest{Query: query, View: "working", Limit: recallResults, MaxBytes: recallResponseBytes}
 	var found contract.SearchResult
-	if !recallResult(ctx, client, "search", req, &found) || found.View != req.View || found.WeakMatch ||
+	if !recallResult(ctx, client, "search", req, &found) || found.View != req.View ||
 		!recallProjectID.MatchString(found.Scope.ProjectID) || !recallWorktreeID.MatchString(found.Scope.Worktree) {
 		return ""
 	}
@@ -152,7 +152,7 @@ func formatRecall(items []contract.Item) string {
 }
 
 func recallLine(item contract.Item) string {
-	if !recallClaimID.MatchString(item.ID) || item.Group != "working" || item.Provenance.SharedFrom != "" ||
+	if !recallClaimID.MatchString(item.ID) || item.Group != "working" || item.WeakMatch || item.Provenance.SharedFrom != "" ||
 		(item.Status != "observed" && item.Status != "inferred") ||
 		(item.Applicability != "current" && item.Applicability != "durable") {
 		return ""

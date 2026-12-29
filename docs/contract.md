@@ -129,16 +129,22 @@ the remaining grant.
   `working` (default), `history`, `review` or `all`. Review includes conflicts,
   leads, stale, expired and review-due claims. Filter by `kinds`, `task_id`,
   `session_id`, direct `derived_from`, or inclusive `since` and `until`
-  (observation or creation time). `files` boosts rank. `file_filter` requires
+  (observation or creation time). `files` boosts rank, and a claim about one of
+  them needs only one query word. `file_filter` requires
   an exact local file, AST or JSON-field path relative to the project.
   `projection: "compact"` keeps ranked IDs and verdicts.
 - Queries ignore case, Latin diacritics, common English and German words and
-  regular endings, so `archiving` finds `archived`. A query of three or more
-  topic words needs two of them. Without such a match, `search` and `context`
-  return claims with one of the words in the title, then in the text. The
-  last case sets `weak_match` in search results, and prompt recall adds
-  nothing. `omitted.weak` counts weaker matches left out. `view: "all"` and
-  requests limited to a task, session, file or source claim list every match.
+  regular endings, so `archiving` finds `archived`. The parts of an identifier
+  such as `retry_limit` must appear in sequence. A query of common words alone
+  finds nothing. With three or more topic words, a claim needs two of them.
+  Without such a match, `search` and `context` return claims with one of the
+  words in the title, then in the text. `omitted.weak` counts weaker matches
+  left out. `view: "all"` and requests limited to a task, session, file or
+  source claim list every match.
+- `weak_match` marks an item that contains only one query word, outside its
+  title. Prompt recall leaves such items out.
+- A claim in conflict with a returned claim is kept if it contains any query
+  word. `conflicts_with` names every visible partner.
 - An optional `question` (2,048 bytes) can trigger one bounded local
   `followup` on the first working page. It shares the response budget.
   Primary totals and cursors exclude it. Request history explicitly when needed.
