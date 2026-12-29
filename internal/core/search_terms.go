@@ -147,14 +147,13 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 	return matchWord
 }
 
-// coverage scores the share of the terms that a claim contains.
-func (t searchTerms) coverage(cl claimRow) float64 {
-	_, hits := t.hits(cl.Title, cl.Body, cl.Rationale)
-	return 4 * float64(hits) / float64(max(len(t.list), 1))
-}
-
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
+
+// queryWords leaves out the replacement of a hidden ID, like hits does.
+func queryWords(query string) []string {
+	return wordRE.FindAllString(strings.ReplaceAll(query, hiddenClaim, " "), -1)
+}
 
 // wordParts returns nothing for a word that cannot be searched.
 func wordParts(word string) []string {
@@ -167,7 +166,7 @@ func wordParts(word string) []string {
 func parseTerms(query string) searchTerms {
 	var t searchTerms
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(query, -1) {
+	for _, word := range queryWords(query) {
 		if len(t.list) == maxTerms {
 			break
 		}

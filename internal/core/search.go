@@ -355,6 +355,10 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 	candidates := terms
 	if compact != nil {
 		checkpointIDs = compact.checkpointIDs
+		// The whole objective ranks the claims that its shorter query selects.
+		if len(compact.goal.list) > 0 {
+			terms = compact.goal
+		}
 		if compact.taskIndex {
 			match, candidates = "", searchTerms{}
 		}
@@ -372,7 +376,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 			return err
 		}
 		for _, cl := range batch {
-			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact)
+			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
 			if err != nil {
 				return err
 			}

@@ -67,11 +67,11 @@ var namedTarget = regexp.MustCompile(`(?i)\b(?:recorded under|defined in|specifi
 // to ranking and to planRecall when these terms miss.
 var objectiveIdentifier = regexp.MustCompile(`[\pL][\pN_]|[\pN_][\pL]|\p{Ll}\p{Lu}`)
 
-func objectiveQuery(goal string) string {
+func objectiveQuery(goal string) (query string, ranking searchTerms) {
 	var identifiers, words []string
 	var common string
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(goal, -1) {
+	for _, word := range queryWords(goal) {
 		parts, key := wordParts(word), foldText(word)
 		if len(parts) == 1 && commonWords[parts[0]] {
 			common = word
@@ -87,16 +87,21 @@ func objectiveQuery(goal string) string {
 			words = append(words, word)
 		}
 	}
-	// Identifiers select the candidates. The remaining goal only ranks them,
-	// so a common action does not widen the set.
+	switch {
+	case len(identifiers) > 0:
+		query = boundedTerms(identifiers)
+	case len(words) > 0:
+		query = boundedTerms(words)
+	default:
+		query = common // valid, but finds nothing
+	}
+	ranking = parseTerms(query + " " + goal)
+	// Any identifier selects a claim. The remaining goal only ranks it, so a
+	// common action does not widen the set.
 	if len(identifiers) > 0 {
-		words = identifiers
+		ranking.need = 1
 	}
-	// A goal of common words alone is valid and finds nothing.
-	if len(words) == 0 {
-		return common
-	}
-	return boundedTerms(words)
+	return query, ranking
 }
 
 func boundedTerms(words []string) string {
@@ -156,11 +161,11 @@ func planRecall(question, initial string, visible []contract.Item) (lookup contr
 // Use novel words, not synthetic synonyms or the evaluator's scripted probes.
 func expandRecallQuery(question, initial string) string {
 	seen := map[string]bool{}
-	for _, w := range wordRE.FindAllString(strings.ToLower(initial), -1) {
+	for _, w := range queryWords(strings.ToLower(initial)) {
 		seen[w] = true
 	}
 	var words []string
-	for _, w := range wordRE.FindAllString(strings.ToLower(question), -1) {
+	for _, w := range queryWords(strings.ToLower(question)) {
 		if len(w) < 3 || len(w) > 40 || seen[w] || commonWords[foldText(w)] {
 			continue
 		}

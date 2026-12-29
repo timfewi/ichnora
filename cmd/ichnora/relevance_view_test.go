@@ -137,6 +137,11 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if got := preview("--objective", goal); !slices.Equal(got, []string{all, some}) {
 		t.Errorf("the claim with every identifier must lead: %v", got)
 	}
+	one := capture("First machine", "Widget42 gateway retry timeout", note)
+	two := capture("Second machine", "Queue17 Disk99", note)
+	if got := preview("--objective", "Widget42 Queue17 Disk99 gateway retry timeout"); !slices.Equal(got, []string{one, two}) {
+		t.Errorf("the whole objective must decide the relevance: %v", got)
+	}
 	// Common words must not push a symbol out of the query.
 	if got := preview(strings.Repeat("the ", 32) + "Key socket timeout"); !slices.Equal(got, []string{symbol, socket}) {
 		t.Errorf("a claim about a named symbol must stay: %v", got)
