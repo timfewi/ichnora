@@ -254,8 +254,8 @@ spaces and shares. Agents keep writing to their own project.
   date instead if other projects should rely on it.
 - Agents find shared claims through `search` and `context`. The prompt hook
   adds only the project's own claims.
-- Upgrading to 0.31.0 moves the database to schema 12 at startup. Make a
-  [backup](#backup-and-restore) first. Older versions cannot open it.
+- Upgrading moves the database to [schema 12](#backup-and-restore). Make a
+  backup first.
 
 ## Register clients
 
@@ -552,7 +552,11 @@ in a separate state directory with private sockets. Older binaries reject
 new schemas. Only legacy snapshots through schema 3 can omit the manifest.
 Never copy the live database as a backup.
 
-Ichnora 0.23.0 upgrades the database to schema 11 at startup. It adds an empty
+Ichnora 0.31.0 and later upgrade the database to schema 12 at startup. It adds
+[spaces](#spaces) and keeps every existing share with its ID, dates and
+revocation. Older binaries cannot open it.
+
+Ichnora 0.23.0 upgraded the database to schema 11. It adds an empty
 table for opt-in run markers. A restore marks runs that were still open in the
 backup as unknown.
 

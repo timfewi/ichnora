@@ -3,20 +3,23 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
-## Unreleased
+## 0.33.0
 
 - The notice on memory results states what was checked and that a current source
   takes precedence. A `stale` count in context results reports matching claims
   that need review. `tests/benefit_study.py` compares answers with and without
   memory on [synthetic tasks](../.github/CONTRIBUTING.md#benefit-study).
 - Owners can share a claim with a [space](operations.md#spaces), a named group
-  of projects. None exists by default. The database moves to schema 12.
+  of projects. None exists by default. The database moves to
+  [schema 12](operations.md#backup-and-restore) and older versions cannot open it.
 - Claims and checkpoints record which client wrote them. `evidence` and
   `read` show the [author](contract.md#claim-fields) as a self-reported label.
 - Searches, context previews and prompt recall leave out claims that share
   only common words with the query. They match regular word endings and rank
   claims by their title, text and rationale. See the
   [search contract](contract.md#retrieval).
+- A claim ID that the caller may not see no longer affects which results a
+  search returns, even if the query contains part of that ID.
 - Repository checks now use Checkflow with `.githooks/checks/config.json`. The
   pre-commit hook runs `checkflow fast`, so commit inside `nix develop .`.
 - `ichnora run` reads Checkflow inputs from `.githooks/checks/config.json`.
