@@ -209,6 +209,11 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 			t.Fatalf("query %q reports %d stale claims", query, got.Stale)
 		}
 	}
+	// A claim about a requested file is never a weak match.
+	var named contract.ContextResult
+	if e.must(e.alpha, "", "context", "hangar", "--file", rule.Path).into(t, &named); named.Stale != 1 {
+		t.Fatalf("a stale claim about the requested file must count, got %+v", named)
+	}
 	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Runner is now called checkrunner",
 		ExpiresAt: "2099-01-01T00:00:00Z", Supersedes: old[:1]})
 	if got := count("renamed checkrunner manifest"); got.Stale != 1 || got.Context == nil {

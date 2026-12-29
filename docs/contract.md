@@ -131,7 +131,8 @@ the remaining grant.
 - `stale` in a context result counts the project's own claims that match the
   main query but were left out because an input changed, expired or cannot be
   checked. Weak matches, unvalidated leads and claims that are not valid yet do
-  not count, and a follow-up lookup adds nothing. An empty preview with a count
+  not count, and a follow-up lookup adds nothing. A claim about a requested
+  file or a symbol named in the query is never a weak match. An empty preview with a count
   does not mean that nothing was recorded. List them with `search` and
   `view: "review"`.
 - With `context_explain`, `context --explain` or `memory_context` with
