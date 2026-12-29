@@ -1,7 +1,0 @@
-{
-  "version": 1,
-  "cards": [
-    { "id": "continuity", "path": "continuity.md" },
-    { "id": "module", "path": "module.md" }
-  ]
-}

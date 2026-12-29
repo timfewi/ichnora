@@ -86,11 +86,6 @@ fmt-check-all:
 
 # ── Maintenance ───────────────────────────────────────────────────────────────
 
-# Open the project guide in a browser with Tabula.
-[group('Maintenance')]
-tabula-view:
-    @tabula view . --open
-
 # Raise the package and CLI versions together with Python 3.
 [group('Maintenance')]
 bump level="patch":

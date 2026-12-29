@@ -42,6 +42,5 @@ Terminal ── CLI ────────────────┘         
 | Development tools and CI            | [Justfile](../Justfile), [scripts](../scripts/), [workflows](../.github/workflows/) |
 | Packages and NixOS integration      | [flake](../flake.nix), [Nix definitions](../nix/)                                   |
 
-Run `just demo` to follow the example, or use the [source map](../.tabula/ENTRY.md)
-to find related tests. The [operations guide](operations.md) covers the
+Run `just demo` to follow the example. The [operations guide](operations.md) covers the
 read-only macOS prototype, socket access and the limits of same-user roles.
