@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -67,7 +68,59 @@ func TestSingleWordMatches(t *testing.T) {
 			t.Fatalf("common words %q selected %+v", query, got.Items)
 		}
 	}
+	for _, query := range []string{strings.Repeat("x", 65), "___"} {
+		if r := e.cli(e.alpha, "", "search", query, "--file-filter", "now.txt"); strings.Contains(r.Raw, id) {
+			t.Fatalf("query %q must not list the whole selection: %s", query, r.Raw)
+		}
+	}
 	if got := e.search(e.alpha, "what is it", "--file-filter", "now.txt"); len(got.Items) != 1 {
 		t.Fatalf("a file selection must not depend on common words: %+v", got.Items)
+	}
+}
+
+func TestContextWeighsReferencesAndObjective(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	capture := func(title, body string, ref contract.Ref) string {
+		return e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: title, Body: body,
+			Support: []contract.Ref{ref}, Depends: []contract.Ref{ref}})[0]
+	}
+	writeFile(t, e.alpha+"/note.txt", "here\n")
+	writeFile(t, e.alpha+"/first.txt", "here\n")
+	note, first := contract.Ref{Kind: "file", Path: "note.txt"}, contract.Ref{Kind: "file", Path: "first.txt"}
+	full := capture("Overview", "The alpha beta gamma delta omega", note)
+	file := capture("Entry point", "It uses alpha", first)
+	symbol := capture("Cache entries", "One per socket", contract.Ref{Kind: "ast", Path: "parser/cache.go", Symbol: "Key"})
+	socket := capture("Limits", "The socket has a timeout", note)
+	preview := func(args ...string) []string {
+		t.Helper()
+		var got contract.ContextResult
+		e.must(e.alpha, "", append([]string{"context"}, args...)...).into(t, &got)
+		var ids []string
+		if got.Context != nil {
+			for _, item := range got.Context.Items {
+				ids = append(ids, item.ID)
+			}
+		}
+		return ids
+	}
+	// The objective counts once, so a claim about a given file still leads.
+	if got := preview("--objective", "alpha beta gamma delta omega", "--file", "first.txt"); !slices.Equal(got, []string{file, full}) {
+		t.Errorf("a claim about the given file must lead: %v", got)
+	}
+	// The identifiers that select claims must also rank them in a long goal.
+	filler := make([]string, 32)
+	for i := range filler {
+		filler[i] = fmt.Sprintf("topic%c%c", 'a'+i/8, 'a'+i%8)
+	}
+	all := capture("Identifiers", "It sets one_a two_b three_c four_d", note)
+	some := capture("Mixture", "It sets one_a two_b for "+filler[0], note)
+	goal := strings.Join(filler, " ") + " one_a two_b three_c four_d"
+	if got := preview("--objective", goal); !slices.Equal(got, []string{all, some}) {
+		t.Errorf("the claim with every identifier must lead: %v", got)
+	}
+	// Common words must not push a symbol out of the query.
+	if got := preview(strings.Repeat("the ", 32) + "Key socket timeout"); !slices.Equal(got, []string{symbol, socket}) {
+		t.Errorf("a claim about a named symbol must stay: %v", got)
 	}
 }
