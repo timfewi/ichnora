@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -116,7 +117,7 @@ func (c *common) client(admin bool) (server.Client, error) {
 			sock = cfg.AdminSocket
 		}
 	}
-	return server.Client{Socket: sock}, nil
+	return server.Client{Socket: sock, Author: cmp.Or(os.Getenv("ICHNORA_AUTHOR"), "cli")}, nil
 }
 
 // list collects a repeatable string flag.
@@ -515,7 +516,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "ichnora:", err)
 			return 2
 		}
-		cl.Role = role
+		// Without an override the bridge reports the name of the MCP client.
+		cl.Role, cl.Author = role, os.Getenv("ICHNORA_AUTHOR")
 		srv := mcpbridge.Server(contract.ReleaseVersion, cl)
 		if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(stderr, "ichnora mcp:", err)

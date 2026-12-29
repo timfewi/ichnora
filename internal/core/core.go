@@ -81,6 +81,8 @@ type Caller struct {
 	// OpenWrapper is supplied only by the socket transport on supported kernels.
 	OpenWrapper func() Wrapper
 	Roles       map[contract.Role]bool
+	// Author is reported by the client. It never grants access.
+	Author string
 	// Cwd is the kernel-observed peer working directory, never a request field.
 	Cwd string
 	// BoundRoot limits the caller to one operator-configured enrolled root.
@@ -89,6 +91,15 @@ type Caller struct {
 
 // Has reports whether the caller holds a role.
 func (c Caller) Has(r contract.Role) bool { return c.Roles[r] }
+
+// origin is stored with each record this caller writes.
+func (c Caller) origin() string {
+	o := map[string]string{"role": string(contract.RoleCapture)}
+	if c.Author != "" {
+		o["author"] = c.Author
+	}
+	return mustJSON(o)
+}
 
 // Scope is the caller's authorized project and worktree.
 type Scope struct {

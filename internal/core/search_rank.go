@@ -71,13 +71,14 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 	}
 	// A claim without a body is fully described by its title.
 	pv, trunc := preview(cl.Body)
+	origin, _ := originLabel(cl.Origin)
 	item := contract.Item{ID: cl.ID, Group: group, Kind: cl.Kind, Title: cl.Title, Preview: pv, Truncated: trunc,
 		ValidFrom: cl.ValidFrom, ExpiresAt: cl.Expires, ReviewDueAt: cl.ReviewDueAt,
 		ReviewDue: cl.ReviewDueAt != "" && cl.ReviewDueAt <= now.UTC().Format(contract.TimeFormat),
 		Revision:  cl.Revision, Status: cl.Status, Applicability: v.state, ReasonCode: v.code,
 		Reasons: []string{}, TaskID: cl.Task, ReplacedBy: cl.SupersededBy,
 		ConflictsWith: conflicts,
-		Provenance: contract.Provenance{Origin: originLabel(cl.Origin), CreatedAt: contract.Seconds(cl.Created),
+		Provenance: contract.Provenance{Origin: origin, CreatedAt: contract.Seconds(cl.Created),
 			EventTime: contract.Seconds(cl.EventTime), ValidatedAt: contract.Seconds(cl.Validated), Support: support,
 			LostSupport: lost, Derivation: cl.Transform}}
 	if cl.Project != s.ProjectID {

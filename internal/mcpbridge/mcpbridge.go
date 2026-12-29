@@ -3,6 +3,7 @@
 package mcpbridge
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -158,6 +159,18 @@ func evidenceSchema() *jsonschema.Schema {
 	return &s
 }
 
+// clientName returns the name and version the harness sent at initialization.
+func clientName(session *mcp.ServerSession) string {
+	p := session.InitializeParams()
+	if p == nil || p.ClientInfo == nil || p.ClientInfo.Name == "" {
+		return ""
+	}
+	if p.ClientInfo.Version == "" {
+		return p.ClientInfo.Name
+	}
+	return p.ClientInfo.Name + "/" + p.ClientInfo.Version
+}
+
 // Server builds the MCP server.
 func Server(version string, client server.Client) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ichnora", Version: version}, &mcp.ServerOptions{Instructions: Instructions})
@@ -174,7 +187,9 @@ func Server(version string, client server.Client) *mcp.Server {
 			return next(ctx, method, req)
 		}
 	})
-	call := func(ctx context.Context, op string, req any) (*mcp.CallToolResult, any, error) {
+	call := func(ctx context.Context, r *mcp.CallToolRequest, op string, req any) (*mcp.CallToolResult, any, error) {
+		client := client
+		client.Author = cmp.Or(client.Author, clientName(r.Session))
 		out, perr := client.Call(ctx, op, req)
 		res := &mcp.CallToolResult{IsError: perr != nil}
 		if out == nil && perr != nil {
@@ -188,66 +203,66 @@ func Server(version string, client server.Client) *mcp.Server {
 		return res, nil, nil
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_jobs", InputSchema: withBudget(schema[contract.JobsRequest](), contract.DefaultBudget), Description: "Read worktree jobs and watches. Inspect by id, follow a complete cursor or wait for a named run. With next, use the cursor from before launch. Retry omissions with a larger budget."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.JobsRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "jobs", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.JobsRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "jobs", in)
 		})
 	contextSchema := withBudget(schema[contract.ContextRequest](), contract.DefaultContextBudget)
 	enum(contextSchema, "mode", "working_set", "shortlist")
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_context", InputSchema: contextSchema,
 		Description: "Preview claims with query or an explicit task with task_id. With context_objective, pass objective instead of query and question for a free-form goal. With working_set_v1, use mode working_set and task_id for one verified step packet or shortlist for optional candidates. Check memory_status({}) if scope is unknown."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ContextRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "context", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.ContextRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "context", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_search", InputSchema: searchSchema(), Description: fmt.Sprintf(
 		"Search the enrolled project of this MCP bridge. Check memory_status({}) if scope is unknown. Omit max_bytes for the %d-byte default, or request %d to %d bytes. Returns stable IDs, previews, applicability, provenance and omissions.",
 		contract.DefaultBudget, contract.MinBudget, contract.MaxBudget)},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SearchRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "search", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.SearchRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "search", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_read", Description: "Read up to 20 records by ID. For one large record use chunked and follow next_cursor through completion."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ReadRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "read", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.ReadRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "read", in)
 		})
 	changeSchema := withBudget(schema[contract.ChangesRequest](), contract.DefaultBudget)
 	enum(changeSchema, "kind", "claim", "task")
 	enum(changeSchema, "projection", "compact")
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_changes", InputSchema: changeSchema, Description: "Page through local task and claim edits up to one sequence bound. Use sync_token after the last page. Resume to recheck external dependencies."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.ChangesRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "changes", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.ChangesRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "changes", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_timeline", InputSchema: withBudget(schema[contract.TimelineRequest](), contract.DefaultBudget), Description: "Explain one decision and its replacement history or read the ordered checkpoints and transitions of a task. Historical assertions require independent verification."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.TimelineRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "timeline", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.TimelineRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "timeline", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_evidence", OutputSchema: evidenceSchema(), Description: "Validate a claim's support and dependencies against current sources, with bounded excerpts."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.EvidenceRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "evidence", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.EvidenceRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "evidence", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_capture", InputSchema: captureSchema(), Description: "Record decisions, observations, notes or summaries. Give each claim depends, or a decision an expires_at, so it can be validated later; otherwise it stays an unvalidated lead."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.CaptureRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "capture", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.CaptureRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "capture", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_update", InputSchema: updateSchema(), Description: "Dispute or invalidate a claim, or invalidate a source event or turn; dependants are recomputed."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.UpdateRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "update", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.UpdateRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "update", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), resume (builds the selected task's working context), or with recovery_v1 recover (reviews the last accepted state of task_id or of this worktree's only unfinished task)."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in TaskInput) (*mcp.CallToolResult, any, error) {
+		func(ctx context.Context, r *mcp.CallToolRequest, in TaskInput) (*mcp.CallToolResult, any, error) {
 			switch in.Action {
 			case "resume":
-				return call(ctx, "resume", contract.ResumeRequest{TaskID: in.TaskID, MaxBytes: in.MaxBytes})
+				return call(ctx, r, "resume", contract.ResumeRequest{TaskID: in.TaskID, MaxBytes: in.MaxBytes})
 			case "recover":
-				return call(ctx, "recover", contract.RecoverRequest{Latest: in.TaskID == "", TaskID: in.TaskID, Cursor: in.Cursor, Limit: in.Limit, MaxBytes: in.MaxBytes})
+				return call(ctx, r, "recover", contract.RecoverRequest{Latest: in.TaskID == "", TaskID: in.TaskID, Cursor: in.Cursor, Limit: in.Limit, MaxBytes: in.MaxBytes})
 			}
-			return call(ctx, "task", in.TaskRequest)
+			return call(ctx, r, "task", in.TaskRequest)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_sim", InputSchema: simSchema(), Description: "Read a problem's attempts with history. Before a trial, use propose with an attempt key, cause, change, prediction and context. After the trial, use observe with the same keys, the outcome and a project-relative evidence file."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.SimRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "sim", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.SimRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "sim", in)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "memory_status", Description: "Call with {} to check this MCP bridge's project before searching. A null result.scope and its scope_gap explain an unresolved working directory. Also reports optional features, health, storage, environment and stored observations. Detail includes zero counters."},
-		func(ctx context.Context, _ *mcp.CallToolRequest, in contract.StatusRequest) (*mcp.CallToolResult, any, error) {
-			return call(ctx, "status", in)
+		func(ctx context.Context, r *mcp.CallToolRequest, in contract.StatusRequest) (*mcp.CallToolResult, any, error) {
+			return call(ctx, r, "status", in)
 		})
 	return s
 }

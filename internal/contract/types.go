@@ -265,6 +265,7 @@ type SupportCheck struct {
 
 // EvidenceResult is the `evidence` result.
 type EvidenceResult struct {
+	Author         string         `json:"author,omitempty"`
 	ValidFrom      string         `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
 	ReviewDueAt    string         `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
 	ReviewDue      bool           `json:"review_due,omitempty"`

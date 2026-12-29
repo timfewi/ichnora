@@ -5,6 +5,8 @@ for published downloads.
 
 ## Unreleased
 
+- Claims and checkpoints record which client wrote them. `evidence` and
+  `read` show the [author](contract.md#claim-fields) as a self-reported label.
 - Searches, context previews and prompt recall leave out claims that share
   only common words with the query. They match regular word endings and rank
   claims by their title, text and rationale. See the

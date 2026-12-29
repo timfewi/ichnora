@@ -28,6 +28,8 @@ const (
 	opTimeout      = 20 * time.Second
 	// RoleHeader lets a client narrow, never widen, its socket's roles.
 	RoleHeader = "X-Ichnora-Role"
+	// AuthorHeader names the client that writes. It is a self-reported label.
+	AuthorHeader = "X-Ichnora-Author"
 )
 
 type peerKey struct{}
@@ -192,7 +194,7 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 		roles = narrowed
 	}
 	cwd := p.cwd()
-	return core.Caller{Roles: roles, Cwd: cwd, OpenWrapper: p.openWrapper}, true
+	return core.Caller{Roles: roles, Cwd: cwd, OpenWrapper: p.openWrapper, Author: contract.Author(r.Header.Get(AuthorHeader))}, true
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request, granted map[contract.Role]bool, binding *WorktreeBinding, prototype bool) {
