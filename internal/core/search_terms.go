@@ -243,7 +243,9 @@ func (t searchTerms) match() string {
 
 // wordBreak separates words like the FTS5 tokenizer, which keeps private-use
 // characters.
-func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co) }
+func wordBreak(r rune) bool { return !isWord(r) }
+
+func isWord(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.Co) }
 
 // hits counts the matched terms in the title and in all texts together. It
 // returns no more than the number of distinct words that matched, so a single
@@ -295,8 +297,17 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 	}
 	count := func(text string) int {
-		for part := range strings.SplitSeq(text, hiddenClaim) {
+		parts := strings.Split(text, hiddenClaim)
+		for n, part := range parts {
 			part = foldText(part)
+			// The index joins a word to an adjacent ID, so its visible rest is
+			// no word. Counting it would tell whether a guessed ID is hidden.
+			if n > 0 {
+				part = strings.TrimLeftFunc(part, isWord)
+			}
+			if n < len(parts)-1 {
+				part = strings.TrimRightFunc(part, isWord)
+			}
 			for i, term := range t.list {
 				if term.literal == "" {
 					continue

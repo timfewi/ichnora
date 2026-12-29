@@ -166,4 +166,16 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 	if other := preview("--objective", "clm_fedcba987654321001234567 AlphaZeta gateway"); !slices.Equal(guess, other) {
 		t.Errorf("a hidden ID must not change the result: %v, %v", guess, other)
 	}
+	joined := "clm_111111111111111111111111"
+	for _, title := range []string{"port" + joined + " " + secret, "portable port" + joined + " " + secret} {
+		capture(title, "It has two references", note)
+	}
+	for _, args := range [][]string{{"port "}, {"--objective", "port "}} {
+		ask := func(id string) []string {
+			return preview(append(slices.Clone(args[:len(args)-1]), args[len(args)-1]+id)...)
+		}
+		if guess, other := ask(secret), ask("clm_fedcba987654321001234567"); !slices.Equal(guess, other) {
+			t.Errorf("%v: a word joined to an ID must not reveal another one: %v, %v", args, guess, other)
+		}
+	}
 }

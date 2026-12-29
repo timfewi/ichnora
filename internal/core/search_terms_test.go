@@ -36,6 +36,8 @@ func TestTermHits(t *testing.T) {
 		{"gateway unavailable timeout", "See [unavailable]", "gateway [unavailable]", 0, 1},
 		{"gateway unavailable timeout", "", "gateway unavailable", 0, 2},
 		{"pump_limit", "", "pump [unavailable] limit", 0, 0},
+		{"port gateway", "", "port[unavailable] and [unavailable]gateway", 0, 0},
+		{"port gateway", "", "port_[unavailable], [unavailable] gateway", 0, 2},
 		{"unavailable", "", "The state is [UNAVAILABLE]", 0, 1},
 		{"unavailable", "", "The state is [Unávailable]", 0, 1},
 		{"echo_echo echo timeout", "", "echo echo echo", 0, 1},
