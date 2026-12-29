@@ -323,9 +323,9 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, created_at) VALUES ('p', 'synthetic', '');
 			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
 			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
-			VALUES ('turn', 's', 'p', '', '', 'Ꭰ clm_0123456789abcdef01234567', '');
+			VALUES ('turn', 's', 'p', '', '', 'Ꭰ pump clm_0123456789abcdef01234567', '');
 			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
-			VALUES ('claim', 'p', 'note', 'Ꭰ', 'clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
+			VALUES ('claim', 'p', 'note', 'Ꭰ', 'pump clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -341,6 +341,17 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 		turns, err := turnCandidates(ctx, tx, s, contract.SearchRequest{}, terms, "", "")
 		if err != nil || len(turns) != 0 {
 			t.Errorf("%s: %d turns: %v", id, len(turns), err)
+		}
+		// The index merges a phrase with the word that it overlaps.
+		overlap, claims := parseTerms("pump pump_"+id), 0
+		if turns, err = turnCandidates(ctx, tx, s, contract.SearchRequest{}, overlap, "", ""); err != nil || len(turns) != 1 {
+			t.Errorf("pump_%s: %d turns: %v", id, len(turns), err)
+		}
+		if err := walkClaims(ctx, tx, s, contract.SearchRequest{}, overlap, "", "", func(claimRow) error {
+			claims++
+			return nil
+		}); err != nil || claims != 1 {
+			t.Errorf("pump_%s: %d claims: %v", id, claims, err)
 		}
 		if err := walkClaims(ctx, tx, s, contract.SearchRequest{}, terms, "", "", func(cl claimRow) error {
 			t.Errorf("%s selects %s", id, cl.ID)

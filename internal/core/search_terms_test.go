@@ -209,3 +209,12 @@ func TestIndexCoversWordMatches(t *testing.T) {
 		t.Fatalf("only %d pairs matched", matched)
 	}
 }
+
+func TestFollowupKeepsOtherSpellingsOfThePlaceholder(t *testing.T) {
+	if got := expandRecallQuery("Why [UNAVAILABLE] or [unavailable]?", "gateway"); got != "unavailable" {
+		t.Errorf("got %q", got)
+	}
+	if got := expandRecallQuery("Is it [unavailable]?", "gateway"); got != "" {
+		t.Errorf("got %q", got)
+	}
+}

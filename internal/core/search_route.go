@@ -167,11 +167,12 @@ func planRecall(question, initial string, visible []contract.Item) (lookup contr
 // Use novel words, not synthetic synonyms or the evaluator's scripted probes.
 func expandRecallQuery(question, initial string) string {
 	seen := map[string]bool{}
-	for _, w := range queryWords(strings.ToLower(initial)) {
-		seen[w] = true
+	for _, w := range queryWords(initial) {
+		seen[strings.ToLower(w)] = true
 	}
 	var words []string
-	for _, w := range queryWords(strings.ToLower(question)) {
+	for _, w := range queryWords(question) {
+		w = strings.ToLower(w)
 		if len(w) < 3 || len(w) > 40 || seen[w] || commonWords[foldText(w)] {
 			continue
 		}
