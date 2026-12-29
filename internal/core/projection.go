@@ -3,12 +3,10 @@ package core
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/timfewi/ichnora/internal/contract"
+	"sync"
 )
 
 // Generated identifiers can also occur in old status explanations and
@@ -145,50 +143,31 @@ func visibleFields(ctx context.Context, q querier, s Scope, fields ...*string) e
 	return nil
 }
 
-const claimHighlights = `SELECT highlight(claims_fts,0,?1,?1) || ' ' ||
-        highlight(claims_fts,1,?1,?1) || ' ' || highlight(claims_fts,2,?1,?1)
-        FROM claims_fts WHERE rowid=?2 AND claims_fts MATCH ?3`
-const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
-        FROM turns_fts WHERE rowid=?2 AND turns_fts MATCH ?3`
+// visibleIndex holds the visible text of one row at a time, in memory only.
+var visibleIndex = sync.OnceValues(func() (*sql.DB, error) { return sql.Open("sqlite3", ":memory:") })
 
-// visibleMatch reports a match outside hidden IDs. The index would offer such a
-// row without the ID as well, so a guessed ID cannot change the result. Consult
-// SQLite's own match spans, because its Unicode tables are older than Go's. It
-// merges overlapping spans, so ask for each term alone.
-func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, terms searchTerms) (bool, error) {
-	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+// visibleMatch asks the index about the visible text alone, so that hidden IDs
+// cannot affect the answer. The Unicode tables of SQLite are older than those
+// of hits, which can therefore count a word that the index does not offer.
+func visibleMatch(ctx context.Context, match string, fields ...string) (bool, error) {
+	db, err := visibleIndex()
 	if err != nil {
 		return false, err
 	}
-	if len(hidden) == 0 {
-		return true, nil
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
 	}
-
-	marker := "\x01|"
-	for strings.Contains(text, marker) {
-		marker += "|"
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE VIRTUAL TABLE visible USING fts5(text, tokenize = 'unicode61 remove_diacritics 2')`); err != nil {
+		return false, err
 	}
-	for _, form := range terms.forms() {
-		var marked string
-		err := q.QueryRowContext(ctx, query, marker, rowID, form).Scan(&marked)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
+	for _, text := range fields {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO visible VALUES (?)`, strings.ReplaceAll(text, hiddenClaim, hiddenWord)); err != nil {
 			return false, err
 		}
-		parts := strings.Split(marked, marker)
-		if len(parts)%2 == 0 || strings.Join(parts, "") != text {
-			return false, contract.InvalidStoredData()
-		}
-		start := 0
-		for i, part := range parts {
-			end := start + len(part)
-			if i%2 == 1 && !slices.ContainsFunc(hidden, func(id []int) bool { return id[0] < end && start < id[1] }) {
-				return true, nil
-			}
-			start = end
-		}
 	}
-	return false, nil
+	var found bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM visible WHERE visible MATCH ?)`, match).Scan(&found)
+	return found, err
 }

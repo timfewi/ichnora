@@ -221,9 +221,7 @@ func parseTerms(query string) searchTerms {
 
 // match quotes every form so user input cannot inject FTS5 syntax. It admits
 // every claim that hits can count and unrelated longer words, which hits rejects.
-func (t searchTerms) match() string { return strings.Join(t.forms(), " OR ") }
-
-func (t searchTerms) forms() []string {
+func (t searchTerms) match() string {
 	forms := make([]string, len(t.list))
 	for i, term := range t.list {
 		forms[i] = `"` + term.word + `"`
@@ -240,7 +238,7 @@ func (t searchTerms) forms() []string {
 			forms[i] += " OR " + prefix
 		}
 	}
-	return forms
+	return strings.Join(forms, " OR ")
 }
 
 // wordBreak separates words like the FTS5 tokenizer, which keeps private-use

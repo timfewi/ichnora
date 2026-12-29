@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -323,9 +324,11 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, created_at) VALUES ('p', 'synthetic', '');
 			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
 			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
-			VALUES ('turn', 's', 'p', '', '', 'Ꭰ pump clm_00000000000000000000000clm_0123456789abcdef01234567', '');
+			VALUES ('turn', 's', 'p', '', '', 'Ꭰ pump clm_00000000000000000000000clm_0123456789abcdef01234567', ''),
+				('loop', 's', 'p', '', '', 'clm_111111111111111111111111 111111111111111111111111 111111111111111111111111', '');
 			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
-			VALUES ('claim', 'p', 'note', 'Ꭰ', 'pump clm_00000000000000000000000clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
+			VALUES ('claim', 'p', 'note', 'Ꭰ', 'pump clm_00000000000000000000000clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', ''),
+				('loop', 'p', 'note', 'Loop', 'clm_111111111111111111111111 111111111111111111111111 111111111111111111111111', 'observed', 'observed', '{}', 'b', '')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -336,6 +339,23 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 	}
 	defer tx.Rollback()
 	s := Scope{ProjectID: "p"}
+	digits, loops := strings.Repeat("1", 24), 0
+	repeated := parseTerms(digits + "_" + digits)
+	if turns, err := turnCandidates(ctx, tx, s, contract.SearchRequest{}, repeated, "", ""); err != nil || len(turns) != 1 {
+		t.Errorf("a phrase that also overlaps a hidden ID: %d turns: %v", len(turns), err)
+	}
+	if err := walkClaims(ctx, tx, s, contract.SearchRequest{}, repeated, "", "", func(claimRow) error {
+		loops++
+		return nil
+	}); err != nil || loops != 1 {
+		t.Errorf("a phrase that also overlaps a hidden ID: %d claims: %v", loops, err)
+	}
+	for text, want := range map[string]bool{"Key[unavailable]": false, "[unavailable]key": false, "[unavailable]": false,
+		"Key [unavailable]": true, "[unavailable]/key": true} {
+		if got, err := visibleMatch(ctx, `"key" OR "unavailable"`, "", text); err != nil || got != want {
+			t.Errorf("%s: %t, %v", text, got, err)
+		}
+	}
 	joined := "clm_00000000000000000000000clm_0123456789abcdef01234567"
 	if got, err := visibleText(ctx, tx, s, "a "+joined+" b"); err != nil || got != "a [unavailable] b" {
 		t.Errorf("IDs that share a character: %q, %v", got, err)
