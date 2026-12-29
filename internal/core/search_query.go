@@ -213,6 +213,7 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 			pv, trunc := preview(text)
 			item := contract.Item{ID: id, Group: "source", Kind: "turn", Preview: pv, Truncated: trunc || truncated,
 				Status: "observed", Applicability: "historical", Reasons: []string{"historical session record; not validated as current"},
+				WeakMatch: weakMatch(hits, 0),
 				Provenance: contract.Provenance{Origin: "ingest:" + harness + " " + session, CreatedAt: contract.Seconds(at),
 					Support: 1, SourceDigest: digest}}
 			if hits < all {
