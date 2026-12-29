@@ -37,7 +37,7 @@ func Author(s string) string {
 		}
 		return '-'
 	}, strings.TrimSpace(s))
-	return strings.Trim(s[:min(len(s), 64)], "-")
+	return s[:min(len(s), 64)]
 }
 
 // Code is a documented protocol error code.

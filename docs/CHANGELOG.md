@@ -7,7 +7,7 @@ for published downloads.
 
 - Owners can share a claim with a [space](operations.md#spaces), a named group
   of projects. None exists by default. The database moves to schema 12.
-- Claims, tasks and checkpoints record which client wrote them. `evidence` and
+- Claims and checkpoints record which client wrote them. `evidence` and
   `read` show the [author](contract.md#claim-fields) as a self-reported label.
 - Searches, context previews and prompt recall leave out claims that share
   only common words with the query. They match regular word endings and rank

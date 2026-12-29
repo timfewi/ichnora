@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,8 +12,9 @@ import (
 const maxTerms = 32
 
 // wordRE finds words and identifiers. Marks and underscores alone, such as the
-// variation selector of an emoji, are not indexed.
-var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
+// variation selector of an emoji, are not indexed. Characters that Unicode has
+// not assigned are.
+var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}\p{Cn}_]*[\p{L}\p{N}\p{Co}\p{Cn}][\p{L}\p{M}\p{N}\p{Co}\p{Cn}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
 // The last English line holds the pieces of contractions such as "don't". Words
@@ -104,14 +106,15 @@ func stem(word string) string {
 }
 
 // A stem of at least prefixStem bytes also matches a derived form that is up to
-// maxSuffix bytes longer, such as a noun.
+// maxSuffix bytes longer, such as a noun. A number is never such an ending.
 const prefixStem, maxSuffix = 5, 5
 
 func sameStem(a, b string) bool {
 	if len(a) > len(b) {
 		a, b = b, a
 	}
-	return a == b || len(a) >= prefixStem && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a)
+	return a == b || len(a) >= prefixStem && len(b)-len(a) <= maxSuffix && strings.HasPrefix(b, a) &&
+		!strings.ContainsFunc(b[len(a):], unicode.IsNumber)
 }
 
 // searchTerm is one query word. An ordinary word has its stem as the only
@@ -120,11 +123,19 @@ func sameStem(a, b string) bool {
 type searchTerm struct {
 	word  string
 	parts []string
+	// literal is set for an identifier such as "to_be". Its parts are common
+	// words, so a claim must contain the same identifier as a whole.
+	literal string
 }
+
+// key is the same for spellings that find the same claims.
+func (t searchTerm) key() string { return cmp.Or(t.literal, strings.Join(t.parts, "_")) }
 
 type searchTerms struct {
 	list []searchTerm
 	need int
+	// words holds the accepted spellings, also of repeated terms.
+	words map[string]bool
 	// common reports a common word, which is left out of the list.
 	common bool
 }
@@ -147,14 +158,17 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 	return matchWord
 }
 
-// coverage scores the share of the terms that a claim contains.
-func (t searchTerms) coverage(cl claimRow) float64 {
-	_, hits := t.hits(cl.Title, cl.Body, cl.Rationale)
-	return 4 * float64(hits) / float64(max(len(t.list), 1))
-}
-
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
+
+// hiddenWord stands for a hidden ID in a text. Like the ID in the index, it
+// joins an adjacent word. Unicode reserves the character for internal use, and
+// no query word contains it.
+var hiddenWord = strings.Repeat("\U0010FFFF", 4)
+
+func queryWords(query string) []string {
+	return wordRE.FindAllString(strings.NewReplacer(hiddenClaim, " ", "\U0010FFFF", " ").Replace(query), -1)
+}
 
 // wordParts returns nothing for a word that cannot be searched.
 func wordParts(word string) []string {
@@ -164,10 +178,16 @@ func wordParts(word string) []string {
 	return strings.FieldsFunc(foldText(word), wordBreak)
 }
 
+// commonWord reports a plain common word. An identifier such as "__new__" is
+// none, although its only part is.
+func commonWord(word string, parts []string) bool {
+	return len(parts) == 1 && commonWords[parts[0]] && !strings.Contains(word, "_")
+}
+
 func parseTerms(query string) searchTerms {
-	var t searchTerms
+	t := searchTerms{words: make(map[string]bool)}
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(query, -1) {
+	for _, word := range queryWords(query) {
 		if len(t.list) == maxTerms {
 			break
 		}
@@ -175,16 +195,20 @@ func parseTerms(query string) searchTerms {
 		if len(parts) == 0 {
 			continue
 		}
-		if len(parts) == 1 {
-			if commonWords[parts[0]] {
-				t.common = true
-				continue
-			}
+		if commonWord(word, parts) {
+			t.common = true
+			continue
+		}
+		t.words[word] = true
+		term := searchTerm{word: word, parts: parts}
+		if !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
+			term.literal = foldText(word)
+		} else if len(parts) == 1 {
 			parts[0] = stem(parts[0])
 		}
-		if key := strings.Join(parts, "_"); !seen[key] {
+		if key := term.key(); !seen[key] {
 			seen[key] = true
-			t.list = append(t.list, searchTerm{word, parts})
+			t.list = append(t.list, term)
 		}
 	}
 	// One shared word is a coincidence in a longer prompt.
@@ -202,7 +226,7 @@ func (t searchTerms) match() string {
 	for i, term := range t.list {
 		forms[i] = `"` + term.word + `"`
 		base := term.parts[0]
-		if len(term.parts) > 1 || len(base) < minStem {
+		if len(term.parts) > 1 || term.literal != "" || len(base) < minStem {
 			continue
 		}
 		base = base[:min(len(base), max(prefixStem, len(base)-maxSuffix))]
@@ -218,57 +242,74 @@ func (t searchTerms) match() string {
 }
 
 // wordBreak separates words like the FTS5 tokenizer, which keeps private-use
-// characters.
-func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co) }
+// and unassigned characters.
+func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co, unicode.Cn) }
 
 // hits counts the matched terms in the title and in all texts together. It
 // returns no more than the number of distinct words that matched, so a single
 // word never answers two terms. For the limit of two terms in need, this is
-// exact in any order of words. An identifier in the query matches as a whole
+// exact in any order of words. Higher counts only rank and may be too high. An identifier in the query matches as a whole
 // within one text, the longest first. If a query names identifiers that overlap,
 // this can count too few terms but never too many. Separate query words also
 // match the parts of an identifier.
 func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 	var found [maxTerms]bool
-	terms, matched := 0, make(map[string]bool)
-	hit := func(i int, word string) {
+	// An identifier is one match but uses all its words.
+	terms, matched, used := 0, make(map[string]bool), make(map[string]bool)
+	hit := func(i int, match string, words ...string) {
 		if !found[i] {
 			found[i] = true
 			terms++
 		}
-		matched[word] = true
+		matched[match] = true
+		for _, word := range words {
+			if !commonWords[word] {
+				used[word] = true
+			}
+		}
 	}
-	scan := func(text string) {
-		words := strings.FieldsFunc(foldText(text), wordBreak)
+	scan := func(words []string) {
 		for len(words) > 0 {
 			size, longest, base := 1, 0, ""
 			for i, term := range t.list {
-				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) {
+				if n := len(term.parts); n > size && n <= len(words) && term.literal == "" && slices.Equal(words[:n], term.parts) {
 					size, longest = n, i
 				}
 			}
 			if size > 1 {
-				hit(longest, t.list[longest].word)
+				hit(longest, t.list[longest].word, words[:size]...)
 			}
 			for i, term := range t.list {
-				if size > 1 || len(term.parts) > 1 || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
+				if size > 1 || len(term.parts) > 1 || term.literal != "" || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
 					continue
 				}
 				if base == "" {
 					base = stem(words[0])
 				}
 				if sameStem(term.parts[0], base) {
-					hit(i, base)
+					hit(i, base, words[0])
 				}
 			}
 			words = words[size:]
 		}
 	}
 	count := func(text string) int {
-		for part := range strings.SplitSeq(text, hiddenClaim) {
-			scan(part)
+		text = foldText(strings.ReplaceAll(text, hiddenClaim, hiddenWord))
+		for i, term := range t.list {
+			if term.literal == "" {
+				continue
+			}
+			// The words of a match answer no other term.
+			text = wordRE.ReplaceAllStringFunc(text, func(word string) string {
+				if word != term.literal {
+					return word
+				}
+				hit(i, word, word)
+				return hiddenWord
+			})
 		}
-		return min(terms, len(matched))
+		scan(strings.FieldsFunc(text, wordBreak))
+		return min(terms, len(matched), len(used))
 	}
 	inTitle = count(title)
 	total = inTitle

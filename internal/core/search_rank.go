@@ -27,7 +27,7 @@ func classify(status, applicability string, conflicts int) string {
 	return "lead"
 }
 
-func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms searchTerms, supportMemo map[string][]string, now time.Time, compact *contextSearch) (ranked, error) {
+func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms searchTerms, supportMemo map[string][]string, now time.Time, compact bool) (ranked, error) {
 	refs, conflicts := evidence.refs, evidence.conflicts
 	v, err := ev.effective(q, s, cl, refs, 0)
 	if err != nil {
@@ -46,19 +46,15 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 		return ranked{}, err
 	}
 	cl.Lineage = lineageOf(cl.ID, roots)
-	if compact == nil {
+	if !compact {
 		return rankEvaluatedClaim(cl, req, terms, s, visible, v, conflicts, len(roots), now), nil
 	}
 	base := req
 	base.Files = nil
 	rank := rankEvaluatedClaim(cl, base, terms, s, visible, v, conflicts, len(roots), now)
-	if reference := contextReferenceMatch(req, visible); reference > 0 {
+	if reference := contextReferenceMatch(req, terms, visible); reference > 0 {
 		rank.score += reference
 		rank.match, rank.item.WeakMatch = matchFull, false
-	}
-	// The whole objective ranks the claims that its shorter query selected.
-	if len(compact.goal.list) > 0 {
-		rank.score += compact.goal.coverage(cl) - terms.coverage(cl)
 	}
 	return rank, nil
 }
@@ -93,7 +89,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 	score := 0.0
 	titleHits, hits := terms.hits(cl.Title, cl.Body, cl.Rationale)
 	match := terms.level(hits, titleHits)
-	item.WeakMatch = weakMatch(hits, titleHits)
+	item.WeakMatch = weakMatch(hits, titleHits) && req.FileFilter == ""
 	if req.TaskID != "" && cl.Task == req.TaskID {
 		score += 8
 		item.Reasons = append(item.Reasons, "task match")
