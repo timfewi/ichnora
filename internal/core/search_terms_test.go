@@ -36,6 +36,7 @@ func TestTermHits(t *testing.T) {
 		{"gateway unavailable timeout", "See [unavailable]", "gateway [unavailable]", 0, 1},
 		{"gateway unavailable timeout", "", "gateway unavailable", 0, 2},
 		{"pump_limit", "", "pump [unavailable] limit", 0, 0},
+		{"ΦΩΣ", "φως", "", 1, 1},
 		{"hop", "hộp", "", 1, 1},
 		{"hộp", "ho\u0323\u0302p", "", 1, 1},
 		{"man", "man pages", "", 1, 1},
@@ -73,25 +74,29 @@ func TestFoldingMatchesIndex(t *testing.T) {
 		CREATE VIRTUAL TABLE folded USING fts5vocab(letters, 'instance')`); err != nil {
 		t.Fatal(err)
 	}
-	for r := rune(utf8.RuneSelf); r < 0x3000; r++ {
+	for r := rune(utf8.RuneSelf); r <= 0x1ffff; r++ {
 		if unicode.IsLetter(r) {
 			if _, err := db.Exec(`INSERT INTO letters (rowid, letter) VALUES (?, ?)`, r, string(r)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	rows, err := db.Query(`SELECT doc, term FROM folded WHERE length(CAST(term AS BLOB)) = 1`)
+	rows, err := db.Query(`SELECT doc, term FROM folded`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	n := 0
-	for ; rows.Next(); n++ {
+	for rows.Next() {
 		var letter rune
 		var want string
 		if err := rows.Scan(&letter, &want); err != nil {
 			t.Fatal(err)
 		}
+		if want == string(letter) {
+			continue // already folded, or newer than the tokenizer
+		}
+		n++
 		if got := foldText(string(letter)); got != want {
 			t.Errorf("%c folds to %q, want %q", letter, got, want)
 		}
