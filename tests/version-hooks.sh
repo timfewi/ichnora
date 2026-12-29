@@ -5,6 +5,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/internal/contract"
 cp -R .githooks "$tmp/"
+mkdir "$tmp/bin"
+cat >"$tmp/bin/checkflow" <<'EOF'
+#!/bin/sh
+test "$*" = fast && test "${FAIL_CHECK:-0}" = 0
+EOF
+chmod +x "$tmp/bin/checkflow"
+export PATH="$tmp/bin:$PATH"
 mkdir "$tmp/scripts"
 cp scripts/bump-version.py scripts/check-version.sh "$tmp/scripts/"
 cd "$tmp"
@@ -28,6 +35,9 @@ git -c core.hooksPath=/dev/null commit -qm Initial
 base=$(git rev-parse HEAD)
 echo first >change
 git add change
+if FAIL_CHECK=1 git commit -qm Rejected; then exit 1; fi
+test "$(git rev-parse HEAD)" = "$base"
+git diff --exit-code HEAD -- flake.nix internal/contract/contract.go
 git commit -qm Patch
 check_version 1.2.4
 echo second >change

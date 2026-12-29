@@ -59,8 +59,11 @@ func (b *board) addProjectInput(j *contract.Job, automatic map[watchKey]bool, pa
 // input_paths is a relevance hint. Record only a reason code for an unsafe
 // or unavailable declaration. Never persist an unapproved path.
 func (b *board) projectInputs(j *contract.Job) string {
-	const file = ".project-checks.json"
-	data, reading := b.policy.ProjectManifest(b.ctx, b.root)
+	const file = ".githooks/checks/config.json"
+	data, reading := b.policy.ProjectManifest(b.ctx, b.root, file)
+	if reading.Status == "missing" {
+		return "manifest_missing"
+	}
 	if reading.Status == "too_large" {
 		// The manifest decoder has a lower cap than ordinary file watches.
 		b.sample(file, "file", time.Time{})
@@ -72,6 +75,10 @@ func (b *board) projectInputs(j *contract.Job) string {
 	if reading.Status != "ok" {
 		return "manifest_" + reading.Status
 	}
+	return b.declaredInputs(j, file, data)
+}
+
+func (b *board) declaredInputs(j *contract.Job, file string, data []byte) string {
 	var manifest struct {
 		Version int
 		Checks  []struct {

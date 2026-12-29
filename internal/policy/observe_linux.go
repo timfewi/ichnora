@@ -42,9 +42,9 @@ func (p *Policy) Observe(ctx context.Context, root, path, kind string) Reading {
 
 // ProjectManifest decodes no commands. Supply exactly the bytes fingerprinted
 // by this observation so a replacement cannot select different dependencies.
-func (p *Policy) ProjectManifest(ctx context.Context, root string) ([]byte, Reading) {
+func (p *Policy) ProjectManifest(ctx context.Context, root, path string) ([]byte, Reading) {
 	var buf bytes.Buffer
-	r := p.observe(ctx, root, ".project-checks.json", "file", &buf)
+	r := p.observe(ctx, root, path, "file", &buf)
 	if r.Status != "ok" {
 		return nil, r
 	}

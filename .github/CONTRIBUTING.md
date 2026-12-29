@@ -20,7 +20,7 @@ Use `just lint` to skip tests or `just test -run TestReleaseVersion` to
 select tests. For live progress and package summaries, use
 `just test-report` with Python 3.
 
-Without Just, run `sh scripts/doctor.sh` and the [Go commands](../README.md#development).
+Without Just, run `sh .githooks/checks/doctor.sh` and the [Go commands](../README.md#development).
 The doctor checks the linked SQLite library, including FTS5 and restoration
 of synthetic backups for each known schema version. For a guided example,
 use `just demo` or `bash docs/examples/decision-demo.sh --build`.
@@ -35,11 +35,15 @@ Run `just fmt-all` to format all supported files or `just fmt-check-all`
 to check them without writing. Run `just check-nix` for the fast CI checks
 including repository formatting, Go vet and tests, statix, deadnix and
 offline flake evaluation. Pass `--json` to `just check-nix` for structured
-project-check output. Use `just verify` for the full Nix build and test gate.
+checkflow output. Use `just verify` for the full Nix build and test gate.
 
-## Automatic version bumps
+## Git hooks and automatic version bumps
 
 Enable the hooks once per clone with `git config core.hooksPath .githooks`.
+Commit inside `nix develop .` so the pre-commit hook can run `checkflow fast`
+on the working tree using [`.githooks/checks/config.json`](../.githooks/checks/config.json).
+If a check fails, the commit stops before the version changes.
+
 The Python 3 pre-commit hook raises both the package and CLI patch version
 for a normal staged commit. For new behavior, run
 `ICHNORA_BUMP=minor git commit`. A minor bump resets the patch to zero.
@@ -75,13 +79,13 @@ diagnostics out of the log. Scan errors and blocking findings fail the job.
 To reproduce the check from the repository root, run
 
 ```sh
-scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . project-check#supply-chain)
+scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . checkflow#supply-chain)
 "$scanner/bin/check-supply-chain" go.mod flake.lock
 ```
 
 The job also runs `zizmor`, `govulncheck` and `just check-nix` in parallel
 with the Linux package and NixOS VM job. Successful `verify` runs on pushes
-to `main` cache the compiled `project-check` core and its runtime dependencies
+to `main` cache the compiled `checkflow` core and its runtime dependencies
 in GitHub Actions. The key includes the Nix store path, so changing a build
 input invalidates the cache. On a miss, Nix rebuilds the tool. A cache
 hit never skips a check.

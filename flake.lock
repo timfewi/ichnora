@@ -16,31 +16,31 @@
         "type": "github"
       }
     },
-    "project-check": {
+    "checkflow": {
       "inputs": {
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797843772,
-        "narHash": "sha256-z7IPJCCBn034A27gEIOnVAapuTw8iwB6oqhHtzL7i80=",
+        "lastModified": 1798516033,
+        "narHash": "sha256-XQ0dkyTsTLhOiR7KLHQmgyFup1cmCIVNDZol5cghnXk=",
         "owner": "timfewi",
-        "repo": "project-check",
-        "rev": "c1fd5593d78961636e5dca0bf18e02a37cc19b38",
+        "repo": "checkflow",
+        "rev": "e6beca1076edafe68039614d8d2fc90bb5ad9116",
         "type": "github"
       },
       "original": {
         "owner": "timfewi",
-        "repo": "project-check",
-        "rev": "c1fd5593d78961636e5dca0bf18e02a37cc19b38",
+        "repo": "checkflow",
+        "rev": "e6beca1076edafe68039614d8d2fc90bb5ad9116",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "project-check": "project-check"
+        "checkflow": "checkflow"
       }
     }
   },

@@ -57,7 +57,7 @@ Rebuild or replace the executable to pick up SQLite or C library updates.
 Start with the [standalone configuration](operations.md#standalone-service).
 It needs no `tools` block. Tabula can check source-map sections, agent-evidence
 can supply excerpts and AST Index can report index freshness. Use file or
-JSON field dependencies for built-in checks. [Project Check](executions.md#project-check)
+JSON field dependencies for built-in checks. [Checkflow](executions.md#checkflow)
 is one optional command you can track. Ichnora's development shell provides
 it for this repository's own checks.
 

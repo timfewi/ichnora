@@ -8,7 +8,7 @@
 | Concurrency  | One queued writer                             | Immediate transaction and job lock   | Observe outside SQL, serialize per worktree, lease each execution |
 | Retrieval    | Bounded envelopes, task journal               | Soft snapshot budget, delta and wait | Hard byte cap, independent coalesced worktree changes             |
 | Authority    | Reader and capture over local sockets         | Optional file access in MCP          | Only CLI launches commands, only capture declares watches         |
-| Tooling      | project-check runs declared checks            | Generic job wrapper                  | Consume structured reports, leave plans and scaffolding upstream  |
+| Tooling      | checkflow runs declared checks                | Generic job wrapper                  | Consume structured reports, leave plans and scaffolding upstream  |
 
 A task revision describes a human or agent edit. Recording an exit against it
 would create spurious conflicts and could replace an entire verification list.
@@ -120,10 +120,11 @@ and outcomes go into local state and backups. Arguments, environment and
 terminal output are excluded. Reader calls may trigger service maintenance
 of existing observations and leases. They cannot declare paths or run commands.
 
-## project-check
+## Checkflow
 
-At the checkout root, `run NAME -- project-check fast` and `full` also
-inspect the matching profile of a v2 or v3 manifest (up to 1 MiB). Files
+At the checkout root, `run NAME -- checkflow fast` and `full` also
+inspect the matching profile of a v2 or v3 manifest (up to 1 MiB).
+The service reads `.githooks/checks/config.json`. Files
 and trailing-slash directories in `input_paths` augment explicit inputs for
 that run only. The manifest itself participates. The service shares up to
 16 distinct automatic observations per refresh. Invalid, inaccessible,
@@ -137,7 +138,7 @@ indirect dependencies, environment changes or checks added by the runner.
 Repeated JSON fields in a manifest leave its coverage unknown. The same
 ambiguity in a structured report makes the report unavailable.
 
-Use `project-check fast --json` for individual results. The CLI forwards
+Use `checkflow fast --json` for individual results. The CLI forwards
 stdout and decodes up to 1 MiB of version 1 JSON in memory, retaining only
 the verdict and up to 64 check names, statuses, durations and return codes.
 Flags can precede or follow the profile. Summary mode works on runners

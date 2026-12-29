@@ -65,6 +65,7 @@ func (b *board) refresh() {
 		if j.InvalidatedBy != "" {
 			continue
 		}
+
 		for _, input := range j.Inputs {
 			reason := b.difference(input)
 			if reason == "" {
