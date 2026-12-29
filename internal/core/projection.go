@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/timfewi/ichnora/internal/contract"
 )
 
 // Generated identifiers can also occur in old status explanations and
@@ -119,4 +121,51 @@ func visibleFields(ctx context.Context, q querier, s Scope, fields ...*string) e
 		*part = v
 	}
 	return nil
+}
+
+const claimHighlights = `SELECT highlight(claims_fts,0,?1,?1) || ' ' ||
+        highlight(claims_fts,1,?1,?1) || ' ' || highlight(claims_fts,2,?1,?1)
+        FROM claims_fts WHERE rowid=?2 AND claims_fts MATCH ?3`
+const turnHighlights = `SELECT highlight(turns_fts,0,?1,?1)
+        FROM turns_fts WHERE rowid=?2 AND turns_fts MATCH ?3`
+
+// visibleMatch reports a match outside hidden IDs. The index would offer such a
+// row without the ID as well, so a guessed ID cannot change the result. Consult
+// SQLite's own match spans, because its Unicode tables are older than Go's.
+func visibleMatch(ctx context.Context, q querier, s Scope, text, query string, rowID int64, match string) (bool, error) {
+	hidden, err := hiddenClaimSpans(ctx, q, s, text)
+	if err != nil {
+		return false, err
+	}
+	if len(hidden) == 0 {
+		return true, nil
+	}
+
+	marker := "\x01|"
+	for strings.Contains(text, marker) {
+		marker += "|"
+	}
+	var marked string
+	err = q.QueryRowContext(ctx, query, marker, rowID, match).Scan(&marked)
+	if err != nil {
+		return false, err
+	}
+	parts := strings.Split(marked, marker)
+	if len(parts)%2 == 0 || strings.Join(parts, "") != text {
+		return false, contract.InvalidStoredData()
+	}
+	start := 0
+	for i, part := range parts {
+		end := start + len(part)
+		if i%2 == 1 {
+			for len(hidden) > 0 && hidden[0][1] <= start {
+				hidden = hidden[1:]
+			}
+			if len(hidden) == 0 || hidden[0][0] >= end {
+				return true, nil
+			}
+		}
+		start = end
+	}
+	return false, nil
 }

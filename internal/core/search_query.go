@@ -129,7 +129,13 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 				if err := visibleFields(ctx, q, s, &title, &body, &rationale); err != nil {
 					return err
 				}
-				if _, hits := terms.hits(title, body, rationale); hits > 0 {
+				if _, hits := terms.hits(title, body, rationale); hits == 0 {
+					continue
+				}
+				text := cl.Title + " " + cl.Body + " " + cl.Rationale
+				if ok, err := visibleMatch(ctx, q, s, text, claimHighlights, cl.RowID, match); err != nil {
+					return err
+				} else if ok {
 					visible = append(visible, cl)
 				}
 			}
@@ -190,6 +196,7 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 				return nil, err
 			}
 			count++
+			indexed := text
 			if err := visibleFields(ctx, q, s, &text); err != nil {
 				rows.Close()
 				return nil, err
@@ -197,6 +204,12 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 			_, hits := terms.hits("", text)
 			all := len(terms.list)
 			if hits == 0 {
+				continue
+			}
+			if ok, err := visibleMatch(ctx, q, s, indexed, turnHighlights, after, match); err != nil {
+				rows.Close()
+				return nil, err
+			} else if !ok {
 				continue
 			}
 			if len(out) >= maxSearchCandidates {

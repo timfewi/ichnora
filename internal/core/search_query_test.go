@@ -309,3 +309,44 @@ func TestSearchDeduplicatesResolvedSupportDespiteStoredLineage(t *testing.T) {
 		t.Fatalf("resolved shared evidence was treated as independent lineages: %+v", out)
 	}
 }
+
+// The index does not know the lower case of some letters, but it ignores the
+// case of a hidden ID. Correct and wrong guesses must still agree.
+func TestGuessedIDsChangeNoResult(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "synthetic.db"), store.Options{Readers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, created_at) VALUES ('p', 'synthetic', '');
+			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
+			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
+			VALUES ('turn', 's', 'p', '', '', 'Ꭰ clm_0123456789abcdef01234567', '');
+			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
+			VALUES ('claim', 'p', 'note', 'Ꭰ', 'clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := st.Read().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	s := Scope{ProjectID: "p"}
+	for _, id := range []string{"CLM_0123456789ABCDEF01234567", "0123456789abcdef01234567", "CLM_FEDCBA987654321001234567"} {
+		terms := parseTerms("ꭰ " + id)
+		turns, err := turnCandidates(ctx, tx, s, contract.SearchRequest{}, terms, "", "")
+		if err != nil || len(turns) != 0 {
+			t.Errorf("%s: %d turns: %v", id, len(turns), err)
+		}
+		if err := walkClaims(ctx, tx, s, contract.SearchRequest{}, terms, "", "", func(cl claimRow) error {
+			t.Errorf("%s selects %s", id, cl.ID)
+			return nil
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+}
