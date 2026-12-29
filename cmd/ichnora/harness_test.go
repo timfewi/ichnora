@@ -100,13 +100,10 @@ func newEnvIn(t testing.TB, parent string, mutate func(*config.Config)) *testEnv
 }
 
 // shortTempDir returns an absolute directory without links. Unix socket paths
-// are limited to about 100 bytes, so a long directory falls back to /tmp.
-func shortTempDir(t testing.TB, dir string) string {
+// are limited to about 100 bytes, so a long TMPDIR falls back to /tmp.
+func shortTempDir(t testing.TB) string {
 	t.Helper()
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	for _, candidate := range []string{dir, "/tmp"} {
+	for _, candidate := range []string{os.TempDir(), "/tmp"} {
 		resolved, err := filepath.Abs(candidate)
 		if err == nil {
 			resolved, err = filepath.EvalSymlinks(resolved)
@@ -123,8 +120,7 @@ func shortTempDir(t testing.TB, dir string) string {
 }
 
 func TestServiceStartsUnderLongTemporaryDirectory(t *testing.T) {
-	base := shortTempDir(t, "")
-	short, err := os.MkdirTemp(base, "ich")
+	short, err := os.MkdirTemp(shortTempDir(t), "ich")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,10 +146,14 @@ func TestServiceStartsUnderLongTemporaryDirectory(t *testing.T) {
 // configureEnv leaves the empty state directory for the chosen service.
 func configureEnv(t testing.TB, parent string, mutate func(*config.Config)) *testEnv {
 	t.Helper()
-	root, err := os.MkdirTemp(shortTempDir(t, parent), "ich")
+	if parent == "" {
+		parent = shortTempDir(t)
+	}
+	root, err := os.MkdirTemp(parent, "ich")
 	if err != nil {
 		t.Fatal(err)
 	}
+	root, _ = filepath.EvalSymlinks(root)
 	e := &testEnv{t: t, root: root, ws: filepath.Join(root, "code"), state: filepath.Join(root, "state"),
 		logs: &syncBuffer{}}
 	e.alpha, e.beta = filepath.Join(e.ws, "alpha"), filepath.Join(e.ws, "beta")
