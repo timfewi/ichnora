@@ -239,6 +239,21 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 			t.Fatalf("%v: only the claim with the deleted file needs review, got %+v", args, got)
 		}
 	}
+	var followed contract.ContextResult
+	if e.must(e.alpha, "", "context", "submarine", "--question", "What is the harbor crane limit?").into(t, &followed); followed.Stale != 0 {
+		t.Fatalf("a follow-up lookup must not add to the count, got %+v", followed)
+	}
+
+	// Of two claims with one matching word, only the one about the named symbol counts.
+	source := filepath.Join(e.alpha, "store.go")
+	writeFile(t, source, "package store\n\ntype Sprocket struct{ ID int }\n")
+	e.captureIDs(e.alpha,
+		contract.ClaimInput{Kind: "decision", Title: "First storage rule", Body: "Applies to a Sprocket.", Depends: []contract.Ref{{Kind: "ast", Path: "store.go", Symbol: "Sprocket"}}},
+		contract.ClaimInput{Kind: "decision", Title: "Second storage rule", Body: "Applies to a Sprocket.", Depends: []contract.Ref{{Kind: "file", Path: "store.go"}}})
+	writeFile(t, source, "package store\n\ntype Sprocket struct{ ID string }\n")
+	if got := count("Sprocket"); got.Stale != 1 {
+		t.Fatalf("want only the stale claim about the symbol, got %+v", got)
+	}
 }
 
 func TestMemoryContextSmallBudgetKeepsConflictCaveats(t *testing.T) {
