@@ -12,8 +12,9 @@ import (
 const maxTerms = 32
 
 // wordRE finds words and identifiers. Marks and underscores alone, such as the
-// variation selector of an emoji, are not indexed.
-var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
+// variation selector of an emoji, are not indexed. Characters that Unicode has
+// not assigned are.
+var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}\p{Cn}_]*[\p{L}\p{N}\p{Co}\p{Cn}][\p{L}\p{M}\p{N}\p{Co}\p{Cn}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
 // The last English line holds the pieces of contractions such as "don't". Words
@@ -133,7 +134,7 @@ func (t searchTerm) key() string { return cmp.Or(t.literal, strings.Join(t.parts
 type searchTerms struct {
 	list []searchTerm
 	need int
-	// common reports a common word, which is left out of the list.
+	// common reports a common word or a hidden ID, which are left out.
 	common bool
 }
 
@@ -158,9 +159,12 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
 
-// queryWords leaves out the replacement of a hidden ID, like hits does.
+// hiddenWord stands for a hidden ID in a text. Like the ID in the index, it
+// joins an adjacent word. No query word contains it.
+var hiddenWord = strings.Repeat("\U0010FFFD", 4)
+
 func queryWords(query string) []string {
-	return wordRE.FindAllString(strings.ReplaceAll(query, hiddenClaim, " "), -1)
+	return wordRE.FindAllString(strings.NewReplacer(hiddenClaim, " ", "\U0010FFFD", " ").Replace(query), -1)
 }
 
 // wordParts returns nothing for a word that cannot be searched.
@@ -178,7 +182,7 @@ func commonWord(word string, parts []string) bool {
 }
 
 func parseTerms(query string) searchTerms {
-	var t searchTerms
+	t := searchTerms{common: strings.Contains(query, hiddenClaim)}
 	seen := make(map[string]bool)
 	for _, word := range queryWords(query) {
 		if len(t.list) == maxTerms {
@@ -242,10 +246,8 @@ func (t searchTerms) match() string {
 }
 
 // wordBreak separates words like the FTS5 tokenizer, which keeps private-use
-// characters.
-func wordBreak(r rune) bool { return !isWord(r) }
-
-func isWord(r rune) bool { return unicode.In(r, unicode.L, unicode.N, unicode.Co) }
+// and unassigned characters.
+func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicode.Co, unicode.Cn) }
 
 // hits counts the matched terms in the title and in all texts together. It
 // returns no more than the number of distinct words that matched, so a single
@@ -297,34 +299,21 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 	}
 	count := func(text string) int {
-		parts := strings.Split(text, hiddenClaim)
-		for n, part := range parts {
-			part = foldText(part)
-			// The index joins a word to an adjacent ID, so its visible rest is
-			// no word. Counting it would tell whether a guessed ID is hidden.
-			if n > 0 {
-				part = strings.TrimLeftFunc(part, isWord)
+		text = foldText(strings.ReplaceAll(text, hiddenClaim, hiddenWord))
+		for i, term := range t.list {
+			if term.literal == "" {
+				continue
 			}
-			if n < len(parts)-1 {
-				part = strings.TrimRightFunc(part, isWord)
-			}
-			for i, term := range t.list {
-				if term.literal == "" {
-					continue
+			// The words of a match answer no other term.
+			text = wordRE.ReplaceAllStringFunc(text, func(word string) string {
+				if word != term.literal {
+					return word
 				}
-				// The words of a match answer no other term.
-				part = wordRE.ReplaceAllStringFunc(part, func(word string) string {
-					if word != term.literal {
-						return word
-					}
-					hit(i, word, word)
-					return "\x00"
-				})
-			}
-			for piece := range strings.SplitSeq(part, "\x00") {
-				scan(strings.FieldsFunc(piece, wordBreak))
-			}
+				hit(i, word, word)
+				return hiddenWord
+			})
 		}
+		scan(strings.FieldsFunc(text, wordBreak))
 		return min(terms, len(matched), len(used))
 	}
 	inTitle = count(title)
