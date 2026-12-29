@@ -10,6 +10,8 @@ import (
 	"github.com/timfewi/ichnora/internal/contract"
 )
 
+var errObjective = contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
+
 // Context previews currently useful memory without reading or changing the session binding.
 func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextRequest) (*contract.ContextResult, int, error) {
 	if !caller.Has(contract.RoleReader) {
@@ -30,9 +32,9 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if len(req.Objective) > 2048 {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
 		}
-		req.Query, _ = objectiveQuery(req.Objective)
+		req.Query, _ = objectiveQuery(embeddedClaim.ReplaceAllString(req.Objective, hiddenClaim))
 		if req.Query == "" {
-			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
+			return nil, 0, errObjective
 		}
 		req.Question = req.Objective
 	}
@@ -68,7 +70,9 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if req.Question, err = visibleText(ctx, db, s, req.Objective); err != nil {
 			return nil, 0, err
 		}
-		req.Query, selection.goal = objectiveQuery(req.Question)
+		if req.Query, selection.goal = objectiveQuery(req.Question); req.Query == "" {
+			return nil, 0, errObjective
+		}
 	}
 	res := &contract.ContextResult{Scope: s.info()}
 	block := &contract.ContextBlock{Notice: Notice}

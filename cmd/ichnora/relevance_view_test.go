@@ -171,6 +171,18 @@ func TestContextWeighsReferencesAndObjective(t *testing.T) {
 		t.Errorf("a hidden ID must not change the result: %v, %v", guess, other)
 	}
 	other := "clm_fedcba987654321001234567"
+	if got := preview("--objective", secret+other+secret); len(got) != 0 {
+		t.Errorf("joined hidden IDs must find nothing: %v", got)
+	}
+	for _, rest := range [][]string{{"Key", " socket timeout"}, {"--objective", "Key", " socket timeout"}} {
+		ask := func(id string) []string {
+			n := len(rest) - 2
+			return preview(append(slices.Clone(rest[:n]), rest[n]+id+rest[n+1])...)
+		}
+		if got, want := ask(secret), ask("[unavailable]"); !slices.Equal(got, want) || !slices.Contains(got, symbol) {
+			t.Errorf("%v: a symbol joined to a hidden ID must stay: %v, %v", rest, got, want)
+		}
+	}
 	for _, id := range []string{secret, other} {
 		capture("Widget77 "+strings.Replace(id, "_", " ", 1), "It is spelled out", note)
 	}

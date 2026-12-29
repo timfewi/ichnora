@@ -327,11 +327,11 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		}
 	}
 	// Any ID that the caller may not see leaves the query, so a guess tells nothing.
-	query, err := visibleText(ctx, snapshot, s, req.Query)
-	if err != nil {
+	var err error
+	if req.Query, err = visibleText(ctx, snapshot, s, req.Query); err != nil {
 		return nil, err
 	}
-	terms := parseTerms(query)
+	terms := parseTerms(req.Query)
 	match := terms.match()
 	if req.Query != "" && match == "" && !terms.common {
 		return nil, errNoWords
