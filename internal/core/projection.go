@@ -18,6 +18,37 @@ var embeddedClaim = regexp.MustCompile(`clm_[a-f0-9]{24}`)
 // hiddenClaim replaces an ID that the reader may not see. It never matches a query.
 const hiddenClaim = "[unavailable]"
 
+// claimSpans also finds IDs that share a character: an ID can end in the c that
+// starts the next one.
+func claimSpans(text string) [][]int {
+	var spans [][]int
+	for start := 0; ; {
+		span := embeddedClaim.FindStringIndex(text[start:])
+		if span == nil {
+			return spans
+		}
+		spans = append(spans, []int{start + span[0], start + span[1]})
+		start += span[1] - 1
+	}
+}
+
+func hideSpans(text string, hidden [][]int) string {
+	if len(hidden) == 0 {
+		return text
+	}
+	var out strings.Builder
+	start := 0
+	for _, span := range hidden {
+		if span[0] >= start {
+			out.WriteString(text[start:span[0]])
+			out.WriteString(hiddenClaim)
+		}
+		start = span[1]
+	}
+	out.WriteString(text[start:])
+	return out.String()
+}
+
 // Use the same rule for output and matches. Erasure can remove every
 // other trace of a claim, so only a current grant or ownership permits display.
 // Keep the visibility cache local to this field and its read snapshot.
@@ -25,7 +56,7 @@ func hiddenClaimSpans(ctx context.Context, q querier, s Scope, text string) ([][
 	if !strings.Contains(text, "clm_") {
 		return nil, nil
 	}
-	spans := embeddedClaim.FindAllStringIndex(text, -1)
+	spans := claimSpans(text)
 	if len(spans) == 0 {
 		return nil, nil
 	}
@@ -82,18 +113,7 @@ func visibleText(ctx context.Context, q querier, s Scope, text string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if len(hidden) == 0 {
-		return text, nil
-	}
-	var out strings.Builder
-	start := 0
-	for _, span := range hidden {
-		out.WriteString(text[start:span[0]])
-		out.WriteString(hiddenClaim)
-		start = span[1]
-	}
-	out.WriteString(text[start:])
-	return out.String(), nil
+	return hideSpans(text, hidden), nil
 }
 
 func projectClaim(ctx context.Context, q querier, s Scope, cl *claimRow) error {

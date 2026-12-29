@@ -323,9 +323,9 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects (id, name, created_at) VALUES ('p', 'synthetic', '');
 			INSERT INTO sessions (id, harness, native_id, project_id, first_seen, last_seen) VALUES ('s', 'test', 's', 'p', '', '');
 			INSERT INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
-			VALUES ('turn', 's', 'p', '', '', 'Ꭰ pump clm_0123456789abcdef01234567', '');
+			VALUES ('turn', 's', 'p', '', '', 'Ꭰ pump clm_00000000000000000000000clm_0123456789abcdef01234567', '');
 			INSERT INTO claims (id, project_id, kind, title, body, asserted, status, origin, lineage, created_at)
-			VALUES ('claim', 'p', 'note', 'Ꭰ', 'pump clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
+			VALUES ('claim', 'p', 'note', 'Ꭰ', 'pump clm_00000000000000000000000clm_0123456789abcdef01234567', 'observed', 'observed', '{}', 'a', '')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -336,6 +336,16 @@ func TestGuessedIDsChangeNoResult(t *testing.T) {
 	}
 	defer tx.Rollback()
 	s := Scope{ProjectID: "p"}
+	joined := "clm_00000000000000000000000clm_0123456789abcdef01234567"
+	if got, err := visibleText(ctx, tx, s, "a "+joined+" b"); err != nil || got != "a [unavailable] b" {
+		t.Errorf("IDs that share a character: %q, %v", got, err)
+	}
+	if got := hideSpans(joined, claimSpans(joined)[:1]); got != "[unavailable]"+joined[28:] {
+		t.Errorf("only the first ID is hidden: %q", got)
+	}
+	if got := hideSpans(joined, claimSpans(joined)[1:]); got != joined[:27]+"[unavailable]" {
+		t.Errorf("only the second ID is hidden: %q", got)
+	}
 	for _, id := range []string{"CLM_0123456789ABCDEF01234567", "0123456789abcdef01234567", "CLM_FEDCBA987654321001234567"} {
 		terms := parseTerms("ꭰ " + id)
 		turns, err := turnCandidates(ctx, tx, s, contract.SearchRequest{}, terms, "", "")
