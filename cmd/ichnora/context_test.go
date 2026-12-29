@@ -248,6 +248,15 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 			}
 		}
 	}
+	// All words of an objective decide whether a match is weak, as when ranking.
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Canal lock limit", Body: "Applies to Qwen4.", Depends: []contract.Ref{rule}})
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "three\n")
+	for objective, want := range map[string]int{"Qwen4 canal lock": 1, "Qwen4 pontoon bridge": 0} {
+		var got contract.ContextResult
+		if e.must(e.alpha, "", "context", "--objective", objective).into(t, &got); got.Stale != want {
+			t.Fatalf("%q: want %d stale claims, got %+v", objective, want, got)
+		}
+	}
 	var followed contract.ContextResult
 	if e.must(e.alpha, "", "context", "submarine", "--question", "What is the harbor crane limit?").into(t, &followed); followed.Stale != 0 {
 		t.Fatalf("a follow-up lookup must not add to the count, got %+v", followed)
