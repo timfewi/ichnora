@@ -43,6 +43,8 @@ func TestTermHits(t *testing.T) {
 		{"__new__", "", "Override __new__ first", 0, 1},
 		{"__new__", "", "A new file", 0, 0},
 		{"new", "", "Override __new__ first", 0, 0},
+		{"in_use in_us timeout", "", "in_use in_us", 0, 2},
+		{"retry_limits", "", "Set retry_limit first", 0, 0},  // a different name
 		{"in_use in_use_flag flag", "", "in_use flag", 0, 2}, // both are query words
 		{"gateway [unavailable] timeout", "", "gateway unavailable", 0, 1},
 		{"ΦΩΣ", "φως", "", 1, 1},

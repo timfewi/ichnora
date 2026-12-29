@@ -136,7 +136,7 @@ the remaining grant.
   `projection: "compact"` keeps ranked IDs and verdicts.
 - Queries ignore case, Latin diacritics, common English and German words and
   regular endings, so `archiving` finds `archived`. The parts of an identifier
-  such as `retry_limit` must appear in sequence, while separate words also find
+  such as `retry_limit` must appear unchanged and in sequence, while separate words also find
   an identifier that contains them. An identifier of common words only, such
   as `to_be` or `__new__`, must be spelled the same. A query uses at most 32 distinct words of
   up to 64 characters. Common words alone find nothing, and source turns always

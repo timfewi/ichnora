@@ -263,7 +263,10 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 		}
 		matched[match] = true
 		for _, word := range words {
-			used[stem(word)] = true
+			if !strings.Contains(word, "_") {
+				word = stem(word)
+			}
+			used[word] = true
 		}
 	}
 	scan := func(words []string) {
