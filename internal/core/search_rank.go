@@ -54,7 +54,7 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	rank := rankEvaluatedClaim(cl, base, terms, s, visible, v, conflicts, len(roots), now)
 	if reference := contextReferenceMatch(req, visible); reference > 0 {
 		rank.score += reference
-		rank.match = matchFull
+		rank.match, rank.item.WeakMatch = matchFull, false
 	}
 	if goal := compact.goal; len(goal.list) > 0 {
 		_, hits := goal.hits(cl.Title, cl.Body+" "+cl.Rationale)
@@ -93,6 +93,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 	score := 0.0
 	titleHits, hits := terms.hits(cl.Title, cl.Body+" "+cl.Rationale)
 	match := terms.level(hits, titleHits)
+	item.WeakMatch = weakMatch(hits, titleHits)
 	if req.TaskID != "" && cl.Task == req.TaskID {
 		score += 8
 		item.Reasons = append(item.Reasons, "task match")
@@ -101,7 +102,7 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 		for _, r := range refs {
 			if (r.Kind == "file" || r.Kind == "ast" || r.Kind == "json_field") && r.Detail.Path == f {
 				score += 6
-				match = matchFull
+				match, item.WeakMatch = matchFull, false
 				item.Reasons = appendOnce(item.Reasons, "file match: "+f)
 			}
 		}

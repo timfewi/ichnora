@@ -70,7 +70,7 @@ when dependency licensing changes.
 The `linux-go` job uses the Go version in `go.mod` and Ubuntu's SQLite
 development package. It runs the toolchain check, builds the executable,
 runs the decision demo and checks for a stale decision, then runs vet and
-the Go suite without Nix. The macOS job covers the read-only prototype.
+the Go suite without Nix. CI does not cover the macOS prototype.
 
 The `verify` job checks `go.mod` and `flake.lock` with the pinned supply
 chain scanner. It downloads the Go advisory database as needed and matches
@@ -83,24 +83,35 @@ scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-f
 "$scanner/bin/check-supply-chain" go.mod flake.lock
 ```
 
-The job also runs `zizmor`, `govulncheck` and `just check-nix` in parallel
-with the Linux package and NixOS VM job. Successful `verify` runs on pushes
-to `main` cache the compiled `checkflow` core and its runtime dependencies
-in GitHub Actions. The key includes the Nix store path, so changing a build
-input invalidates the cache. On a miss, Nix rebuilds the tool. A cache
-hit never skips a check.
+The job also runs `zizmor`, `govulncheck` and `just check-nix`. Successful
+`verify` runs on pushes to `main` cache the compiled `checkflow` core and its
+runtime dependencies in GitHub Actions. The key includes the Nix store path,
+so changing a build input invalidates the cache. On a miss, Nix rebuilds the
+tool. A cache hit never skips a check.
+
+The Ichnora packages and the NixOS VM test run in the weekly workflow, not on
+pull requests or pushes to `main`. After changing
+`nix/`, `flake.nix`, `flake.lock`, `go.mod` or `go.sum`, run the package and
+NixOS VM checks before merging. They need KVM. To run them on GitHub instead,
+start the [weekly checks](#weekly-checks) on your branch.
+
+```sh
+nix build --no-link --no-update-lock-file .#checks.x86_64-linux.{package,portable,module-eval,module-vm}
+gh workflow run weekly.yml --ref BRANCH
+```
 
 Keep pull requests focused. Describe the user-visible change, report which
 checks you ran, and update the affected documentation when behavior changes.
 Use synthetic fixtures in tests, examples, and reports. Keep real session
 transcripts, runtime databases, and credentials out of GitHub.
 
-## Weekly Go checks
+## Weekly checks
 
-Run the Weekly Go checks workflow manually or let it run on Mondays at
-04:17 UTC. Separate jobs run the race detector, fuzz each target for one
-minute and compare synthetic search and resume latency. The benchmark job
-runs the first-parent revision from seven days ago and the current checkout
+Run the Weekly checks workflow manually or let it run on Mondays at
+04:17 UTC. It builds the Linux packages for AMD64 and ARM64 and starts the
+NixOS service in a VM. Separate jobs run the race detector, fuzz each target
+for one minute and compare synthetic search and resume latency. The benchmark
+job runs the first-parent revision from seven days ago and the current checkout
 on the same runner. It fails if either median of five runs rises by more
 than 25%. Repeat a failure to rule out runner noise. To reproduce locally
 in the same Go-only shell, run `nix develop .#go` and then
