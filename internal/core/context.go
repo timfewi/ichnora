@@ -30,7 +30,8 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if len(req.Objective) > 2048 {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
 		}
-		req.Query, selection.goal = objectiveQuery(req.Objective), parseTerms(req.Objective)
+		req.Query = objectiveQuery(req.Objective)
+		selection.goal = parseTerms(req.Query + " " + req.Objective)
 		if req.Query == "" {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
 		}
@@ -346,7 +347,7 @@ func repeatsTitle(body, title string) bool {
 // contextReferenceMatch scores a claim about a requested file or about a symbol
 // that the query names.
 func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {
-	symbols := wordRE.FindAllString(req.Query, 32)
+	symbols := wordRE.FindAllString(req.Query, -1)
 	best := 0.0
 	for _, ref := range refs {
 		score := 0.0

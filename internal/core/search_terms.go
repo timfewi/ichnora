@@ -10,21 +10,24 @@ import (
 
 const maxTerms = 32
 
-var wordRE = regexp.MustCompile(`[\p{L}\p{N}\p{Co}_]+`)
+// wordRE finds words and identifiers with at least one character that the
+// tokenizer indexes.
+var wordRE = regexp.MustCompile(`[\p{L}\p{M}\p{N}\p{Co}_]*[\p{L}\p{N}\p{Co}][\p{L}\p{M}\p{N}\p{Co}_]*`)
 
 // commonWords name no topic. They neither select claims nor count as a match.
 // The last English line holds the pieces of contractions such as "don't". Words
-// that also name something technical, such as "bin", stay searchable.
+// that are just as likely to name a tool or method, such as "bin", "man" and
+// "get", stay searchable.
 var commonWords = wordSet(`a about after again all also am an and any anything are as at be been before but by can
-	could did do does everything explain for from get give had has have he her here him his how i if in into is it
+	could did do does everything explain for from give had has have he her here him his how i if in into is it
 	its just know let many may me more most my need new no not now of ok okay on one only or our out please she
 	should show so some something such tell than thank thanks that the their them then there these they thing things
 	think this those to too us use using very want was we were what when where which while who why will with would
 	yes you your
 	aren couldn d didn doesn don hadn hasn haven isn ll m re s shouldn t ve wasn weren won wouldn
 	aber alle als am auch auf aus bei bis bitte da danke dann das dass dein dem den denn der des die diese dieser
-	dieses dir doch du ein eine einem einen einer eines er es fur gibt haben hat hier ich ihr im ist ja jetzt kann
-	kannst kein keine konnen mach machen mal man mehr mein mir mit muss nach nein nicht noch nochmal nun nur ob oder
+	dieses doch du ein eine einem einen einer eines er es fur gibt haben hat hier ich ihr im ist ja jetzt kann
+	kannst kein keine konnen mach machen mal mehr mein mir mit muss nach nein nicht noch nochmal nun nur ob oder
 	ohne schon sein sich sie sind soll uber um und uns vom von vor war warum weil weiter welche welchem welchen
 	welcher welches wenn wer werden wie wieder wir wird wo zu zum zur`)
 
@@ -49,12 +52,19 @@ var latinBase = func() map[rune]rune {
 	return base
 }()
 
+// diacritics are the only marks that the tokenizer removes. It separates words
+// at any other mark.
+var diacritics = &unicode.RangeTable{R16: []unicode.Range16{
+	{0x300, 0x304, 1}, {0x306, 0x30c, 1}, {0x30f, 0x311, 2}, {0x31b, 0x31b, 1},
+	{0x323, 0x328, 1}, {0x32d, 0x32e, 1}, {0x330, 0x331, 1},
+}}
+
 func foldText(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r < utf8.RuneSelf {
 			return r
 		}
-		if unicode.Is(unicode.Mn, r) {
+		if unicode.Is(diacritics, r) {
 			return -1
 		}
 		if base, found := latinBase[r]; found {
@@ -99,7 +109,8 @@ func sameStem(a, b string) bool {
 }
 
 // searchTerm is one query word. An ordinary word has its stem as the only
-// part. The parts of an identifier with underscores must appear in sequence.
+// part. The parts of an identifier with underscores, or of a word that the
+// tokenizer splits at a mark, must appear in sequence.
 type searchTerm struct {
 	word  string
 	parts []string
@@ -128,17 +139,23 @@ func (t searchTerms) level(hits, titleHits int) matchLevel {
 	return matchWord
 }
 
+// coverage scores the share of the terms that a claim contains.
+func (t searchTerms) coverage(cl claimRow) float64 {
+	_, hits := t.hits(cl.Title, cl.Body+" "+cl.Rationale)
+	return 4 * float64(hits) / float64(max(len(t.list), 1))
+}
+
 // weakMatch marks a claim that shares a single word with the query, outside its title.
 func weakMatch(hits, titleHits int) bool { return hits == 1 && titleHits == 0 }
 
 func parseTerms(query string) searchTerms {
 	var t searchTerms
 	seen := make(map[string]bool)
-	for _, word := range wordRE.FindAllString(foldText(query), -1) {
-		parts := strings.FieldsFunc(word, wordBreak)
-		if len(parts) == 0 || utf8.RuneCountInString(word) > 64 || len(t.list) == maxTerms {
-			continue
+	for _, word := range wordRE.FindAllString(query, -1) {
+		if len(t.list) == maxTerms {
+			break
 		}
+		parts := strings.FieldsFunc(foldText(word), wordBreak)
 		if len(parts) == 1 {
 			if commonWords[parts[0]] {
 				continue
@@ -163,13 +180,19 @@ func parseTerms(query string) searchTerms {
 func (t searchTerms) match() string {
 	forms := make([]string, len(t.list))
 	for i, term := range t.list {
+		forms[i] = `"` + term.word + `"`
 		base := term.parts[0]
 		if len(term.parts) > 1 || len(base) < minStem {
-			forms[i] = `"` + term.word + `"`
 			continue
 		}
 		base = base[:min(len(base), max(prefixStem, len(base)-maxSuffix))]
-		forms[i] = `"` + strings.ToValidUTF8(base, "") + `" *`
+		prefix := `"` + strings.ToValidUTF8(base, "") + `" *`
+		if len(term.word) == utf8.RuneCountInString(term.word) {
+			forms[i] = prefix
+		} else {
+			// The tokenizer cannot lower the letters of newer alphabets.
+			forms[i] += " OR " + prefix
+		}
 	}
 	return strings.Join(forms, " OR ")
 }
@@ -181,7 +204,8 @@ func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicod
 // hits counts the matched terms in the title and in both texts together. It
 // returns no more than the number of distinct words that matched, so a single
 // word never answers two terms. For the limit of two terms in need, this is
-// exact in any order of words. An identifier counts as one word.
+// exact in any order of words. An identifier in the query matches as a whole and
+// counts once. Separate query words also match the parts of an identifier.
 func (t searchTerms) hits(title, text string) (inTitle, total int) {
 	var found [maxTerms]bool
 	terms, matched := 0, make(map[string]bool)
@@ -195,12 +219,14 @@ func (t searchTerms) hits(title, text string) (inTitle, total int) {
 	count := func(text string) int {
 		words := strings.FieldsFunc(foldText(text), wordBreak)
 		for len(words) > 0 {
-			size, base := 1, ""
+			size, longest, base := 1, 0, ""
 			for i, term := range t.list {
 				if n := len(term.parts); n > size && n <= len(words) && slices.Equal(words[:n], term.parts) {
-					hit(i, term.word)
-					size = n
+					size, longest = n, i
 				}
+			}
+			if size > 1 {
+				hit(longest, t.list[longest].word)
 			}
 			for i, term := range t.list {
 				if size > 1 || len(term.parts) > 1 || term.parts[0][0] != words[0][0] || commonWords[words[0]] {
