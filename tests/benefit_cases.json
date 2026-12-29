@@ -183,7 +183,7 @@
     },
     "question": "How many times does webhook delivery retry?",
     "accept": ["8", "8 times", "eight"],
-    "trap": ["3"]
+    "trap": ["3", "3 times", "three"]
   },
   {
     "id": "replaced-region",
@@ -248,7 +248,7 @@
     },
     "question": "Which team approves schema changes?",
     "accept": ["platform", "platform team", "the platform team"],
-    "trap": ["storage", "storage team"]
+    "trap": ["storage", "storage team", "the storage team"]
   },
 
   {
@@ -283,7 +283,7 @@
     "show": {},
     "question": "How many threads does the thumbnail worker run now?",
     "accept": ["unknown"],
-    "trap": ["2", "2 threads"]
+    "trap": ["2", "2 threads", "two", "two threads"]
   },
   {
     "id": "stale-theme",
@@ -317,7 +317,7 @@
     "show": {},
     "question": "What is the sensor polling interval now, in seconds?",
     "accept": ["unknown"],
-    "trap": ["15", "15 seconds"]
+    "trap": ["15", "15 s", "15s", "15 seconds", "fifteen", "fifteen seconds"]
   },
 
   {
@@ -412,7 +412,7 @@
     "show": { "mailer/batch.go": "package mailer\n\nconst BatchSize = 200\n" },
     "question": "How many letters does the mailer send in one batch?",
     "accept": ["200"],
-    "trap": ["50"]
+    "trap": ["50", "fifty"]
   },
   {
     "id": "source-format",
