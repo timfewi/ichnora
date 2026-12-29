@@ -230,8 +230,8 @@ func TestBatchEvidenceMatchesIndividualReads(t *testing.T) {
 				return err
 			}
 			cl.Lineage = lineageOf(cl.ID, roots)
-			want := rankEvaluatedClaim(cl, req, nil, s, refs, v, conflicts, len(roots), ev.at)
-			got, err := c.rankClaim(ctx, q, ev, s, cl, evidence[cl.ID], req, nil, map[string][]string{}, ev.at, false)
+			want := rankEvaluatedClaim(cl, req, searchTerms{}, s, refs, v, conflicts, len(roots), ev.at)
+			got, err := c.rankClaim(ctx, q, ev, s, cl, evidence[cl.ID], req, searchTerms{}, map[string][]string{}, ev.at, nil)
 			if err != nil {
 				return err
 			}

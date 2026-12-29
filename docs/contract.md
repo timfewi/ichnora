@@ -132,6 +132,13 @@ the remaining grant.
   (observation or creation time). `files` boosts rank. `file_filter` requires
   an exact local file, AST or JSON-field path relative to the project.
   `projection: "compact"` keeps ranked IDs and verdicts.
+- Queries ignore case, Latin diacritics, common English and German words and
+  regular endings, so `archiving` finds `archived`. A query of three or more
+  topic words needs two of them. Without such a match, `search` and `context`
+  return claims with one of the words in the title, then in the text. The
+  last case sets `weak_match` in search results, and prompt recall adds
+  nothing. `omitted.weak` counts weaker matches left out. `view: "all"` and
+  requests limited to a task, session, file or source claim list every match.
 - An optional `question` (2,048 bytes) can trigger one bounded local
   `followup` on the first working page. It shares the response budget.
   Primary totals and cursors exclude it. Request history explicitly when needed.

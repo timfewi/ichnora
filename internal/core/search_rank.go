@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,7 +27,7 @@ func classify(status, applicability string, conflicts int) string {
 	return "lead"
 }
 
-func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms []string, supportMemo map[string][]string, now time.Time, compact bool) (ranked, error) {
+func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope, cl claimRow, evidence candidateEvidence, req contract.SearchRequest, terms searchTerms, supportMemo map[string][]string, now time.Time, compact *contextSearch) (ranked, error) {
 	refs, conflicts := evidence.refs, evidence.conflicts
 	v, err := ev.effective(q, s, cl, refs, 0)
 	if err != nil {
@@ -45,19 +46,26 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 		return ranked{}, err
 	}
 	cl.Lineage = lineageOf(cl.ID, roots)
-	if !compact {
+	if compact == nil {
 		return rankEvaluatedClaim(cl, req, terms, s, visible, v, conflicts, len(roots), now), nil
 	}
 	base := req
 	base.Files = nil
-	rank := rankEvaluatedClaim(cl, base, nil, s, visible, v, conflicts, len(roots), now)
-	rank.score += contextRelevance(req, cl, visible, terms)
+	rank := rankEvaluatedClaim(cl, base, terms, s, visible, v, conflicts, len(roots), now)
+	if reference := contextReferenceMatch(req, visible); reference > 0 {
+		rank.score += reference
+		rank.match = matchFull
+	}
+	if goal := compact.goal; len(goal.list) > 0 {
+		_, hits := goal.hits(cl.Title, cl.Body+" "+cl.Rationale)
+		rank.score += 4 * float64(hits) / float64(len(goal.list))
+	}
 	return rank, nil
 }
 
 // rankEvaluatedClaim scores already-evaluated data without database, filesystem
 // or external-tool calls. Validation and ranking have independent responsibilities.
-func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string, s Scope, refs []refRow, v verdict, conflicts []string, support int, now time.Time) ranked {
+func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTerms, s Scope, refs []refRow, v verdict, conflicts []string, support int, now time.Time) ranked {
 	group := classify(cl.Status, v.state, len(conflicts))
 	lost := 0
 	for _, r := range refs {
@@ -65,7 +73,6 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 			lost++
 		}
 	}
-	text := cl.Title + " " + cl.Body
 	// A claim without a body is fully described by its title.
 	pv, trunc := preview(cl.Body)
 	item := contract.Item{ID: cl.ID, Group: group, Kind: cl.Kind, Title: cl.Title, Preview: pv, Truncated: trunc,
@@ -83,6 +90,8 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 		item.Provenance.SourceWorktree = cl.Worktree
 	}
 	score := 0.0
+	titleHits, hits := terms.hits(cl.Title, cl.Body+" "+cl.Rationale)
+	match := terms.level(hits, titleHits)
 	if req.TaskID != "" && cl.Task == req.TaskID {
 		score += 8
 		item.Reasons = append(item.Reasons, "task match")
@@ -91,17 +100,18 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 		for _, r := range refs {
 			if (r.Kind == "file" || r.Kind == "ast" || r.Kind == "json_field") && r.Detail.Path == f {
 				score += 6
+				match = matchFull
 				item.Reasons = appendOnce(item.Reasons, "file match: "+f)
 			}
 		}
 	}
-	if n, ok := coverage(terms, text); ok {
-		score += 4 * float64(n) / float64(len(terms))
-		if n < len(terms) {
+	if all := len(terms.list); hits > 0 {
+		score += 4 * float64(hits) / float64(all)
+		if hits < all {
 			// A full match is the expected case; only a partial one explains a rank.
-			item.Reasons = append(item.Reasons, "terms matched: "+itoa(n)+"/"+itoa(len(terms)))
+			item.Reasons = append(item.Reasons, "terms matched: "+strconv.Itoa(hits)+"/"+strconv.Itoa(all))
 		}
-		if hit, _ := coverage(terms, cl.Title); hit > 0 {
+		if titleHits > 0 {
 			score++
 		}
 	}
@@ -130,6 +140,6 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms []string,
 		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.ValidFrom, cl.ReviewDueAt, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
 		duplicateKey = digestBytes([]byte(mustJSON(statement)))
 	}
-	return ranked{item: item, group: group, score: score, created: cl.Created, duplicateKey: duplicateKey,
+	return ranked{item: item, group: group, score: score, hits: hits, match: match, created: cl.Created, duplicateKey: duplicateKey,
 		unknown: v.state == ApUnknown || v.state == ApUnchecked}
 }

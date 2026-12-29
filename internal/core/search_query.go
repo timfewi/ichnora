@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -147,7 +148,7 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 	}
 }
 
-func turnCandidates(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, terms []string) ([]ranked, error) {
+func turnCandidates(ctx context.Context, q querier, s Scope, req contract.SearchRequest, match, since, until string, terms searchTerms) ([]ranked, error) {
 	where := []string{`turns_fts MATCH ?`, `t.project_id = ?`, `t.invalid = ''`}
 	args := []any{match, s.ProjectID}
 	if req.TaskID != "" {
@@ -204,21 +205,25 @@ func turnCandidates(ctx context.Context, q querier, s Scope, req contract.Search
 				rows.Close()
 				return nil, errSearchTooBroad
 			}
-			n, _ := coverage(terms, text)
+			_, hits := terms.hits("", text)
+			all := len(terms.list)
+			if hits == 0 {
+				continue
+			}
 			pv, trunc := preview(text)
 			item := contract.Item{ID: id, Group: "source", Kind: "turn", Preview: pv, Truncated: trunc || truncated,
 				Status: "observed", Applicability: "historical", Reasons: []string{"historical session record; not validated as current"},
 				Provenance: contract.Provenance{Origin: "ingest:" + harness + " " + session, CreatedAt: contract.Seconds(at),
 					Support: 1, SourceDigest: digest}}
-			if n < len(terms) {
-				item.Reasons = append([]string{"terms matched: " + itoa(n) + "/" + itoa(len(terms))}, item.Reasons...)
+			if hits < all {
+				item.Reasons = append([]string{"terms matched: " + strconv.Itoa(hits) + "/" + strconv.Itoa(all)}, item.Reasons...)
 			}
 			for _, nb := range []string{prev, next} {
 				if nb != "" {
 					item.Neighbors = append(item.Neighbors, nb)
 				}
 			}
-			out = append(out, ranked{item: item, group: "source", score: 4 * float64(n) / float64(max(len(terms), 1)), created: at})
+			out = append(out, ranked{item: item, group: "source", score: 4 * float64(hits) / float64(all), hits: hits, match: terms.level(hits, 0), created: at})
 		}
 		err = rows.Err()
 		rows.Close()

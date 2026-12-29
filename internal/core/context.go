@@ -30,7 +30,7 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if len(req.Objective) > 2048 {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective exceeds 2048 bytes")
 		}
-		req.Query, selection.goalTerms = objectiveQuery(req.Objective)
+		req.Query, selection.goal = objectiveQuery(req.Objective), parseTerms(req.Objective)
 		if req.Query == "" {
 			return nil, 0, contract.Errf(contract.CodeInvalid, "objective needs searchable terms")
 		}
@@ -341,19 +341,6 @@ func compactClaim(item contract.Item) contract.ContextItem {
 func repeatsTitle(body, title string) bool {
 	suffix, found := strings.CutPrefix(strings.ToLower(body), strings.ToLower(title))
 	return found && (suffix == "" || strings.ContainsRune(" :;,.!?", rune(suffix[0])))
-}
-
-func contextRelevance(req contract.SearchRequest, cl claimRow, refs []refRow, terms []string) float64 {
-	words := wordRE.FindAllString(strings.ToLower(cl.Title+" "+cl.Body), -1)
-	hits := 0
-	for _, term := range terms {
-		if slices.Contains(words, term) {
-			hits++
-		}
-	}
-	score := float64(hits) * 4 / float64(max(len(terms), 1))
-	score += contextReferenceMatch(req, refs)
-	return score
 }
 
 func contextReferenceMatch(req contract.SearchRequest, refs []refRow) float64 {

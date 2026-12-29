@@ -86,6 +86,7 @@ type Omitted struct {
 	Stale        int `json:"stale,omitempty"`
 	Replaced     int `json:"replaced,omitempty"`
 	Duplicates   int `json:"duplicates,omitempty"`
+	Weak         int `json:"weak,omitempty" jsonschema:"matched too few of the query terms; view all lists them"`
 	Unattributed int `json:"unattributed,omitempty"`
 }
 
@@ -130,6 +131,7 @@ type SearchResult struct {
 	View       string          `json:"view"`
 	Items      []Item          `json:"items"`
 	Totals     Totals          `json:"totals"`
+	WeakMatch  bool            `json:"weak_match,omitempty" jsonschema:"no claim title or combination of terms matched, only single words in the text"`
 	Omitted    Omitted         `json:"omitted"`
 	Complete   bool            `json:"complete"`
 	NextCursor string          `json:"next_cursor,omitempty"`
