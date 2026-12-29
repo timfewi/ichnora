@@ -263,3 +263,30 @@ func TestMoveSwapsVisiblePremises(t *testing.T) {
 	e.must(e.root, "", append(args, "--confirm", plan.Confirm)...)
 	expect(to, "unsupported", "inferred", "inferred")
 }
+
+func TestDerivativeFollowsAnIndirectPremise(t *testing.T) {
+	e := newEnv(t, nil)
+	e.enroll(e.alpha)
+	e.enroll(e.beta)
+	source := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Time zone is UTC", ExpiresAt: futureExpiry()})[0]
+	summary := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "All clocks use UTC", DerivedFrom: []string{source}})[0]
+	e.spaces("add", "system")
+	e.must(e.root, "", "share", summary, "--space", "system")
+	var grant core.Share
+	share := func() { e.must(e.root, "", "share", source, "--space", "system").into(t, &grant) }
+	share()
+	local := e.captureIDs(e.beta, contract.ClaimInput{Kind: "summary", Title: "Logs use UTC", DerivedFrom: []string{summary}})[0]
+	expect := func(stage, status string) {
+		t.Helper()
+		var read contract.ReadResult
+		e.must(e.beta, "", "read", local).into(t, &read)
+		if got := read.Records[0].Status; got != status {
+			t.Errorf("%s: got %s, want %s", stage, got, status)
+		}
+	}
+	expect("both shared", "inferred")
+	e.must(e.root, "", "revoke", grant.ID)
+	expect("source hidden", "unsupported")
+	share()
+	expect("source shared again", "inferred")
+}
