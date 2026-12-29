@@ -257,6 +257,16 @@ func TestMemoryContextReportsStaleMatches(t *testing.T) {
 			t.Fatalf("%q: want %d stale claims, got %+v", objective, want, got)
 		}
 	}
+	// A conflict stays in the preview with its failed check, so it is not left out.
+	first := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Lantern oil limit", Body: "Ten.", ExpiresAt: "2099-01-01T00:00:00Z"})
+	second := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Title: "Lantern oil limit", Body: "Twenty.", Depends: []contract.Ref{rule}, Contradicts: first})
+	writeFile(t, filepath.Join(e.alpha, rule.Path), "four\n")
+	conflict := count("lantern oil")
+	if conflict.Stale != 0 || conflict.Context == nil || !slices.ContainsFunc(conflict.Context.Items, func(item contract.ContextItem) bool {
+		return item.ID == second[0] && item.Group == "conflict" && item.ReasonCode == "file_digest_changed"
+	}) {
+		t.Fatalf("a stale conflict must be shown and not counted, got %+v", conflict.Context)
+	}
 	var followed contract.ContextResult
 	if e.must(e.alpha, "", "context", "submarine", "--question", "What is the harbor crane limit?").into(t, &followed); followed.Stale != 0 {
 		t.Fatalf("a follow-up lookup must not add to the count, got %+v", followed)
