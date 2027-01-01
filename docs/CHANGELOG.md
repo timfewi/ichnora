@@ -3,7 +3,7 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
-## 0.34.0
+## 0.34.1
 
 - `ichnora mcp --role reader` lists only what a reader can use. It omits
   `memory_capture` and `memory_update` and shows just the read actions of

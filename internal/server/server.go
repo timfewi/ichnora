@@ -194,8 +194,8 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 		return core.Caller{}, false
 	}
 	roles := map[contract.Role]bool{}
-	for role := range granted {
-		if requested(r.Header.Get(RoleHeader), role) {
+	for role, ok := range granted {
+		if ok && requested(r.Header.Get(RoleHeader), role) {
 			roles[role] = true
 		}
 	}
