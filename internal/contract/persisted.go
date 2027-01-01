@@ -97,7 +97,6 @@ func StoredCheckpoint(body string) (Checkpoint, error) {
 }
 
 // MeasuredPrefix marks file roots whose digest was verified at capture.
-// Earlier file and AST roots could contain a caller-supplied digest.
 const MeasuredPrefix = "measured:"
 
 // DecodeRef accepts empty legacy metadata for ID-based support. In
@@ -182,25 +181,4 @@ func StoredList(raw string) ([]string, error) {
 		list[i] = *member
 	}
 	return list, nil
-}
-
-// A legacy turn has a single plain source root. Newer records may retain
-// several independent event or native message identities as a JSON list.
-const MaxTurnRoots = 200
-
-func TurnRoots(root string) ([]string, error) {
-	if len(root) > MaxTurnRoots*128 {
-		return nil, InvalidStoredData()
-	}
-	roots, err := StoredList(root)
-	if err != nil || len(roots) == 0 || len(roots) > MaxTurnRoots {
-		return nil, InvalidStoredData()
-	}
-	for _, item := range roots {
-		prefix, key, _ := strings.Cut(item, ":")
-		if len(item) > 128 || key == "" || prefix != "message" && prefix != "event" {
-			return nil, InvalidStoredData()
-		}
-	}
-	return roots, nil
 }

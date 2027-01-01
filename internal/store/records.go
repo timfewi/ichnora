@@ -68,11 +68,6 @@ func verifyRecords(ctx context.Context, db schemaReader) error {
 			if err := rows.Scan(&role, &kind, &key, &detail, &root); err != nil {
 				return err
 			}
-			if kind == "turn" && strings.HasPrefix(root, "[") {
-				if _, err := contract.TurnRoots(root); err != nil {
-					return err
-				}
-			}
 			_, err := contract.DecodeRef(role, kind, key, detail, root)
 			return err
 		}},

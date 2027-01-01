@@ -10,6 +10,10 @@ Read `.tabula/ENTRY.md` before editing if present. Follow the relevant
   No second driver, ORM, web framework, model client or Node.js dependency.
 - Only the service opens the database. CLI and MCP clients use Unix sockets
   without fallbacks. Roles cannot isolate processes sharing a UID.
+- Stay independent of agents. Behavior follows the operation, role and
+  checkout, never the name of a client. Add no agent SDK, agent detection or
+  agent-specific configuration, and keep translations for one agent outside
+  this repository. The `prompt-hook` format of `recall` is the one exception.
 - Preserve checkout scope and evidence provenance. Workspace roots opt in
   eligible checkouts. Prompt recall requires a registered hook. Claims and
   tasks require explicit writes. Never collect or read native transcripts.

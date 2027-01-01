@@ -71,8 +71,8 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	if err != nil {
 		return nil, 0, err
 	}
-	graph := supportGraph{project: s.ProjectID, memo: map[string][]string{}, observations: ev}
-	roots, err := graph.fromRefs(ctx, db, cl.ID, cl.Kind, cl.Created, cl.Worktree, projected, 0)
+	graph := supportGraph{project: s.ProjectID, memo: map[string][]string{}, observations: true}
+	roots, err := graph.fromRefs(ctx, db, cl.ID, cl.Kind, projected, 0)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -81,7 +81,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	for _, root := range roots {
 		prefix, _, _ := strings.Cut(root, ":")
 		switch prefix {
-		case "measured", "event", "turn", "message":
+		case "measured", "event", "turn":
 			res.Observations++
 		}
 	}
@@ -116,7 +116,11 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 			}
 			res.Gaps = append(res.Gaps, gap)
 		}
-		switch r.Kind {
+		kind := r.Kind
+		if r.asserted() {
+			kind = "assertion"
+		}
+		switch kind {
 		case "attempt":
 			chk.ReasonCode = "historical_attempt"
 			chk.Validation = "observed attempt; historical evidence"
@@ -246,19 +250,11 @@ func (c *Core) fileEvidence(ctx context.Context, ev *evaluator, root string, r r
 		return
 	}
 	f := ev.file(root, r.Detail.Path)
-	legacy := r.legacyFileSupport()
 	switch {
 	case f.err != nil:
 		chk.Validation = "missing: file unavailable: " + r.Detail.Path
 		res.Gaps = append(res.Gaps, "file "+r.Detail.Path+" unavailable")
 		return
-	case legacy && f.digest != r.Detail.SHA256:
-		chk.Outcome, chk.ReasonCode = "unknown", "legacy_digest_unverified"
-		chk.Validation = "current file differs from a digest of unknown origin"
-		res.Gaps = append(res.Gaps, "cannot confirm historical digest for "+r.Detail.Path)
-		return
-	case legacy:
-		chk.Validation = "matches the recorded digest now"
 	case f.digest != r.Detail.SHA256:
 		chk.Validation = "changed since capture"
 		if excerpt {

@@ -325,33 +325,12 @@ func (e *evaluator) forWorktree(s Scope, project, worktree, kind, expires string
 	return v
 }
 
-func (r refRow) legacyFileSupport() bool {
-	return r.Role == "support" && (r.Kind == "file" || r.Kind == "ast") && !strings.HasPrefix(r.Root, contract.MeasuredPrefix)
-}
-
-// Before measured roots, even a caller-supplied digest could have counted
-// as a file observation. Reuse the same check for applicability and counts.
-func (e *evaluator) unconfirmedLegacySupport(worktree string, r refRow) bool {
-	if !r.legacyFileSupport() || r.State != "ok" {
-		return false
-	}
-	root := e.root(worktree)
-	if root == "" {
-		return true
-	}
-	f := e.file(root, r.Detail.Path)
-	return f.err != nil || f.digest != r.Detail.SHA256
-}
-
 func (e *evaluator) effective(q querier, s Scope, cl claimRow, refs []refRow, depth int) (verdict, error) {
 	v := e.forWorktree(s, cl.Project, cl.Worktree, cl.Kind, cl.Expires, depsOf(refs))
 	if cl.ValidFrom > e.now {
 		v.mark(ApFuture, "not_yet_valid", "declared validity has not started")
 	}
 	for _, r := range refs {
-		if e.unconfirmedLegacySupport(cl.Worktree, r) {
-			v.mark(ApUnknown, "legacy_digest_unverified", "cannot confirm a historical file digest of unknown origin")
-		}
 		if r.Role != "support" || r.Kind != "claim" {
 			continue
 		}

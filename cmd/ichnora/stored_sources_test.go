@@ -6,14 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
 
-// seedOpenCodeSchema2 writes persisted records, not native transcripts. The
+// seedStoredSources writes persisted records, not native transcripts. The
 // fixture must remain independent of native hooks, parsers and ingestion APIs.
-func seedOpenCodeSchema2(t *testing.T, e *testEnv) {
+func seedStoredSources(t *testing.T, e *testEnv) {
 	t.Helper()
 	path := filepath.Join(e.state, dbName)
 	if err := os.Remove(path); err != nil {
@@ -43,13 +44,13 @@ func seedOpenCodeSchema2(t *testing.T, e *testEnv) {
 		INSERT INTO projects (id, name, created_at) VALUES
 			('prj_source', 'synthetic-source', '2026-01-01T00:00:00Z'), ('prj_other', 'synthetic-other', '2026-01-01T00:00:00Z');
 		INSERT INTO sessions (id, harness, native_id, project_id, worktree_id, boundaries, first_seen, last_seen) VALUES
-			('ses_cache', 'opencode', 'native-cache', 'prj_source', 'wt_source', '{"context":2}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');
+			('ses_cache', 'synthetic-client', 'native-cache', 'prj_source', 'wt_source', '{"context":2}', '2026-01-01T00:00:00Z', '2026-01-02T00:00:00Z');
 		INSERT INTO turns (id, session_id, project_id, worktree_id, first_event, last_event, text, digest) VALUES
 			('trn_original', 'ses_cache', 'prj_source', 'wt_source', 'evt_original', 'evt_original', 'Cache key includes the digest', 'original-turn'),
 			('trn_revision', 'ses_cache', 'prj_source', 'wt_source', 'evt_revision', 'evt_revision', 'Cache key includes the content digest', 'revised-turn');
 		INSERT INTO events (id, session_id, native_id, project_id, worktree_id, turn_id, id_basis, kind, ingested_at, source, source_digest, adapter_version, flags, text) VALUES
-			('evt_original', 'ses_cache', 'message', 'prj_source', 'wt_source', 'trn_original', 'native', 'user', '2026-01-01T00:00:00Z', 'plugin:opencode', 'original-source', 'opencode-adapter/1', '{}', 'Cache key includes the digest'),
-			('evt_revision', 'ses_cache', 'message@revision', 'prj_source', 'wt_source', 'trn_revision', 'native', 'user', '2026-01-02T00:00:00Z', 'plugin:opencode', 'revised-source', 'opencode-adapter/2', '{"message_key":"message#0"}', 'Cache key includes the content digest');
+			('evt_original', 'ses_cache', 'message', 'prj_source', 'wt_source', 'trn_original', 'native', 'user', '2026-01-01T00:00:00Z', 'synthetic', 'original-source', 'synthetic-adapter/1', '{}', 'Cache key includes the digest'),
+			('evt_revision', 'ses_cache', 'message@revision', 'prj_source', 'wt_source', 'trn_revision', 'native', 'user', '2026-01-02T00:00:00Z', 'synthetic', 'revised-source', 'synthetic-adapter/2', '{"message_key":"message#0"}', 'Cache key includes the content digest');
 		INSERT INTO claims (id, project_id, worktree_id, kind, title, body, asserted, status, origin, lineage, created_at) VALUES
 			('clm_original', 'prj_source', 'wt_source', 'observation', 'Original cache key observation', '', 'observed', 'observed', '{"role":"capture","session":"ses_cache","via":"service"}', 'historical-lineage', '2026-01-01T12:00:00Z'),
 			('clm_cache', 'prj_source', 'wt_source', 'summary', 'Cache key uses a digest', '', 'inferred', 'inferred', '{"role":"capture","session":"ses_cache","via":"service"}', 'revised-lineage', '2026-01-03T00:00:00Z');
@@ -67,10 +68,10 @@ func seedOpenCodeSchema2(t *testing.T, e *testEnv) {
 	}
 }
 
-func TestUpgradePreservesStoredOpenCodeSources(t *testing.T) {
+func TestStoredSourcesStayReadable(t *testing.T) {
 	e := newEnv(t, nil)
 	e.stop()
-	seedOpenCodeSchema2(t, e)
+	seedStoredSources(t, e)
 	e.start()
 
 	var status struct {
@@ -88,7 +89,7 @@ func TestUpgradePreservesStoredOpenCodeSources(t *testing.T) {
 		t.Fatalf("expected upgraded schema and retained scope: %+v", status)
 	}
 
-	if len(status.Adapters) != 1 || status.Adapters["opencode"].Observed["context"] != 2 {
+	if len(status.Adapters) != 1 || status.Adapters["synthetic-client"].Observed["context"] != 2 {
 		t.Fatalf("historical boundary counts changed: %+v", status.Adapters)
 	}
 	if found := e.search(e.alpha, "cache key", "--session", "ses_cache", "--kind", "source"); found.Totals.Sources != 2 {
@@ -100,9 +101,9 @@ func TestUpgradePreservesStoredOpenCodeSources(t *testing.T) {
 		kind   string
 		fields map[string]string
 	}{
-		"ses_cache":    {"session", map[string]string{"harness": "opencode", "native_id": "native-cache"}},
-		"evt_original": {"event", map[string]string{"session": "ses_cache", "adapter_version": "opencode-adapter/1", "source_digest": "original-source", "text": "Cache key includes the digest"}},
-		"evt_revision": {"event", map[string]string{"session": "ses_cache", "adapter_version": "opencode-adapter/2", "source_digest": "revised-source", "text": "Cache key includes the content digest"}},
+		"ses_cache":    {"session", map[string]string{"harness": "synthetic-client", "native_id": "native-cache"}},
+		"evt_original": {"event", map[string]string{"session": "ses_cache", "adapter_version": "synthetic-adapter/1", "source_digest": "original-source", "text": "Cache key includes the digest"}},
+		"evt_revision": {"event", map[string]string{"session": "ses_cache", "adapter_version": "synthetic-adapter/2", "source_digest": "revised-source", "text": "Cache key includes the content digest"}},
 		"trn_original": {"turn", map[string]string{"session": "ses_cache", "digest": "original-turn", "text": "Cache key includes the digest"}},
 		"trn_revision": {"turn", map[string]string{"session": "ses_cache", "digest": "revised-turn", "text": "Cache key includes the content digest"}},
 	}
@@ -135,8 +136,8 @@ func TestUpgradePreservesStoredOpenCodeSources(t *testing.T) {
 	}
 
 	found := e.search(e.alpha, "cache key", "--view", "all")
-	if item := find(found.Items, "clm_cache"); item == nil || item.Provenance.Support != 1 {
-		t.Fatalf("stored scalar and versioned turn roots should count as one source: %+v", item)
+	if item := find(found.Items, "clm_cache"); item == nil || item.Provenance.Support != 2 {
+		t.Fatalf("each stored turn should count as one source: %+v", item)
 	}
 	for claim, wantRefs := range map[string][]string{
 		"clm_original": {"turn:trn_original"},
@@ -156,13 +157,37 @@ func TestUpgradePreservesStoredOpenCodeSources(t *testing.T) {
 			t.Fatalf("stored claim %s references = %v, want %v", claim, targets, wantRefs)
 		}
 	}
+	fresh := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Summary citing stored turns again",
+		DerivedFrom: []string{"clm_cache"}, Support: []contract.Ref{{Kind: "turn", Ref: "trn_original"}, {Kind: "turn", Ref: "trn_revision"}}})[0]
+	if got := readEvidence(t, e, fresh); got.Observations != 2 {
+		t.Fatalf("a source cited by old and new claims counts once: %+v", got)
+	}
+}
 
-	fresh := e.captureIDs(e.alpha, contract.ClaimInput{
-		Kind: "observation", Title: "New claim citing stored versions",
-		Support: []contract.Ref{{Kind: "event", Ref: "evt_original"}, {Kind: "event", Ref: "evt_revision"},
-			{Kind: "turn", Ref: "trn_revision"}},
-	})[0]
-	if item := find(e.search(e.alpha, "new claim citing stored versions", "--view", "all").Items, fresh); item == nil || item.Provenance.Support != 1 {
-		t.Fatalf("new references to retained event/turn versions should count as one source: %+v", item)
+func TestEvidenceRejectsIneligibleStoredSources(t *testing.T) {
+	e := newEnv(t, nil)
+	e.stop()
+	seedStoredSources(t, e)
+	e.start()
+	e.execStoredFixture(`UPDATE events SET flags = '{"derived":true}' WHERE id = ?`, "evt_revision")
+
+	got := readEvidence(t, e, "clm_cache")
+	states := map[string]string{}
+	for _, c := range got.Checks {
+		states[c.Ref] = c.State + " " + c.ReasonCode
+	}
+	if states["trn_revision"] != "lost support_lost" || states["clm_original"] == "" {
+		t.Errorf("an injected turn still reads as support: %v", states)
+	}
+	if got.Observations != 1 || !slices.ContainsFunc(got.Gaps, func(gap string) bool { return strings.Contains(gap, "trn_revision") }) {
+		t.Errorf("observations=%d, want 1, and a gap that names the turn: %v", got.Observations, got.Gaps)
+	}
+	if item := find(e.search(e.alpha, "cache key", "--view", "all").Items, "clm_cache"); item == nil || item.Provenance.Support != 1 || item.Provenance.LostSupport != 1 {
+		t.Errorf("search should count one source and one lost: %+v", item)
+	}
+	var read contract.ReadResult
+	e.must(e.alpha, "", "read", "trn_revision", "evt_revision").into(t, &read)
+	if len(read.Records) != 2 {
+		t.Errorf("ineligible sources must stay readable: %+v", read)
 	}
 }
