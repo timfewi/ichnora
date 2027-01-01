@@ -10,7 +10,7 @@ for published downloads.
   `memory_task` and `memory_sim`. A direct write still returns `forbidden`.
   See [client setup](operations.md#register-clients).
 
-## 0.33.6
+## 0.33.7
 
 - Stored sessions from retired agent adapters stay readable, but no longer get
   special treatment. Each cited event or turn counts as its own source, even if
