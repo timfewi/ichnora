@@ -139,6 +139,18 @@ func TestStoredReferencesRecheckTheirSource(t *testing.T) {
 		if len(stored) != 0 {
 			t.Errorf("derived or invalidated sources corroborate: %v", stored)
 		}
+		if err != nil {
+			return err
+		}
+		refs, err := loadRefs(ctx, tx, "clm_target")
+		for _, r := range refs {
+			if r.State != "lost" || r.Lost != ineligibleSource {
+				t.Errorf("%s %s reads as %q (%s)", r.Kind, r.Ref, r.State, r.Lost)
+			}
+		}
+		if len(refs) != 4 {
+			t.Errorf("read %d references, want 4", len(refs))
+		}
 		return err
 	})
 }

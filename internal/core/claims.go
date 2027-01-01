@@ -261,16 +261,24 @@ func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner str
 
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
 
-// corroborates reports whether a stored event, or any event of a stored turn,
-// is an original source that nobody has invalidated.
-func corroborates(ctx context.Context, q querier, kind, id string) (ok bool, err error) {
-	source := `e.id = ?`
-	if kind == "turn" {
-		source = `e.turn_id = (SELECT id FROM turns WHERE id = ? AND invalid = '')`
+// corroboratesSQL tells whether the source of a reference r can corroborate.
+// An event, or any event of a turn, must be original and not invalidated.
+// Capture and every read of stored references share this rule.
+const corroboratesSQL = `CASE r.kind
+	WHEN 'event' THEN EXISTS (SELECT 1 FROM events e WHERE e.id = r.ref AND ` + originalEventSQL + `)
+	WHEN 'turn' THEN EXISTS (SELECT 1 FROM turns t JOIN events e ON e.turn_id = t.id
+		WHERE t.id = r.ref AND t.invalid = '' AND ` + originalEventSQL + `)
+	ELSE 1 END`
+
+const originalEventSQL = `e.invalid = '' AND NOT coalesce(json_extract(e.flags, '$.derived'), 0)`
+
+const ineligibleSource = "derived, injected or invalidated context cannot corroborate"
+
+// dropIneligible treats a stored reference like a new capture of its source.
+func (r *refRow) dropIneligible(corroborates bool) {
+	if r.State == "ok" && !corroborates {
+		r.State, r.Lost = "lost", ineligibleSource
 	}
-	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events e WHERE `+source+` AND e.invalid = ''
-		AND NOT coalesce(json_extract(e.flags, '$.derived'), 0))`, id).Scan(&ok)
-	return ok, err
 }
 
 // bindRef checks a source reference inside the transaction and derives its
@@ -300,12 +308,12 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 			}
 			return err
 		}
-		original, err := corroborates(ctx, tx, pr.kind, pr.ref)
-		if err != nil {
+		var corroborates bool
+		if err := tx.QueryRowContext(ctx, `SELECT `+corroboratesSQL+` FROM (SELECT ? AS kind, ? AS ref) r`, pr.kind, pr.ref).Scan(&corroborates); err != nil {
 			return err
 		}
-		if !original {
-			pr.state, pr.lost = "lost", "derived, injected or invalidated context cannot corroborate"
+		if !corroborates {
+			pr.state, pr.lost = "lost", ineligibleSource
 		}
 		pr.root = pr.kind + ":" + pr.ref
 	case "checkpoint":
@@ -568,13 +576,16 @@ func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int
 		return nil, nil
 	}
 	var refs []refRow
-	for row := range eachRow(ctx, q, `SELECT kind, ref, root, state, detail FROM refs WHERE claim_id = ? AND role = 'support'`, id) {
+	for row := range eachRow(ctx, q, `SELECT r.kind, r.ref, r.root, r.state, r.detail, `+corroboratesSQL+`
+		FROM refs r WHERE r.claim_id = ? AND r.role = 'support'`, id) {
 		var r refRow
 		r.Role = "support"
 		var detail string
-		if err := row.Scan(&r.Kind, &r.Ref, &r.Root, &r.State, &detail); err != nil {
+		var corroborates bool
+		if err := row.Scan(&r.Kind, &r.Ref, &r.Root, &r.State, &detail, &corroborates); err != nil {
 			return nil, err
 		}
+		r.dropIneligible(corroborates)
 		if g.project != "" && g.project != owner && privateSupport(r.Kind) {
 			continue
 		}
@@ -627,13 +638,6 @@ func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, 
 		case "file", "ast", "json_field", "attempt":
 			r.Root = g.artifactRoot(r)
 		case "event", "turn":
-			original, err := corroborates(ctx, q, r.Kind, r.Ref)
-			if err != nil {
-				return nil, err
-			}
-			if !original {
-				continue
-			}
 			r.Root = r.Kind + ":" + r.Ref
 		}
 		if r.Root != "" {

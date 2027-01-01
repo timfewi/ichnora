@@ -29,12 +29,13 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 	type refInput struct{ role, kind, key, detail, root string }
 	var previous refInput
 	var decoded contract.Ref
-	for row := range eachRow(ctx, q, `SELECT claim_id,role,kind,ref,detail,root,state,lost_reason
-   FROM refs WHERE claim_id IN (SELECT value FROM json_each(?))
-   ORDER BY claim_id,role,kind,ref`, keys) {
+	for row := range eachRow(ctx, q, `SELECT r.claim_id,r.role,r.kind,r.ref,r.detail,r.root,r.state,r.lost_reason,`+corroboratesSQL+`
+   FROM refs r WHERE r.claim_id IN (SELECT value FROM json_each(?))
+   ORDER BY r.claim_id,r.role,r.kind,r.ref`, keys) {
 		var r refRow
 		var id, detail string
-		if err := row.Scan(&id, &r.Role, &r.Kind, &r.Ref, &detail, &r.Root, &r.State, &r.Lost); err != nil {
+		var corroborates bool
+		if err := row.Scan(&id, &r.Role, &r.Kind, &r.Ref, &detail, &r.Root, &r.State, &r.Lost, &corroborates); err != nil {
 			return err
 		}
 		input := refInput{r.Role, r.Kind, r.Ref, detail, r.Root}
@@ -49,6 +50,7 @@ func readRefs(ctx context.Context, q querier, keys string, emit func(string, ref
 		if r.State == "ok" && (r.Kind == "claim" || privateSupport(r.Kind)) && (len(internal) == 0 || internal[len(internal)-1] != id) {
 			internal = append(internal, id)
 		}
+		r.dropIneligible(corroborates)
 		emit(id, r)
 	}
 	if len(internal) > 0 {

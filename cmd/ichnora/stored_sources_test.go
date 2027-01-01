@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/timfewi/ichnora/internal/contract"
@@ -160,5 +161,33 @@ func TestStoredSourcesStayReadable(t *testing.T) {
 		DerivedFrom: []string{"clm_cache"}, Support: []contract.Ref{{Kind: "turn", Ref: "trn_original"}, {Kind: "turn", Ref: "trn_revision"}}})[0]
 	if got := readEvidence(t, e, fresh); got.Observations != 2 {
 		t.Fatalf("a source cited by old and new claims counts once: %+v", got)
+	}
+}
+
+func TestEvidenceRejectsIneligibleStoredSources(t *testing.T) {
+	e := newEnv(t, nil)
+	e.stop()
+	seedStoredSources(t, e)
+	e.start()
+	e.execStoredFixture(`UPDATE events SET flags = '{"derived":true}' WHERE id = ?`, "evt_revision")
+
+	got := readEvidence(t, e, "clm_cache")
+	states := map[string]string{}
+	for _, c := range got.Checks {
+		states[c.Ref] = c.State + " " + c.ReasonCode
+	}
+	if states["trn_revision"] != "lost support_lost" || states["clm_original"] == "" {
+		t.Errorf("an injected turn still reads as support: %v", states)
+	}
+	if got.Observations != 1 || !slices.ContainsFunc(got.Gaps, func(gap string) bool { return strings.Contains(gap, "trn_revision") }) {
+		t.Errorf("observations=%d, want 1, and a gap that names the turn: %v", got.Observations, got.Gaps)
+	}
+	if item := find(e.search(e.alpha, "cache key", "--view", "all").Items, "clm_cache"); item == nil || item.Provenance.Support != 1 || item.Provenance.LostSupport != 1 {
+		t.Errorf("search should count one source and one lost: %+v", item)
+	}
+	var read contract.ReadResult
+	e.must(e.alpha, "", "read", "trn_revision", "evt_revision").into(t, &read)
+	if len(read.Records) != 2 {
+		t.Errorf("ineligible sources must stay readable: %+v", read)
 	}
 }
