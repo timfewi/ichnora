@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests create their own repositories. Hide this commit's index and checkout.
+# Tests create their own repositories. Hide this commit's index, author and checkout.
+if [[ $PWD == *:* ]]; then
+  printf 'pre-commit: move the checkout to a path without a colon.\n' >&2
+  exit 1
+fi
 (
-  names=$(git rev-parse --local-env-vars)
-  # shellcheck disable=SC2086
-  unset $names
+  unset "${!GIT_@}"
   export GIT_CEILING_DIRECTORIES=$PWD CGO_ENABLED=1
   unformatted=$(gofmt -l cmd internal)
   if [[ -n $unformatted ]]; then

@@ -9,7 +9,7 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/go" <<'EOF'
 #!/bin/sh
 # Packages run their tests in subdirectories, which must not find the checkout.
-if test -n "${GIT_DIR:-}${GIT_INDEX_FILE:-}" || git -C internal/contract rev-parse --git-dir 2>/dev/null; then
+if env | grep '^GIT_' | grep -v '^GIT_CEILING_DIRECTORIES=' || git -C internal/contract rev-parse --git-dir 2>/dev/null; then
   touch "$LEAK"
   exit 1
 fi
@@ -75,3 +75,10 @@ check_version 1.3.2
 git switch -q main
 git merge -q --no-ff -m Merge topic
 check_version 1.3.2
+
+# Git separates ceiling directories with colons.
+git clone -q . "$tmp/a:b"
+cd "$tmp/a:b"
+if output=$(git -c core.hooksPath=.githooks -c user.name=Tester -c user.email=test@example.invalid \
+  commit -q --allow-empty -m Rejected 2>&1); then exit 1; fi
+grep -F 'without a colon' <<<"$output"

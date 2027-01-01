@@ -3,7 +3,7 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
-## 0.35.2
+## 0.35.3
 
 - Git hooks need only Bash, Python 3 and the Go build tools. They run `gofmt`,
   `go vet` and the tests without Checkflow or Nix. `just check-nix` runs each
