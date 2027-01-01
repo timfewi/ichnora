@@ -320,6 +320,8 @@ func Dispatch(ctx context.Context, c *core.Core, caller core.Caller, op string, 
 		return dispatchBounded(ctx, c, caller, op, body, c.Evidence)
 	case "resume":
 		return dispatchBounded(ctx, c, caller, op, body, c.Resume)
+	case "handoff_compare":
+		return dispatchBounded(ctx, c, caller, op, body, c.CompareHandoff)
 	case "recover":
 		return dispatchBounded(ctx, c, caller, op, body, c.Recover)
 	case "status":

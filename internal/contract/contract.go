@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.34.1"
+	ReleaseVersion  = "0.35.0"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
@@ -162,6 +162,8 @@ func FitResponse(op string, result any, maxBytes int) ([]byte, error) {
 	case *ResumeResult:
 		lines = r
 	case *RecoverResult:
+		lines = r.ResumeResult
+	case *HandoffComparison:
 		lines = r.ResumeResult
 	}
 	if lines != nil && maxBytes > 0 && len(lines.Lines) > 0 {

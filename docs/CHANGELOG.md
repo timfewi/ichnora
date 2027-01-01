@@ -3,6 +3,13 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.35.0
+
+- [Compare a handoff](continuity.md#review-work-from-a-sibling-checkout)
+  with `ichnora handoff compare FILE --role ROLE`. A second worktree of
+  the same project can now check the source task revision and see whether
+  the checkpoint evidence still applies after integration.
+
 ## 0.34.1
 
 - `ichnora mcp --role reader` lists only what a reader can use. It omits

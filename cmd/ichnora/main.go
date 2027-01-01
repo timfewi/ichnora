@@ -51,6 +51,7 @@ Agent commands (agent socket):
   recover --latest|--task ID   review the last accepted state after an interruption (--limit, --cursor)
   handoff export OUT --task ID --role ROLE [--depends-on ROLE]   write IDs and status to a private file
   handoff check FILE [--role ROLE]   compare entries for this worktree with their current tasks
+  handoff compare FILE --role ROLE   recheck a sibling task in this worktree (--max-bytes N)
   handoff assemble OUT FILE...       merge private exports offline
   status                  health, scope, storage and historical boundaries (--detail includes zero counts)
   mcp                     stdio MCP bridge (--role reader|reader,capture)

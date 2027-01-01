@@ -348,3 +348,111 @@ func TestHandoffRejectsUnsafeInput(t *testing.T) {
 		t.Fatal("overwrote an existing file")
 	}
 }
+
+func TestHandoffCompareAcrossWorktrees(t *testing.T) {
+	e := packetEnv(t)
+	dst := filepath.Join(e.ws, "receiver")
+	linkedCheckout(t, e.alpha, dst)
+	source, receiver := checkoutScope(t, e, e.alpha), checkoutScope(t, e, dst)
+	const original = "package fixture\n"
+	for _, dir := range []string{e.alpha, dst} {
+		writeFile(t, filepath.Join(dir, "rule.go"), original)
+		writeFile(t, filepath.Join(dir, "status.md"), "Initial\n")
+	}
+	depends := []contract.Ref{{Kind: "file", Path: "rule.go"}}
+	claim := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Status: "observed", Title: "Keep the rule", Depends: depends})[0]
+	task := writeStep(t, e, contract.Checkpoint{
+		NextAction: "Check integration", Decisions: []string{claim},
+		WorkingSet:   &contract.WorkingSet{Step: "inspect", Required: []contract.Requirement{exactRef("rule", "rule.go", 1, 1)}},
+		Verification: []contract.Verification{{Check: "unit", Outcome: "passed", Inputs: contract.VerificationInput{Files: map[string]string{"rule.go": sha(t, filepath.Join(e.alpha, "rule.go"))}}}},
+	}, "--progress-ref", "status.md")
+	file := filepath.Join(e.root, "transfer.json")
+	e.must(e.alpha, "", "handoff", "export", file, "--task", task.ID, "--role", "api", "--depends-on", "parser")
+	args := []string{"handoff", "compare", file, "--role", "api"}
+	compare := func() contract.HandoffComparison {
+		t.Helper()
+		var result contract.HandoffComparison
+		e.must(dst, "", args...).into(t, &result)
+		return result
+	}
+	got := compare()
+	if got.Comparison != "current" || got.Evidence != "current" || got.Scope != receiver || got.Task.Worktree != source.Worktree || got.Checkpoint.Revision != 1 ||
+		got.Task.ID != task.ID || got.NextAction != "Check integration" || !got.Complete || !slices.Equal(got.DependsOn, []string{"parser"}) || !slices.ContainsFunc(got.Lines, func(l contract.Line) bool { return l.Ref == claim }) {
+		t.Fatal(got)
+	}
+	for _, dir := range []string{e.beta, e.alpha} {
+		if r := e.cli(dir, "", args...); r.errCode() != contract.CodeOutOfScope || strings.Contains(r.Raw, task.ID) {
+			t.Fatal(r.Raw)
+		}
+	}
+	for _, cmd := range [][]string{{"handoff", "check", file}, {"recover", "--task", task.ID}, {"handoff", "compare", file}, {"handoff", "compare", file, "--role", "missing"}} {
+		if r := e.cli(dst, "", cmd...); r.Code == 0 || strings.Contains(r.Raw, "Check integration") {
+			t.Fatal(r.Raw)
+		}
+	}
+	writeFile(t, filepath.Join(dst, "status.md"), "Integrated\n")
+	if got := compare(); got.Evidence != "stale" || !slices.Contains(got.Attention, "progress_changed") {
+		t.Fatal(got)
+	}
+	writeFile(t, filepath.Join(dst, "status.md"), "Initial\n")
+	writeFile(t, filepath.Join(dst, "rule.go"), "package changed\n")
+	if got := compare(); got.Comparison != "current" || got.Evidence != "stale" || !slices.Equal(got.Attention, []string{"check_stale", "decision_stale", "working_set_stale"}) {
+		t.Fatal(got)
+	}
+	writeFile(t, filepath.Join(dst, "rule.go"), original)
+	writeFile(t, filepath.Join(e.alpha, "rule.go"), "package changed\n")
+	if got := compare(); got.Evidence != "stale" || !slices.Contains(got.Attention, "working_set_stale") {
+		t.Fatal(got)
+	}
+	writeFile(t, filepath.Join(e.alpha, "rule.go"), original)
+	e.captureIDs(e.alpha, contract.ClaimInput{Kind: "decision", Status: "observed", Title: "Drop the rule", Contradicts: []string{claim}, Depends: depends})
+	if got := compare(); got.Evidence != "conflict" || !slices.Contains(got.Attention, "evidence_conflict") {
+		t.Fatal(got)
+	}
+	task = amendStep(t, e, task, contract.Checkpoint{Constraints: []string{strings.Repeat("x", 1000), strings.Repeat("y", 1000)}})
+	raw := e.must(dst, "", append(args, "--max-bytes", "1800")...)
+	raw.into(t, &got)
+	if len(raw.Raw) > 1800 || got.Complete || got.Comparison != "changed" || got.Exported != 1 || got.Checkpoint.Revision != 2 || got.Evidence != "conflict" {
+		t.Fatal(raw.Raw)
+	}
+	e.must(e.alpha, "", "task", "transition", task.ID, "--expected-revision", "2", "--to", "completed", "--reason", "done")
+	if got := compare(); got.Comparison != "closed" || got.Task.Revision != 3 || got.Checkpoint.Revision != 2 || got.NextAction != "" {
+		t.Fatal(got)
+	}
+	if e.count("SELECT count(*) FROM tasks") != 1 || e.count("SELECT count(*) FROM checkpoints") != 2 {
+		t.Fatal("comparison wrote task state")
+	}
+}
+
+func TestHandoffCompareRejectsWrongOrigin(t *testing.T) {
+	e := packetEnv(t)
+	src := filepath.Join(e.ws, "source")
+	linkedCheckout(t, e.alpha, src)
+	task := createTask(t, e, src, "Peer", contract.Checkpoint{NextAction: "Review changes"})
+	file := filepath.Join(e.root, "peer.json")
+	var h contract.Handoff
+	e.must(src, "", "handoff", "export", file, "--task", task.ID, "--role", "peer").into(t, &h)
+	args := []string{"handoff", "compare", file, "--role", "peer"}
+	var got contract.HandoffComparison
+	e.must(e.alpha, "", args...).into(t, &got)
+	if got.Evidence != "unknown" || !slices.Contains(got.Attention, "nothing_verified") {
+		t.Fatal(got)
+	}
+	if err := os.Rename(src, src+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.cli(e.alpha, "", args...); r.errCode() != contract.CodeNotFound || strings.Contains(r.Raw, "Review changes") {
+		t.Fatal(r.Raw)
+	}
+	h.Entries[0].WorktreeID = "wt_" + strings.Repeat("f", 24)
+	raw, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.cli(e.alpha, "", args...); r.errCode() != contract.CodeNotFound || strings.Contains(r.Raw, "Review changes") {
+		t.Fatal(r.Raw)
+	}
+}

@@ -192,6 +192,13 @@ own checkout. Its entries are hints without authority. Continue only with a
 task that belongs to this worktree, after recovering it. Export a handoff only
 on request, with a neutral role name, and show the user the printed content.
 
+To review one role from a sibling worktree in the same project, first
+confirm the receiving scope and feature `handoff_compare_v1` in status.
+Run `ichnora handoff compare FILE --role ROLE`. Check the source task,
+checkpoint, `comparison`, `evidence`, `attention` and `complete` separately.
+A current task can have stale inputs. Refresh missing checks after integration.
+Comparison neither recovers the source task nor transfers responsibility.
+
 ## Tracked checks
 
 With `executions_v1`, inspect `memory_jobs` after confirming scope. Save a

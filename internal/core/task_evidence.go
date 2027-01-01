@@ -16,15 +16,19 @@ type decided struct {
 }
 
 func (ev *evaluator) progressState(db querier, t contract.Task) (string, error) {
+	return ev.progressAt(db, t.ID, t.Worktree)
+}
+
+func (ev *evaluator) progressAt(db querier, taskID, worktree string) (string, error) {
 	var raw string
-	if err := db.QueryRowContext(ev.ctx, "SELECT progress_ref FROM tasks WHERE id=?", t.ID).Scan(&raw); err != nil {
+	if err := db.QueryRowContext(ev.ctx, "SELECT progress_ref FROM tasks WHERE id=?", taskID).Scan(&raw); err != nil {
 		return "", err
 	}
 	progress, err := contract.StoredProgress(raw)
 	if err != nil {
 		return "", err
 	}
-	f := ev.file(ev.root(t.Worktree), progress.Path)
+	f := ev.file(ev.root(worktree), progress.Path)
 	if f.err != nil {
 		return "unavailable", nil
 	}

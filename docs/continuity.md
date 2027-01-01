@@ -116,6 +116,29 @@ Then review the recovered task, refresh stale inputs, rerun checks that are not
 current and write a new checkpoint. Finish with `ichnora cleanup resume` if
 quarantine should continue.
 
+## Review work from a sibling checkout
+
+The integrator in `shop` can compare the API checkpoint from `shop-api`
+before and after integrating changes. Run these commands in the receiving
+checkout. Confirm that status shows the intended scope and feature
+`handoff_compare_v1`.
+
+```sh
+ichnora status
+ichnora handoff compare /home/alice/team/team.json --role api --max-bytes 8192
+```
+
+Look at [both results](contract.md#handoffs). The task revision can still
+match (`comparison: current`) while an edit in `shop` changes the tested
+files (`evidence: stale`). Inspect the identified files, resolve conflicts
+and rerun affected checks against the integrated changes. Even a current
+checkpoint says nothing about unrecorded edits or later runs. Review any
+blockers and omissions. Continue with the receiving checkout's own task.
+
+Comparison leaves the source task, checkpoint and ownership untouched.
+Only `shop-api` can recover its task. The independent `docs` project cannot
+compare the API checkpoint.
+
 ## Rules for handoff files
 
 - A file is a hint. It grants no access, changes no task and starts nothing. The
@@ -132,8 +155,8 @@ quarantine should continue.
 - Keep the files outside of repositories. Delete them when the restart is done.
 
 A copy cannot be withdrawn. It stays readable after a task changes, a share is
-revoked or a project is withdrawn. Only `check` in the receiving checkout shows
-the current state. IDs in a copy reveal that a task exists, not its content.
+revoked or a project is withdrawn. Use `check` at the source or `compare` in a sibling
+checkout to see the current state. IDs in a copy reveal that a task exists, not its content.
 
 ## Failure matrix
 
