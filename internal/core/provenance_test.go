@@ -10,6 +10,8 @@ import (
 	"github.com/timfewi/ichnora/internal/store"
 )
 
+const derivedFlags = `{"derived":true}`
+
 func supportFixture(t *testing.T, fn func(context.Context, *sql.Tx) error) {
 	t.Helper()
 	ctx := context.Background()
@@ -34,7 +36,7 @@ func supportFixture(t *testing.T, fn func(context.Context, *sql.Tx) error) {
 	}
 }
 
-func seedSupportEvent(ctx context.Context, tx *sql.Tx, session, turn, version string, flags storedEventFlags, invalid string) (string, error) {
+func seedSupportEvent(ctx context.Context, tx *sql.Tx, session, turn, version, flags, invalid string) (string, error) {
 	id := "evt_" + digestBytes([]byte(session + "\x00" + version))[:24]
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO turns (id, session_id, project_id, first_event, last_event, text, digest)
 		VALUES (?, ?, 'project', ?, ?, 'synthetic source', 'digest')`, turn, session, id, id); err != nil {
@@ -43,7 +45,7 @@ func seedSupportEvent(ctx context.Context, tx *sql.Tx, session, turn, version st
 	_, err := tx.ExecContext(ctx, `INSERT INTO events (id, session_id, native_id, id_basis, project_id, turn_id, kind,
 		ingested_at, source, source_digest, adapter_version, flags, text, invalid)
 		VALUES (?, ?, ?, 'native', 'project', ?, 'user', '2026-01-01', 'synthetic', 'digest', 'synthetic-adapter/1', ?, 'synthetic source', ?)`,
-		id, session, version, turn, mustJSON(flags), invalid)
+		id, session, version, turn, flags, invalid)
 	return id, err
 }
 
@@ -70,25 +72,25 @@ func TestStoredSourcesSupportByTheirOwnIdentity(t *testing.T) {
 	var roots []string
 	var refs []preparedRef
 	supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-		first, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "first", storedEventFlags{}, "")
+		first, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "first", "{}", "")
 		if err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_second", "trn_second", "second", storedEventFlags{}, ""); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_second", "trn_second", "second", "{}", ""); err != nil {
 			return err
 		}
-		derived, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "injected", storedEventFlags{Derived: true}, "")
+		derived, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "injected", derivedFlags, "")
 		if err != nil {
 			return err
 		}
-		invalid, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "invalid", storedEventFlags{}, "synthetic correction")
+		invalid, err := seedSupportEvent(ctx, tx, "ses_first", "trn_first", "invalid", "{}", "synthetic correction")
 		if err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_injected", "only injected", storedEventFlags{Derived: true}, ""); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_injected", "only injected", derivedFlags, ""); err != nil {
 			return err
 		}
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "only invalid", storedEventFlags{}, "synthetic correction"); err != nil {
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "only invalid", "{}", "synthetic correction"); err != nil {
 			return err
 		}
 		roots, refs, err = capturedSupportRoots(ctx, tx, []preparedRef{
@@ -114,11 +116,11 @@ func TestStoredSourcesSupportByTheirOwnIdentity(t *testing.T) {
 // A reference can be stored as ok although its source never qualified.
 func TestStoredReferencesRecheckTheirSource(t *testing.T) {
 	supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-		derived, err := seedSupportEvent(ctx, tx, "ses_first", "trn_derived", "derived", storedEventFlags{Derived: true}, "")
+		derived, err := seedSupportEvent(ctx, tx, "ses_first", "trn_derived", "derived", derivedFlags, "")
 		if err != nil {
 			return err
 		}
-		invalid, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "invalid", storedEventFlags{}, "synthetic correction")
+		invalid, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "invalid", "{}", "synthetic correction")
 		if err != nil {
 			return err
 		}

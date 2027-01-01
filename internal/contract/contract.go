@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	ReleaseVersion  = "0.33.5"
+	ReleaseVersion  = "0.33.6"
 	Version         = "ichnora/2"
 	EventEnvelope   = "ichnora.event/1"
 	EnvironmentSpec = "ichnora.environment/1"
