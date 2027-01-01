@@ -202,36 +202,61 @@ func TestTabulaEvidenceCompleteness(t *testing.T) {
 	}
 }
 
+// A stored root without a measurement only matters for kinds whose digest a
+// caller could assert. Each kind is the claim's only support.
 func TestUnmeasuredSupportIsNotAnObservation(t *testing.T) {
 	e := newEnv(t, nil)
-	claim := contract.ClaimInput{Kind: "observation", Title: "Measured file",
-		Support: []contract.Ref{{Kind: "file", Path: "parser/cache.go"}}, Depends: []contract.Ref{{Kind: "revision", Value: "current"}}}
-	measured := e.captureIDs(e.alpha, claim)[0]
-	claim.Title = "Asserted file"
-	asserted := e.captureIDs(e.alpha, claim)[0]
-	e.execStoredFixture("UPDATE refs SET root='file:'||ref||'@asserted' WHERE claim_id=? AND role='support'", asserted)
 	writeFile(t, filepath.Join(e.alpha, "check.json"), `{"collisions":0}`)
 	e.must(e.alpha, "", "sim", "propose", "cache", "digest-v1", "--cause", "short keys", "--change", "add the digest",
 		"--prediction", "no collisions", "--context", "synthetic suite")
 	e.must(e.alpha, "", "sim", "observe", "cache", "digest-v1", "--outcome", "0 collisions", "--evidence", "check.json")
-	results := []contract.Ref{{Kind: "attempt", Ref: "cache/digest-v1"}, {Kind: "json_field", Path: "check.json", Field: "collisions", Value: "0"}}
-	recorded := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Recorded results", Depends: claim.Depends, Support: results})[0]
-	e.execStoredFixture("UPDATE refs SET root='file:check.json@'||json_extract(detail,'$.sha256') WHERE claim_id=? AND role='support'", recorded)
-	repeated := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Repeated results", DerivedFrom: []string{recorded}, Support: results, Depends: claim.Depends})[0]
-	if item := find(e.search(e.alpha, "repeated results", "--view", "all").Items, repeated); item == nil || item.Provenance.Support != 1 {
-		t.Errorf("one result cited by old and new claims should count once: %+v", item)
-	}
-	derived := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Inherited file", DerivedFrom: []string{asserted}, Depends: claim.Depends})[0]
-	for id, want := range map[string]int{measured: 1, asserted: 0, derived: 0, recorded: 1} {
-		got := readEvidence(t, e, id)
-		if got.Observations != want || got.Applicability != "current" {
-			t.Errorf("%s: observations=%d, want %d, applicability=%s", id, got.Observations, want, got.Applicability)
-		}
-	}
-	for _, check := range readEvidence(t, e, asserted).Checks {
-		if check.Role == "support" && (check.Outcome != "not_checked" || check.ReasonCode != "caller_assertion") {
-			t.Errorf("asserted digest presented as a measurement: %+v", check)
-		}
+	depends := []contract.Ref{{Kind: "revision", Value: "current"}}
+	for _, tc := range []struct {
+		ref              contract.Ref
+		observations     int
+		measured, stored string
+	}{
+		{contract.Ref{Kind: "file", Path: "parser/cache.go"}, 0, "match file_digest_matched", "not_checked caller_assertion"},
+		{contract.Ref{Kind: "ast", Path: "parser/cache.go", Symbol: "Key"}, 0, "match file_digest_matched", "not_checked caller_assertion"},
+		{contract.Ref{Kind: "json_field", Path: "check.json", Field: "collisions", Value: "0"}, 1, "match field_matched", "match field_matched"},
+		{contract.Ref{Kind: "attempt", Ref: "cache/digest-v1"}, 1, "not_checked historical_attempt", "not_checked historical_attempt"},
+	} {
+		t.Run(tc.ref.Kind, func(t *testing.T) {
+			check := func(id string, observations int, want string) {
+				t.Helper()
+				got := readEvidence(t, e, id)
+				if got.Observations != observations || got.Applicability != "current" {
+					t.Errorf("%s: observations=%d, want %d, applicability=%s", id, got.Observations, observations, got.Applicability)
+				}
+				var support []string
+				for _, c := range got.Checks {
+					if c.Role == "support" && c.Kind == tc.ref.Kind {
+						support = append(support, c.Outcome+" "+c.ReasonCode)
+					}
+				}
+				if len(support) != 1 || support[0] != want {
+					t.Errorf("%s: support checks %v, want %s", id, support, want)
+				}
+			}
+			input := contract.ClaimInput{Kind: "observation", Title: "Measured " + tc.ref.Kind, Support: []contract.Ref{tc.ref}, Depends: depends}
+			check(e.captureIDs(e.alpha, input)[0], 1, tc.measured)
+
+			input.Title = "Stored " + tc.ref.Kind
+			stored := e.captureIDs(e.alpha, input)[0]
+			e.execStoredFixture("UPDATE refs SET root='file:'||ref||'@asserted' WHERE claim_id=? AND role='support'", stored)
+			check(stored, tc.observations, tc.stored)
+
+			inherited := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Inherited " + tc.ref.Kind, DerivedFrom: []string{stored}, Depends: depends})[0]
+			if got := readEvidence(t, e, inherited); got.Observations != tc.observations {
+				t.Errorf("inherited observations=%d, want %d", got.Observations, tc.observations)
+			}
+
+			title := "Repeated " + tc.ref.Kind
+			repeated := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: title, DerivedFrom: []string{stored}, Support: input.Support, Depends: depends})[0]
+			if item := find(e.search(e.alpha, title, "--view", "all").Items, repeated); item == nil || item.Provenance.Support != 1 {
+				t.Errorf("one source cited by old and new claims should count once: %+v", item)
+			}
+		})
 	}
 }
 
