@@ -266,10 +266,15 @@ type storedEventFlags struct {
 
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
 
-// hasOriginalEvent reports whether a turn holds an event that can corroborate.
-func hasOriginalEvent(ctx context.Context, q querier, turn string) (ok bool, err error) {
-	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE turn_id = ? AND invalid = ''
-		AND NOT coalesce(json_extract(flags, '$.derived'), 0))`, turn).Scan(&ok)
+// corroborates reports whether a stored event, or any event of a stored turn,
+// is an original source that nobody has invalidated.
+func corroborates(ctx context.Context, q querier, kind, id string) (ok bool, err error) {
+	source := `e.id = ?`
+	if kind == "turn" {
+		source = `e.turn_id = (SELECT id FROM turns WHERE id = ? AND invalid = '')`
+	}
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events e WHERE `+source+` AND e.invalid = ''
+		AND NOT coalesce(json_extract(e.flags, '$.derived'), 0))`, id).Scan(&ok)
 	return ok, err
 }
 
@@ -315,7 +320,7 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 			}
 			return err
 		}
-		if original, err := hasOriginalEvent(ctx, tx, pr.ref); err != nil {
+		if original, err := corroborates(ctx, tx, "turn", pr.ref); err != nil {
 			return err
 		} else if !original {
 			pr.state, pr.lost = "lost", "every event of the turn is derived, injected or invalidated"
@@ -605,13 +610,15 @@ func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int
 // Provenance keeps distinct source paths. Observation counts collapse
 // identical bytes across copies, aliases, AST, JSON and SIM references.
 func (g supportGraph) artifactRoot(r refRow) string {
-	if !g.observations {
+	switch {
+	case g.observations && r.asserted():
+		return ""
+	case g.observations:
+		return contract.MeasuredPrefix + r.Detail.SHA256
+	case strings.HasPrefix(r.Root, contract.MeasuredPrefix):
 		return r.Root
 	}
-	if r.asserted() {
-		return ""
-	}
-	return contract.MeasuredPrefix + r.Detail.SHA256
+	return measuredRoot(r.Detail.Path, r.Detail.SHA256)
 }
 
 func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, refs []refRow, depth int) ([]string, error) {
@@ -637,17 +644,15 @@ func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, 
 		switch r.Kind {
 		case "file", "ast", "json_field", "attempt":
 			r.Root = g.artifactRoot(r)
-		case "event":
-			r.Root = "event:" + r.Ref
-		case "turn":
-			original, err := hasOriginalEvent(ctx, q, r.Ref)
+		case "event", "turn":
+			original, err := corroborates(ctx, q, r.Kind, r.Ref)
 			if err != nil {
 				return nil, err
 			}
 			if !original {
 				continue
 			}
-			r.Root = "turn:" + r.Ref
+			r.Root = r.Kind + ":" + r.Ref
 		}
 		if r.Root != "" {
 			set[r.Root] = true

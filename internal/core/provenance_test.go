@@ -104,11 +104,30 @@ func TestStoredSourcesSupportByTheirOwnIdentity(t *testing.T) {
 	if want := []string{refs[0].root, "turn:trn_second"}; !slices.Equal(roots, want) {
 		t.Fatalf("support roots = %v, want %v", roots, want)
 	}
+	for _, ref := range refs[2:] {
+		if ref.state != "lost" || ref.lost == "" {
+			t.Errorf("derived or invalidated source still corroborates: %+v", ref)
+		}
+	}
+}
+
+// A reference can be stored as ok although its source never qualified.
+func TestStoredReferencesRecheckTheirSource(t *testing.T) {
 	supportFixture(t, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_injected", "only injected", storedEventFlags{Derived: true}, ""); err != nil {
+		derived, err := seedSupportEvent(ctx, tx, "ses_first", "trn_derived", "derived", storedEventFlags{Derived: true}, "")
+		if err != nil {
 			return err
 		}
-		if _, _, err := capturedSupportRoots(ctx, tx, []preparedRef{{role: "support", kind: "turn", ref: "trn_injected", state: "ok"}}); err != nil {
+		invalid, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "invalid", storedEventFlags{}, "synthetic correction")
+		if err != nil {
+			return err
+		}
+		if _, _, err := capturedSupportRoots(ctx, tx, []preparedRef{
+			{role: "support", kind: "event", ref: derived, state: "ok"},
+			{role: "support", kind: "event", ref: invalid, state: "ok"},
+			{role: "support", kind: "turn", ref: "trn_derived", state: "ok"},
+			{role: "support", kind: "turn", ref: "trn_invalid", state: "ok"},
+		}); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE refs SET state = 'ok', lost_reason = ''`); err != nil {
@@ -116,13 +135,8 @@ func TestStoredSourcesSupportByTheirOwnIdentity(t *testing.T) {
 		}
 		stored, err := supportRoots(ctx, tx, "clm_target", 0, map[string][]string{})
 		if len(stored) != 0 {
-			t.Errorf("a stored reference to an injected turn corroborates: %v", stored)
+			t.Errorf("derived or invalidated sources corroborate: %v", stored)
 		}
 		return err
 	})
-	for _, ref := range refs[2:] {
-		if ref.state != "lost" || ref.lost == "" {
-			t.Errorf("derived or invalidated source still corroborates: %+v", ref)
-		}
-	}
 }
