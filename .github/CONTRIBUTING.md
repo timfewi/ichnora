@@ -88,6 +88,9 @@ nix build --no-link --no-update-lock-file .#checks.x86_64-linux.{package,portabl
 gh workflow run weekly.yml --ref BRANCH
 ```
 
+List files of personal tools, such as a local shell or editor setup, in
+`.git/info/exclude`. The shared `.gitignore` covers only project outputs.
+
 Keep pull requests focused. Describe the user-visible change, report which
 checks you ran, and update the affected documentation when behavior changes.
 Use synthetic fixtures in tests, examples, and reports. Keep real session

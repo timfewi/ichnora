@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tests create their own repositories and must not inherit this commit's index.
+# Tests create their own repositories. Hide this commit's index and checkout.
 (
-  while read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
-  export CGO_ENABLED=1
+  names=$(git rev-parse --local-env-vars)
+  # shellcheck disable=SC2086
+  unset $names
+  export GIT_CEILING_DIRECTORIES=$PWD CGO_ENABLED=1
   unformatted=$(gofmt -l cmd internal)
   if [[ -n $unformatted ]]; then
     printf 'pre-commit: format these files with gofmt -w:\n%s\n' "$unformatted" >&2

@@ -52,7 +52,8 @@ and all tests. Nix is only needed for the last row.
   [sharing policy](docs/operations.md#curated-cross-project-sharing-pilot)
   before any sharing work.
 - **Setup:** Building, testing and committing must work with the tools in the
-  [README](README.md#development). Keep personal tools and their files out.
+  [README](README.md#development). Keep personal tools out and
+  list their files in `.git/info/exclude`.
 
 ## Finish a change
 
@@ -60,19 +61,20 @@ and all tests. Nix is only needed for the last row.
    Write in English.
 2. Format, vet and run all tests. Report what ran, what failed and what you
    skipped. Checks with live tools do not prove that every harness works.
-3. Ask before you commit, push, publish, install, activate, read private data
-   or run `just verify`.
-4. Work on a feature branch and open a pull request to `main`. Never push to
-   `main` directly.
+3. Get authorization before any Git change, publication, installation,
+   activation or private data access, and before `just verify`.
+4. Work on a feature branch and open a pull request to `main`. Merge only
+   through the pull request. Never push to `main` directly.
 5. Raise the version in every non-merge commit. The pre-commit hook raises the
    patch level in `flake.nix` and `internal/contract/contract.go`. Set
    `ICHNORA_BUMP=minor` for new behavior. Amend a commit that missed it.
 
 ## Project memory
 
-Skip this section without `memory_*` tools or for self-contained work.
+These rules apply if you have `memory_*` tools.
 
-- Call `memory_status({})` before the first lookup and after a reconnect or
-  checkout change. If the scope does not match, use local sources only.
+- Skip recall for self-contained work.
+- Check `memory_status({})` before lookup and after reconnects or checkout
+  changes. On a scope mismatch, use local sources.
 - With `working_set_v1`, checkpoint inputs early and recover lost ones once.
   Refresh stale evidence and split the step on `insufficient_budget`.
