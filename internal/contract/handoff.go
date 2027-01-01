@@ -151,3 +151,34 @@ func DecodeHandoff(data []byte) (Handoff, error) {
 	}
 	return h, nil
 }
+
+// CompareHandoffRequest selects one entry from a private export.
+type CompareHandoffRequest struct {
+	Entry    HandoffEntry `json:"entry"`
+	MaxBytes int          `json:"max_bytes,omitempty"`
+}
+
+// HandoffComparison separates task progress from applicability in this checkout.
+type HandoffComparison struct {
+	*ResumeResult
+	Role       string        `json:"role"`
+	Exported   int64         `json:"exported_revision"`
+	Comparison string        `json:"comparison"`
+	Checkpoint CheckpointRef `json:"checkpoint"`
+	Evidence   string        `json:"evidence"`
+	Attention  []string      `json:"attention"`
+	DependsOn  []string      `json:"unverified_dependencies,omitempty"`
+}
+
+func (e HandoffEntry) Compare(t Task) string {
+	switch {
+	case t.Revision < e.Revision:
+		return "regressed"
+	case HandoffTaskStatus(t.State) == "closed":
+		return "closed"
+	case t.Revision > e.Revision || HandoffTaskStatus(t.State) != e.Status:
+		return "changed"
+	default:
+		return "current"
+	}
+}

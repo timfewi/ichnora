@@ -18,7 +18,8 @@ import (
 
 const handoffUsage = `usage: ichnora handoff export OUT --task ID --role ROLE [--depends-on ROLE ...]
        ichnora handoff assemble OUT FILE ...
-       ichnora handoff check FILE [--role ROLE]`
+       ichnora handoff check FILE [--role ROLE]
+       ichnora handoff compare FILE --role ROLE [--max-bytes N]`
 
 // readHandoff accepts only a bounded regular file private to this user.
 func readHandoff(path string) (contract.Handoff, error) {
@@ -135,16 +136,7 @@ func checkHandoff(ctx context.Context, cl server.Client, h contract.Handoff, rol
 			return out, contract.Errf(contract.CodeConflict, "scope changed during the check; retry")
 		default:
 			s.Revision, s.Recovery, s.Attention = r.Task.Revision, r.Status, r.Attention
-			switch {
-			case s.Revision < e.Revision:
-				s.Result = "regressed"
-			case r.Status == "closed":
-				s.Result = "closed"
-			case s.Revision > e.Revision || contract.HandoffTaskStatus(r.Task.State) != e.Status:
-				s.Result = "changed"
-			default:
-				s.Result = "current"
-			}
+			s.Result = e.Compare(r.Task)
 		}
 		out.Entries = append(out.Entries, s)
 	}
@@ -152,6 +144,17 @@ func checkHandoff(ctx context.Context, cl server.Client, h contract.Handoff, rol
 		return out, contract.Errf(contract.CodeOutOfScope, "no matching entry for this worktree")
 	}
 	return out, nil
+}
+
+func compareHandoff(ctx context.Context, cl server.Client, h contract.Handoff, role string, budget int) (*contract.HandoffComparison, error) {
+	for _, entry := range h.Entries {
+		if entry.Role == role {
+			var out contract.HandoffComparison
+			err := callInto(ctx, cl, "handoff_compare", contract.CompareHandoffRequest{Entry: entry, MaxBytes: budget}, &out)
+			return &out, err
+		}
+	}
+	return nil, contract.Errf(contract.CodeNotFound, "no matching role in this handoff")
 }
 
 func runHandoff(ctx context.Context, c *common, pos []string, task, role string, depends []string, stdout, stderr io.Writer) int {
@@ -165,6 +168,8 @@ func runHandoff(ctx context.Context, c *common, pos []string, task, role string,
 		valid = len(pos) == 2 && task != "" && role != ""
 	case "assemble":
 		valid = len(pos) >= 3 && task == "" && role == "" && len(depends) == 0
+	case "compare":
+		valid = role != "" && len(pos) == 2 && task == "" && len(depends) == 0
 	case "check":
 		valid = len(pos) == 2 && task == "" && len(depends) == 0
 	}
@@ -188,10 +193,13 @@ func runHandoff(ctx context.Context, c *common, pos []string, task, role string,
 			}
 			return h, writeHandoff(pos[1], h)
 		}
-		if action == "check" {
+		if action == "check" || action == "compare" {
 			h, err := readHandoff(pos[1])
 			if err != nil {
 				return nil, err
+			}
+			if action == "compare" {
+				return compareHandoff(ctx, cl, h, role, c.maxBytes)
 			}
 			return checkHandoff(ctx, cl, h, role)
 		}

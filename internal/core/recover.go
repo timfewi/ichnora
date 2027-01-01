@@ -113,14 +113,10 @@ func (c *Core) recoverOptions(ctx context.Context, caller Caller, s Scope, req c
 
 func (v *taskView) recover(ctx context.Context, budget int, runs taskRuns) (*contract.RecoverResult, error) {
 	attention := map[string]bool{}
-	set := v.checkpoint.WorkingSet
-	v.checkpoint.WorkingSet = nil // A hidden input is missing, not absent.
-	declared := len(v.checkpoint.Decisions)
-	resume, err := v.resume(ctx, budget, jobLines(runs.latest))
+	resume, set, err := v.checkpointPreview(ctx, budget, jobLines(runs.latest), attention)
 	if err != nil {
 		return nil, err
 	}
-	attention["decision_unavailable"] = len(v.checkpoint.Decisions) < declared
 	res := &contract.RecoverResult{
 		Selection: "selected", Scope: v.s.info(), ResumeResult: resume,
 		Checkpoint: &contract.CheckpointRef{ID: v.checkpointID, Revision: v.revision, CreatedAt: contract.Seconds(v.checkpointAt), Decisions: v.checkpoint.Decisions},
@@ -134,29 +130,11 @@ func (v *taskView) recover(ctx context.Context, budget int, runs taskRuns) (*con
 		res.Status = "closed"
 		return res, nil
 	}
-	verified := false
-	if set != nil {
-		p := newPacket(v.task, v.revision, set)
-		if _, err := v.ev.workingEvidence(v.db, v.s, v.checkpoint, set, p); err != nil {
-			return nil, err
-		}
-		cover := &contract.Coverage{Step: set.Step, Status: "ready", Required: len(set.Required), Covered: len(set.Required) - len(p.Missing), Missing: p.Missing, Stale: p.Stale}
-		if len(p.Missing) > 0 {
-			cover.Status = "incomplete"
-		}
-		if len(p.Stale) > 0 {
-			cover.Status = "stale"
-			attention["working_set_stale"] = true
-		}
-		if len(p.Missing) > len(p.Stale) {
-			attention["working_set_missing"] = true
-		}
-		if len(p.Conflicts) > 0 {
-			attention["evidence_conflict"] = true
-		}
-		verified = cover.Status == "ready"
-		res.WorkingSet = cover
+	res.WorkingSet, err = v.checkCoverage(set, attention)
+	if err != nil {
+		return nil, err
 	}
+	verified := res.WorkingSet != nil && res.WorkingSet.Status == "ready"
 	if v.task.ProgressRef != "" {
 		progress, err := v.ev.progressState(v.db, v.task)
 		if err != nil {
@@ -169,18 +147,58 @@ func (v *taskView) recover(ctx context.Context, budget int, runs taskRuns) (*con
 		noteJob(attention, j)
 	}
 	verified = v.noteLines(attention, resume.Lines) || verified
-	res.Status = recoveryStatus(attention)
-	if res.Status == "verified" && !verified {
+	res.Status, res.Attention = evidenceStatus(attention, verified)
+	return res, nil
+}
+
+func (v *taskView) checkpointPreview(ctx context.Context, budget int, jobs []contract.Line, attention map[string]bool) (*contract.ResumeResult, *contract.WorkingSet, error) {
+	set := v.checkpoint.WorkingSet
+	v.checkpoint.WorkingSet = nil // A hidden input is missing, not absent.
+	declared := len(v.checkpoint.Decisions)
+	resume, err := v.resume(ctx, budget, jobs)
+	attention["decision_unavailable"] = len(v.checkpoint.Decisions) < declared
+	return resume, set, err
+}
+
+func evidenceStatus(attention map[string]bool, verified bool) (string, []string) {
+	status := recoveryStatus(attention)
+	if status == "verified" && !verified {
 		attention["nothing_verified"] = true
-		res.Status = "unknown"
+		status = "unknown"
 	}
+	codes := []string{}
 	for code, set := range attention {
 		if set {
-			res.Attention = append(res.Attention, code)
+			codes = append(codes, code)
 		}
 	}
-	slices.Sort(res.Attention)
-	return res, nil
+	slices.Sort(codes)
+	return status, codes
+}
+
+func (v *taskView) checkCoverage(set *contract.WorkingSet, attention map[string]bool) (*contract.Coverage, error) {
+	if set == nil {
+		return nil, nil
+	}
+	p := newPacket(v.task, v.revision, set)
+	if _, err := v.ev.workingEvidence(v.db, v.s, v.checkpoint, set, p); err != nil {
+		return nil, err
+	}
+	cover := &contract.Coverage{Step: set.Step, Status: "ready", Required: len(set.Required), Covered: len(set.Required) - len(p.Missing), Missing: p.Missing, Stale: p.Stale}
+	if len(p.Missing) > 0 {
+		cover.Status = "incomplete"
+	}
+	if len(p.Stale) > 0 {
+		cover.Status = "stale"
+		attention["working_set_stale"] = true
+	}
+	if len(p.Missing) > len(p.Stale) {
+		attention["working_set_missing"] = true
+	}
+	if len(p.Conflicts) > 0 {
+		attention["evidence_conflict"] = true
+	}
+	return cover, nil
 }
 
 func recoveryStatus(attention map[string]bool) string {

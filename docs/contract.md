@@ -45,7 +45,7 @@ retry with the same request ID where supported.
 See the [request types](../internal/contract/types.go), [page types](../internal/contract/pages.go)
 and [change feed](../internal/contract/changes.go) for field definitions.
 Readers can use `status`, `context`, `search`, `read`, `evidence`, `timeline`,
-`changes`, `resume`, `recover`, `jobs`, `task list` and `sim history`. Capture authority adds
+`changes`, `resume`, `recover`, `handoff_compare`, `jobs`, `task list` and `sim history`. Capture authority adds
 `capture`, `update`, `track`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
 allows only status, context, search, read, evidence, resume and recover on its agent socket.
 
@@ -753,15 +753,16 @@ Generated IDs, names and times are replaced.
 
 ## Handoffs
 
-`ichnora handoff` moves identifiers between restarted workers. It is a CLI
-format, not a socket operation or an MCP tool. Results use the usual envelope
-with `op: "handoff"`.
+`ichnora handoff` moves identifiers between workers. The CLI handles private
+files and emits the usual envelope with `op: "handoff"`. The service never
+reads a handoff file.
 
-| CLI                                                            | Access                            | Result                              |
-| -------------------------------------------------------------- | --------------------------------- | ----------------------------------- |
-| `handoff export OUT --task ID --role ROLE [--depends-on ROLE]` | `recover` in the calling worktree | New private file with one entry     |
-| `handoff assemble OUT FILE...`                                 | None, offline                     | New private file with all entries   |
-| `handoff check FILE [--role ROLE]`                             | `status` and `recover`            | Comparison for the calling worktree |
+| CLI                                                            | Access                            | Result                                           |
+| -------------------------------------------------------------- | --------------------------------- | ------------------------------------------------ |
+| `handoff export OUT --task ID --role ROLE [--depends-on ROLE]` | `recover` in the calling worktree | New private file with one entry                  |
+| `handoff assemble OUT FILE...`                                 | None, offline                     | New private file with all entries                |
+| `handoff compare FILE --role ROLE [--max-bytes N]`             | `handoff_compare`                 | Evidence in another worktree of the same project |
+| `handoff check FILE [--role ROLE]`                             | `status` and `recover`            | Comparison for the calling worktree              |
 
 The document has `format: "ichnora-handoff/1"`, `verified: false`, 1 to 8
 `entries` sorted by role, and `missing_roles`. An entry has `role`
@@ -780,6 +781,29 @@ task in this worktree). `entries_elsewhere` counts entries of other worktrees.
 Without a matching entry the command returns `out_of_scope`. `current` compares
 only these numbers and states. After a restore, a different history can reach the
 same revision, so review the recovered task as well.
+
+With feature `handoff_compare_v1`, a reader can compare one role from a
+different enrolled worktree of the same project. The socket request
+`handoff_compare` takes `entry` (one entry as above) and optional `max_bytes`.
+The caller's directory determines the receiving scope. A different project
+or the same worktree returns `out_of_scope`. A missing role, mismatched source
+worktree or unavailable source returns `not_found`.
+
+- `scope` identifies the receiver. `task.worktree` identifies the source.
+  `comparison` compares the exported state and revision with the task now
+  (`current`, `changed`, `regressed` or `closed`). `checkpoint` names the
+  latest accepted ID, revision and time. A transition can advance the task
+  past its checkpoint. The file carries no checkpoint ID.
+- `evidence` describes the accepted checkpoint in this checkout. `conflict`
+  takes precedence over `stale`, then `unknown`, then `current`. The last
+  requires some confirmed input or decision or a passed check with matching
+  inputs. A failed or skipped check prevents `current`. Review `attention`,
+  the resume lines and any `unverified_dependencies` even on exit 0.
+- The service rechecks decisions and verification inputs as on resume. It
+  checks required working-set files and the progress file at both ends.
+  It never returns working-set excerpts or inspects jobs and run markers.
+  Status is computed before trimming the resume context. If `complete` is
+  false, retry with a larger budget or read omitted details before acting.
 
 See [continuity](continuity.md) for a complete restart and the file rules.
 
