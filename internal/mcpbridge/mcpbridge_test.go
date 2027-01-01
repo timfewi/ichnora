@@ -16,9 +16,14 @@ import (
 // every advertised tool.
 func connect(t *testing.T) (*mcp.ClientSession, map[string]*jsonschema.Resolved) {
 	t.Helper()
+	return connectAs(t, "")
+}
+
+func connectAs(t *testing.T, role string) (*mcp.ClientSession, map[string]*jsonschema.Resolved) {
+	t.Helper()
 	ctx := t.Context()
 	st, ct := mcp.NewInMemoryTransports()
-	s := Server("test", server.Client{})
+	s := Server("test", server.Client{Role: role})
 	ss, err := s.Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +135,46 @@ func TestAdvertisedValues(t *testing.T) {
 			if err := schema.Validate(c.omitted); err != nil {
 				t.Errorf("%s rejects omitted %s: %v", c.tool, c.field, err)
 			}
+		}
+	}
+}
+
+func TestToolListFollowsRequestedRole(t *testing.T) {
+	_, all := connect(t)
+	for _, role := range []string{"reader,capture", " capture , reader"} {
+		if _, schemas := connectAs(t, role); len(schemas) != len(all) {
+			t.Errorf("role %q lists %d of %d tools", role, len(schemas), len(all))
+		}
+	}
+	_, reader := connectAs(t, "reader")
+	for name := range all {
+		write := name == "memory_capture" || name == "memory_update"
+		if _, listed := reader[name]; listed == write {
+			t.Errorf("%s listed for a reader: %t", name, listed)
+		}
+	}
+	for _, c := range []struct {
+		tool  string
+		args  map[string]any
+		reads bool
+	}{
+		{"memory_task", map[string]any{"action": "list", "limit": 5, "cursor": "c"}, true},
+		{"memory_task", map[string]any{"action": "resume", "task_id": "tsk_x", "max_bytes": 2048}, true},
+		{"memory_task", map[string]any{"action": "recover"}, true},
+		{"memory_task", map[string]any{"action": "create", "title": "t"}, false},
+		{"memory_task", map[string]any{"action": "checkpoint"}, false},
+		{"memory_task", map[string]any{"action": "transition"}, false},
+		{"memory_task", map[string]any{"action": "list", "checkpoint": map[string]any{}}, false},
+		{"memory_sim", map[string]any{"action": "history", "problem": "p", "offset": 1, "limit": 5}, true},
+		{"memory_sim", map[string]any{"action": "propose", "problem": "p"}, false},
+		{"memory_sim", map[string]any{"action": "observe", "problem": "p"}, false},
+		{"memory_sim", map[string]any{"action": "history", "problem": "p", "outcome": "o"}, false},
+	} {
+		if err := reader[c.tool].Validate(c.args); (err == nil) != c.reads {
+			t.Errorf("reader schema of %s for %v: %v", c.tool, c.args, err)
+		}
+		if err := all[c.tool].Validate(c.args); err != nil {
+			t.Errorf("full schema of %s for %v: %v", c.tool, c.args, err)
 		}
 	}
 }

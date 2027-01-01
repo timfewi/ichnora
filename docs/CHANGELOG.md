@@ -3,6 +3,13 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.34.0
+
+- `ichnora mcp --role reader` lists only what a reader can use. It omits
+  `memory_capture` and `memory_update` and shows just the read actions of
+  `memory_task` and `memory_sim`. A direct write still returns `forbidden`.
+  See [client setup](operations.md#register-clients).
+
 ## 0.33.3
 
 - Stored sessions from retired agent adapters stay readable, but no longer get

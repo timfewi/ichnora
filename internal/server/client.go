@@ -26,6 +26,12 @@ type Client struct {
 
 const maxResponse = contract.MaxSocketResponse
 
+// Requests reports whether the client asks for a role. The socket decides
+// whether to grant it.
+func (c Client) Requests(role contract.Role) bool {
+	return requested(c.Role, role)
+}
+
 // Call sends one operation and returns the raw, already bounded response.
 func (c Client) Call(ctx context.Context, op string, req any) ([]byte, *contract.Error) {
 	body, err := json.Marshal(req)

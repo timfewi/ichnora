@@ -265,6 +265,11 @@ worktree in `memory_status({})` under `result.scope`. On mismatch restart
 the bridge in the correct checkout. Changing shell directories leaves an
 existing bridge in its original scope. See `ichnora --instructions` for usage.
 
+With `--role reader` the bridge lists ten tools without write actions, and
+without `--role` all twelve. The list follows the requested role. If the
+socket grants less, the bridge still lists tools that the service refuses.
+The service checks every call and returns `forbidden` for a direct write.
+
 Expose only the agent socket to restricted clients. Keep the admin socket and
 state directory outside their view. Roles provide no isolation from arbitrary
 processes with the service UID.
