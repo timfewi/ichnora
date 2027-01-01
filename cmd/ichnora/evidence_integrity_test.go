@@ -202,45 +202,19 @@ func TestTabulaEvidenceCompleteness(t *testing.T) {
 	}
 }
 
-func TestLegacySupportRequiresIndependentConfirmation(t *testing.T) {
+func TestUnmeasuredSupportIsNotAnObservation(t *testing.T) {
 	e := newEnv(t, nil)
-	const path = "parser/cache.go"
-	digest := sha(t, filepath.Join(e.alpha, path))
-	unchanged := []contract.Ref{{Kind: "revision", Value: "current"}}
-	claim := contract.ClaimInput{Kind: "observation", Title: "Legacy file", Support: []contract.Ref{{Kind: "file", Path: path}, {Kind: "ast", Path: "./" + path}}, Depends: unchanged}
-	legacy := e.captureIDs(e.alpha, claim)[0]
-	// Earlier versions stored identical root formats for caller assertions
-	// and measurements. Simulate an upgrade without changing the source.
-	e.execStoredFixture("UPDATE refs SET root=kind||':'||ref||'@'||? WHERE claim_id=? AND role='support'", digest, legacy)
-	derived := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Inherited file", DerivedFrom: []string{legacy}, Depends: unchanged})[0]
-	claim.Title = "Measured file"
+	claim := contract.ClaimInput{Kind: "observation", Title: "Measured file",
+		Support: []contract.Ref{{Kind: "file", Path: "parser/cache.go"}}, Depends: []contract.Ref{{Kind: "revision", Value: "current"}}}
 	measured := e.captureIDs(e.alpha, claim)[0]
-	for _, id := range []string{legacy, derived} {
-		if got := readEvidence(t, e, id); got.Observations != 1 || got.Applicability != "current" {
-			t.Errorf("matching legacy support: %+v", got)
-		}
-	}
-	writeFile(t, filepath.Join(e.alpha, path), "other bytes")
-	if got := readEvidence(t, e, measured); got.Observations != 1 || got.Applicability != "current" {
-		t.Errorf("historical measurement lost: %+v", got)
-	}
-	found := e.search(e.alpha, "file", "--view", "all")
-	for _, id := range []string{legacy, derived} {
-		if got := readEvidence(t, e, id); got.Observations != 0 || got.Applicability != "unknown" {
-			t.Errorf("unconfirmed legacy support: observations=%d, applicability=%s", got.Observations, got.Applicability)
-		}
-		if item := find(found.Items, id); item == nil || item.Group != "lead" || item.Applicability != "unknown" {
-			t.Errorf("matching revision masked a missing measurement: %+v", item)
-		}
-	}
-	e.execStoredFixture(`UPDATE refs SET detail=json_set(detail,'$.sha256','unverified'),root='file:parser/cache.go@unverified' WHERE claim_id=? AND kind='file'`, legacy)
-	got := readEvidence(t, e, legacy)
-	if got.Observations != 0 || len(got.Checks) != 3 || got.ReasonCode != "legacy_digest_unverified" {
-		t.Fatalf("historical record lost or counted as measured: %+v", got)
-	}
-	for _, check := range got.Checks {
-		if check.Role == "support" && check.Outcome != "unknown" || check.Role == "depends" && check.Outcome != "match" {
-			t.Errorf("inconsistent evidence: %+v", check)
+	claim.Title = "Asserted file"
+	asserted := e.captureIDs(e.alpha, claim)[0]
+	e.execStoredFixture("UPDATE refs SET root='file:'||ref||'@asserted' WHERE claim_id=? AND role='support'", asserted)
+	derived := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Inherited file", DerivedFrom: []string{asserted}, Depends: claim.Depends})[0]
+	for id, want := range map[string]int{measured: 1, asserted: 0, derived: 0} {
+		got := readEvidence(t, e, id)
+		if got.Observations != want || got.Applicability != "current" {
+			t.Errorf("%s: observations=%d, want %d, applicability=%s", id, got.Observations, want, got.Applicability)
 		}
 	}
 }

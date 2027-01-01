@@ -111,12 +111,7 @@ bridge after switching projects. Use `reader,capture` in place of `reader`
 only for clients that should write claims and tasks.
 
 See [client setup](operations.md#register-clients) for details. The
-CLI and MCP bridge do not require hooks or plugins. For OpenCode upgrades,
-see [plugin migration](operations.md#migrate-from-the-opencode-plugin).
-
-Ichnora no longer captures native transcripts. If you used the retired
-transcript adapters, follow the [upgrade steps](operations.md#switch-from-native-adapters).
-Previously stored source records remain accessible.
+CLI and MCP bridge do not require hooks or plugins.
 
 If you register an [optional prompt recall hook](operations.md#optional-prompt-recall),
 it covers eligible Git checkouts under your workspace roots without project

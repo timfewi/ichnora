@@ -64,12 +64,6 @@ let
   stateInHome = operatorHome != null && within operatorHome cfg.stateDir;
 in
 {
-  imports = [
-    (lib.mkRemovedOptionModule [ "services" "ichnora" "sessionSources" ]
-      "Ichnora 0.10.0 removed native transcript ingestion; see \"Switch from native adapters\" in docs/operations.md."
-    )
-  ];
-
   options.services.ichnora = {
     enable = lib.mkEnableOption "the Ichnora memory service";
 

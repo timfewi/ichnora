@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestLoadRejectsRetiredFieldsAndTrailingData(t *testing.T) {
+func TestLoadRejectsUnknownFieldsAndTrailingData(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	valid := `{"agent_socket":"/tmp/agent.sock","admin_socket":"/tmp/admin.sock"}`
 	tests := []struct {
@@ -29,8 +29,8 @@ func TestLoadRejectsRetiredFieldsAndTrailingData(t *testing.T) {
 		{name: "valid limits", input: `{"limits":{"queue_depth":65536,"max_db_bytes":9223372036854775806,"capture_reserve_bytes":1}}`},
 		{name: "second value", input: valid + ` {}`, wantErr: true},
 		{name: "trailing garbage", input: valid + " trailing", wantErr: true},
-		{name: "retired session sources", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","session_sources":{}}`, wantErr: true},
-		{name: "retired ingestion limit", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","limits":{"line_bytes":1}}`, wantErr: true},
+		{name: "unknown setting", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","unknown":{}}`, wantErr: true},
+		{name: "unknown limit", input: `{"admin_socket":"/a.sock","agent_socket":"/b.sock","limits":{"unknown":1}}`, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

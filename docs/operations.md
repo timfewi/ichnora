@@ -269,16 +269,6 @@ Expose only the agent socket to restricted clients. Keep the admin socket and
 state directory outside their view. Roles provide no isolation from arbitrary
 processes with the service UID.
 
-### Migrate from the OpenCode plugin
-
-Remove the Ichnora entry from `plugins` before upgrading to 0.17. The package
-no longer installs `share/ichnora/opencode`. Keep any existing Ichnora MCP
-registration. Otherwise register the command above as a
-[local MCP server](https://opencode.ai/docs/mcp-servers/#local).
-Restart OpenCode in the checkout, verify `memory_status({})` and request
-`memory_context` with a focused query. The agent now requests memory explicitly.
-No plugin appends excerpts to each prompt.
-
 ## macOS read-only prototype
 
 Use native Go as specified in [go.mod](../go.mod), Clang and SQLite with
@@ -300,15 +290,6 @@ one existing checkout under a workspace root. Use short private socket paths
 and disable external tools and automatic pruning. Enroll the bound worktree
 manually. Agent reads require a matching peer directory. Restart the service
 and bridge and check scope again when replacing or changing the binding.
-
-## Switch from native adapters
-
-Back up before upgrading. Keep state and socket paths. Remove old
-`ichnora hook` commands and transcript plugins, `session_sources` (NixOS
-`sessionSources`), ingestion limits, scheduled imports and reconciliation,
-and enrollment flags `--collect` and `--recall`. Upgrade service, CLI and
-bridge together for `ichnora/2`. Stored sessions remain readable and subject
-to retention. Reconnect and verify scope.
 
 ## Optional prompt recall
 

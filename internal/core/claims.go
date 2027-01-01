@@ -261,114 +261,16 @@ func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner str
 }
 
 type storedEventFlags struct {
-	MessageKey string `json:"message_key,omitempty"`
-	Derived    bool   `json:"derived,omitempty"`
+	Derived bool `json:"derived,omitempty"`
 }
 
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
-
-// A captured OpenCode turn snapshots its constituent source identities. Keep
-// that internal projection bounded independently of the turn's text budget.
-const (
-	maxTurnSupportRoots  = contract.MaxTurnRoots
-	maxTurnSupportEvents = 1000
-)
-
-var errTurnSupportLimit = contract.Errf(contract.CodeInvalid, "turn support exceeds the source limit; reference individual events instead")
-
-func eventSupportRoot(ctx context.Context, q querier, session, id string, flags storedEventFlags) (string, error) {
-	if flags.MessageKey != "" {
-		// Adapter 1 stored the native part identity directly, except that a
-		// top-level text message had no #0 suffix. Preserve an existing event
-		// root so upgraded versions agree with already captured references.
-		legacyNative := strings.TrimSuffix(flags.MessageKey, "#0")
-		var legacyID string
-		err := q.QueryRowContext(ctx, `SELECT id FROM events WHERE session_id = ? AND native_id = ?
-			AND adapter_version = 'opencode-adapter/1' AND id_basis = 'native'`, session, legacyNative).Scan(&legacyID)
-		if err == nil {
-			return "event:" + legacyID, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return "", err
-		}
-		return "message:" + digestBytes([]byte(session+"\x00"+flags.MessageKey)), nil
-	}
-	return "event:" + id, nil
-}
-
-// turnSupportRoots returns the stable identities present when a turn is
-// referenced. Later appended text must not add corroboration to an old claim.
-// cutoff reconstructs a legacy reference at its enclosing claim's creation.
-func turnSupportRoots(ctx context.Context, q querier, session, turn, cutoff string) ([]string, bool, error) {
-	var upgraded bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?
-		AND coalesce(json_extract(flags, '$.message_key'), '') != '')`, session).Scan(&upgraded); err != nil || !upgraded {
-		return nil, false, err
-	}
-	query := `SELECT id, native_id, adapter_version, id_basis, flags, invalid FROM events WHERE session_id = ? AND turn_id = ?`
-	args := []any{session, turn}
-	if cutoff != "" {
-		query += ` AND ingested_at <= ?`
-		args = append(args, cutoff)
-	}
-	type source struct{ id, native, adapter, basis, flags, invalid string }
-	var sources []source
-	for row := range eachRow(ctx, q, query+` LIMIT ?`, append(args, maxTurnSupportEvents+1)...) {
-		var source source
-		if err := row.Scan(&source.id, &source.native, &source.adapter, &source.basis, &source.flags, &source.invalid); err != nil {
-			return nil, false, err
-		}
-		if len(sources) == maxTurnSupportEvents {
-			return nil, false, errTurnSupportLimit
-		}
-		sources = append(sources, source)
-	}
-	set := map[string]bool{}
-	versioned := false
-	for _, source := range sources {
-		var flags storedEventFlags
-		if err := json.Unmarshal([]byte(source.flags), &flags); err != nil {
-			return nil, false, err
-		}
-		linked := flags.MessageKey != ""
-		if !linked && source.adapter == "opencode-adapter/1" && source.basis == "native" {
-			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?
-				AND coalesce(json_extract(flags, '$.message_key'), '') != ''
-				AND json_extract(flags, '$.message_key') IN (?, ?))`, session, source.native, source.native+"#0").Scan(&linked); err != nil {
-				return nil, false, err
-			}
-		}
-		versioned = versioned || linked
-		if source.invalid != "" || flags.Derived {
-			continue
-		}
-		root, err := eventSupportRoot(ctx, q, session, source.id, flags)
-		if err != nil {
-			return nil, false, err
-		}
-		if len(set) <= maxTurnSupportRoots {
-			set[root] = true
-		}
-	}
-	if !versioned {
-		return nil, false, nil
-	}
-	if len(set) > maxTurnSupportRoots {
-		return nil, true, errTurnSupportLimit
-	}
-	roots := make([]string, 0, len(set))
-	for root := range set {
-		roots = append(roots, root)
-	}
-	sort.Strings(roots)
-	return roots, true, nil
-}
 
 // bindRef checks a source reference inside the transaction and derives its
 // independence root and state.
 func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 	var project sql.NullString
-	var flags, invalid, session, harness string
+	var flags, invalid string
 	switch pr.kind {
 	case "attempt":
 		problem, attempt, _ := strings.Cut(pr.ref, "/")
@@ -385,7 +287,7 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		pr.root = measuredRoot(path, digest)
 		return nil
 	case "event":
-		if err := tx.QueryRowContext(ctx, `SELECT project_id, session_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &session, &flags, &invalid); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &flags, &invalid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRef
 			}
@@ -398,13 +300,9 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		if f.Derived {
 			pr.state, pr.lost = "lost", "derived or injected context cannot corroborate"
 		}
-		var err error
-		if pr.root, err = eventSupportRoot(ctx, tx, session, pr.ref, f); err != nil {
-			return err
-		}
+		pr.root = "event:" + pr.ref
 	case "turn":
-		if err := tx.QueryRowContext(ctx, `SELECT t.project_id, t.invalid, t.session_id, s.harness FROM turns t
-			JOIN sessions s ON s.id = t.session_id WHERE t.id = ?`, pr.ref).Scan(&project, &invalid, &session, &harness); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRef
 			}
@@ -441,22 +339,6 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 	}
 	if invalid != "" {
 		pr.state, pr.lost = "lost", "source invalidated: "+invalid
-	}
-	if pr.kind == "turn" && harness == "opencode" && pr.state == "ok" {
-		roots, stable, err := turnSupportRoots(ctx, tx, session, pr.ref, "")
-		if err != nil {
-			return err
-		}
-		if stable {
-			switch {
-			case len(roots) == 0:
-				pr.state, pr.lost, pr.root = "lost", "turn has no independent source support", ""
-			default:
-				// Legacy roots are plain strings. A JSON array snapshots the
-				// stable constituent roots of a versioned OpenCode turn.
-				pr.root = mustJSON(roots)
-			}
-		}
 	}
 	return nil
 }
@@ -640,9 +522,9 @@ func measuredRoot(path, digest string) string {
 type supportGraph struct {
 	project string
 	memo    map[string][]string
-	// Evidence counts independently confirmed observations. Other reads
+	// Evidence counts observations by their measured bytes. Other reads
 	// keep all visible provenance and evaluate applicability separately.
-	observations *evaluator
+	observations bool
 }
 
 // supportRoots returns the independent support roots of a claim. Summaries
@@ -668,14 +550,14 @@ func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int
 	if r, ok := g.memo[key]; ok {
 		return r, nil
 	}
-	query := `SELECT c.project_id,c.kind,c.status,c.created_at,coalesce(c.worktree_id,'') FROM claims c WHERE c.id = ?`
+	query := `SELECT c.project_id,c.kind,c.status FROM claims c WHERE c.id = ?`
 	args := []any{id}
 	if g.project != "" && depth > 0 {
 		query += ` AND ` + visibleClaimSQL
 		args = append(args, g.project, g.project)
 	}
-	var owner, kind, status, created, worktree string
-	if err := q.QueryRowContext(ctx, query, args...).Scan(&owner, &kind, &status, &created, &worktree); err != nil {
+	var owner, kind, status string
+	if err := q.QueryRowContext(ctx, query, args...).Scan(&owner, &kind, &status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			g.memo[key] = nil
 			return nil, nil
@@ -705,26 +587,22 @@ func (g supportGraph) roots(ctx context.Context, q querier, id string, depth int
 		}
 		refs = append(refs, r)
 	}
-	return g.fromRefs(ctx, q, id, kind, created, worktree, refs, depth)
+	return g.fromRefs(ctx, q, id, kind, refs, depth)
 }
 
 // Provenance keeps distinct source paths. Observation counts collapse
 // identical bytes across copies, aliases, AST, JSON and SIM references.
-func (g supportGraph) artifactRoot(worktree string, r refRow) string {
-	measured := strings.HasPrefix(r.Root, contract.MeasuredPrefix)
-	if g.observations == nil {
-		if measured {
-			return r.Root
-		}
-		return measuredRoot(r.Detail.Path, r.Detail.SHA256)
+func (g supportGraph) artifactRoot(r refRow) string {
+	if !g.observations {
+		return r.Root
 	}
-	if g.observations.unconfirmedLegacySupport(worktree, r) {
+	if !strings.HasPrefix(r.Root, contract.MeasuredPrefix) {
 		return ""
 	}
 	return contract.MeasuredPrefix + r.Detail.SHA256
 }
 
-func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind, created, worktree string, refs []refRow, depth int) ([]string, error) {
+func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, refs []refRow, depth int) ([]string, error) {
 	set := map[string]bool{}
 	if kind == "decision" {
 		// A recorded decision is its own observation of having been decided.
@@ -746,43 +624,10 @@ func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind, created
 		}
 		switch r.Kind {
 		case "file", "ast", "json_field", "attempt":
-			r.Root = g.artifactRoot(worktree, r)
+			r.Root = g.artifactRoot(r)
 		}
 		if r.Root != "" {
-			if r.Kind == "turn" && strings.HasPrefix(r.Root, "[") {
-				roots, err := contract.TurnRoots(r.Root)
-				if err != nil {
-					return nil, err
-				}
-				for _, root := range roots {
-					set[root] = true
-				}
-			} else if r.Kind == "turn" && strings.HasPrefix(r.Root, "turn:") {
-				var session, harness string
-				err := q.QueryRowContext(ctx, `SELECT t.session_id, s.harness FROM turns t JOIN sessions s ON s.id = t.session_id
-					WHERE t.id = ?`, r.Ref).Scan(&session, &harness)
-				if errors.Is(err, sql.ErrNoRows) {
-					continue
-				}
-				if err != nil {
-					return nil, err
-				}
-				if harness == "opencode" {
-					roots, stable, err := turnSupportRoots(ctx, q, session, r.Ref, created)
-					if err != nil {
-						return nil, err
-					}
-					if stable {
-						for _, root := range roots {
-							set[root] = true
-						}
-						continue
-					}
-				}
-				set[r.Root] = true
-			} else {
-				set[r.Root] = true
-			}
+			set[r.Root] = true
 		}
 	}
 	out := make([]string, 0, len(set))

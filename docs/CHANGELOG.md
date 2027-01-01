@@ -3,6 +3,16 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.33.2
+
+- Stored sessions from retired agent adapters stay readable, but no longer get
+  special treatment. Each cited event or turn counts as its own source, even if
+  two of them hold versions of one message.
+- File and AST references without a digest measured at capture never count as
+  observations. They no longer block a claim, and the reason code
+  `legacy_digest_unverified` is gone. This concerns claims from before 0.16.0.
+- The NixOS module no longer explains the removed `sessionSources` option.
+
 ## 0.33.0
 
 - The notice on memory results states what was checked and that a current source
