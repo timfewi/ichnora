@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sort"
@@ -260,10 +259,6 @@ func inScopeClaim(ctx context.Context, q querier, s Scope, id string) (owner str
 	return owner, true, nil
 }
 
-type storedEventFlags struct {
-	Derived bool `json:"derived,omitempty"`
-}
-
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
 
 // corroborates reports whether a stored event, or any event of a stored turn,
@@ -282,7 +277,7 @@ func corroborates(ctx context.Context, q querier, kind, id string) (ok bool, err
 // independence root and state.
 func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 	var project sql.NullString
-	var flags, invalid string
+	var invalid string
 	switch pr.kind {
 	case "attempt":
 		problem, attempt, _ := strings.Cut(pr.ref, "/")
@@ -298,34 +293,21 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		pr.detail = contract.Ref{Kind: "attempt", Ref: pr.ref, Path: path, SHA256: digest}
 		pr.root = measuredRoot(path, digest)
 		return nil
-	case "event":
-		if err := tx.QueryRowContext(ctx, `SELECT project_id, flags, invalid FROM events WHERE id = ?`, pr.ref).Scan(&project, &flags, &invalid); err != nil {
+	case "event", "turn":
+		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid FROM `+pr.kind+`s WHERE id = ?`, pr.ref).Scan(&project, &invalid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRef
 			}
 			return err
 		}
-		var f storedEventFlags
-		if err := json.Unmarshal([]byte(flags), &f); err != nil {
-			return contract.InvalidStoredData()
-		}
-		if f.Derived {
-			pr.state, pr.lost = "lost", "derived or injected context cannot corroborate"
-		}
-		pr.root = "event:" + pr.ref
-	case "turn":
-		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errRef
-			}
+		original, err := corroborates(ctx, tx, pr.kind, pr.ref)
+		if err != nil {
 			return err
 		}
-		if original, err := corroborates(ctx, tx, "turn", pr.ref); err != nil {
-			return err
-		} else if !original {
-			pr.state, pr.lost = "lost", "every event of the turn is derived, injected or invalidated"
+		if !original {
+			pr.state, pr.lost = "lost", "derived, injected or invalidated context cannot corroborate"
 		}
-		pr.root = "turn:" + pr.ref
+		pr.root = pr.kind + ":" + pr.ref
 	case "checkpoint":
 		if err := tx.QueryRowContext(ctx, `SELECT t.project_id FROM checkpoints k JOIN tasks t ON t.id = k.task_id WHERE k.id = ?`, pr.ref).Scan(&project); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
