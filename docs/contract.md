@@ -315,7 +315,7 @@ Tabula declarations. File, AST, JSON field and SIM references with identical
 measured bytes count as one observation, including copies and derived claims.
 The original reference paths remain available for provenance. A historical
 measurement may still count after a change. File, AST, JSON field and SIM
-references without a digest measured at capture never count as observations.
+references without a digest measured at capture are caller assertions.
 Neither count establishes the truth of a claim.
 
 ### Improvement attempts

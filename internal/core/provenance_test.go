@@ -85,11 +85,19 @@ func TestStoredSourcesSupportByTheirOwnIdentity(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_injected", "only injected", storedEventFlags{Derived: true}, ""); err != nil {
+			return err
+		}
+		if _, err := seedSupportEvent(ctx, tx, "ses_first", "trn_invalid", "only invalid", storedEventFlags{}, "synthetic correction"); err != nil {
+			return err
+		}
 		roots, refs, err = capturedSupportRoots(ctx, tx, []preparedRef{
 			{role: "support", kind: "event", ref: first, state: "ok"},
 			{role: "support", kind: "turn", ref: "trn_second", state: "ok"},
 			{role: "support", kind: "event", ref: derived, state: "ok"},
 			{role: "support", kind: "event", ref: invalid, state: "ok"},
+			{role: "support", kind: "turn", ref: "trn_injected", state: "ok"},
+			{role: "support", kind: "turn", ref: "trn_invalid", state: "ok"},
 		})
 		return err
 	})

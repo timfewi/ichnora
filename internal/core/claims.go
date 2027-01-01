@@ -302,11 +302,16 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		}
 		pr.root = "event:" + pr.ref
 	case "turn":
-		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid); err != nil {
+		var original bool
+		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid, EXISTS (SELECT 1 FROM events e WHERE e.turn_id = turns.id
+			AND e.invalid = '' AND NOT coalesce(json_extract(e.flags, '$.derived'), 0)) FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid, &original); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRef
 			}
 			return err
+		}
+		if !original {
+			pr.state, pr.lost = "lost", "every event of the turn is derived, injected or invalidated"
 		}
 		pr.root = "turn:" + pr.ref
 	case "checkpoint":
@@ -596,7 +601,7 @@ func (g supportGraph) artifactRoot(r refRow) string {
 	if !g.observations {
 		return r.Root
 	}
-	if !strings.HasPrefix(r.Root, contract.MeasuredPrefix) {
+	if !r.measured() {
 		return ""
 	}
 	return contract.MeasuredPrefix + r.Detail.SHA256
@@ -625,6 +630,8 @@ func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, 
 		switch r.Kind {
 		case "file", "ast", "json_field", "attempt":
 			r.Root = g.artifactRoot(r)
+		case "event", "turn":
+			r.Root = r.Kind + ":" + r.Ref
 		}
 		if r.Root != "" {
 			set[r.Root] = true

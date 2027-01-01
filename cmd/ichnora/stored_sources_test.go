@@ -156,4 +156,9 @@ func TestStoredSourcesStayReadable(t *testing.T) {
 			t.Fatalf("stored claim %s references = %v, want %v", claim, targets, wantRefs)
 		}
 	}
+	fresh := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Summary citing stored turns again",
+		DerivedFrom: []string{"clm_cache"}, Support: []contract.Ref{{Kind: "turn", Ref: "trn_original"}, {Kind: "turn", Ref: "trn_revision"}}})[0]
+	if got := readEvidence(t, e, fresh); got.Observations != 2 {
+		t.Fatalf("a source cited by old and new claims counts once: %+v", got)
+	}
 }

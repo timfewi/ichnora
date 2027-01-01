@@ -217,6 +217,11 @@ func TestUnmeasuredSupportIsNotAnObservation(t *testing.T) {
 			t.Errorf("%s: observations=%d, want %d, applicability=%s", id, got.Observations, want, got.Applicability)
 		}
 	}
+	for _, check := range readEvidence(t, e, asserted).Checks {
+		if check.Role == "support" && (check.Outcome != "not_checked" || check.ReasonCode != "caller_assertion") {
+			t.Errorf("asserted digest presented as a measurement: %+v", check)
+		}
+	}
 }
 
 func TestRevisionWorktreeAndMalformedMetadata(t *testing.T) {

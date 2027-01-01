@@ -81,7 +81,7 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 	for _, root := range roots {
 		prefix, _, _ := strings.Cut(root, ":")
 		switch prefix {
-		case "measured", "event", "turn", "message":
+		case "measured", "event", "turn":
 			res.Observations++
 		}
 	}
@@ -116,7 +116,11 @@ func (c *Core) Evidence(ctx context.Context, caller Caller, req contract.Evidenc
 			}
 			res.Gaps = append(res.Gaps, gap)
 		}
-		switch r.Kind {
+		kind := r.Kind
+		if r.asserted() {
+			kind = "assertion"
+		}
+		switch kind {
 		case "attempt":
 			chk.ReasonCode = "historical_attempt"
 			chk.Validation = "observed attempt; historical evidence"
