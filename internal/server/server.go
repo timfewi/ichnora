@@ -173,6 +173,20 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return result
 }
 
+// requested reports whether a comma-separated role list includes role. An
+// empty list asks for every role of the socket.
+func requested(list string, role contract.Role) bool {
+	if list == "" {
+		return true
+	}
+	for name := range strings.SplitSeq(list, ",") {
+		if contract.Role(strings.TrimSpace(name)) == role {
+			return true
+		}
+	}
+	return false
+}
+
 // callerFor derives roles and the verified working directory of the peer.
 func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bool) {
 	p, _ := r.Context().Value(peerKey{}).(peer)
@@ -180,18 +194,10 @@ func callerFor(r *http.Request, granted map[contract.Role]bool) (core.Caller, bo
 		return core.Caller{}, false
 	}
 	roles := map[contract.Role]bool{}
-	for r := range granted {
-		roles[r] = true
-	}
-	if req := r.Header.Get(RoleHeader); req != "" {
-		narrowed := map[contract.Role]bool{}
-		for _, name := range strings.Split(req, ",") {
-			role := contract.Role(strings.TrimSpace(name))
-			if granted[role] {
-				narrowed[role] = true
-			}
+	for role, ok := range granted {
+		if ok && requested(r.Header.Get(RoleHeader), role) {
+			roles[role] = true
 		}
-		roles = narrowed
 	}
 	cwd := p.cwd()
 	return core.Caller{Roles: roles, Cwd: cwd, OpenWrapper: p.openWrapper, Author: contract.Author(r.Header.Get(AuthorHeader))}, true

@@ -203,8 +203,15 @@ func TestRevocationRolesAndMCPParity(t *testing.T) {
 	if !viaMCP.OK || string(mcpJSON) != string(cliJSON) {
 		t.Fatalf("CLI and MCP disagree:\nmcp %s\ncli %s", mcpJSON, cliJSON)
 	}
-	if out := call("reader", "memory_capture", map[string]any{"claims": []map[string]any{{"kind": "note", "title": "x"}}}); out.OK || out.Error.Code != contract.CodeForbidden {
-		t.Fatalf("reader bridge captured: %+v", out)
+	for tool, args := range map[string]map[string]any{
+		"memory_capture": {"claims": []map[string]any{{"kind": "note", "title": "x"}}},
+		"memory_update":  {"id": shared, "status": "disputed", "reason": "x"},
+		"memory_task":    {"action": "create", "title": "x"},
+		"memory_sim":     {"action": "propose", "problem": "p", "attempt": "a"},
+	} {
+		if out := call("reader", tool, args); out.OK || out.Error.Code != contract.CodeForbidden {
+			t.Fatalf("%s on a reader bridge, which does not list this write: %+v", tool, out)
+		}
 	}
 
 	// Withdrawal stops project access; history remains for the owner.

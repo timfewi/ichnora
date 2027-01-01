@@ -185,7 +185,11 @@ func Server(version string, client server.Client) *mcp.Server {
 				result.SetError(contract.Errf(contract.CodeInvalid, "arguments must be a UTF-8 JSON object with unique fields"))
 				return result, nil
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if list, ok := res.(*mcp.ListToolsResult); ok && err == nil && !client.Requests(contract.RoleCapture) {
+				list.Tools = readerTools(list.Tools)
+			}
+			return res, err
 		}
 	})
 	call := func(ctx context.Context, r *mcp.CallToolRequest, op string, req any) (*mcp.CallToolResult, any, error) {
@@ -247,7 +251,7 @@ func Server(version string, client server.Client) *mcp.Server {
 		func(ctx context.Context, r *mcp.CallToolRequest, in contract.UpdateRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, r, "update", in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), resume (builds the selected task's working context), or with recovery_v1 recover (reviews the last accepted state of task_id or of this worktree's only unfinished task)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_task", InputSchema: taskSchema(), Description: "Task actions: list, create (returns revision 1), checkpoint and transition (both need the current expected_revision), " + taskReads},
 		func(ctx context.Context, r *mcp.CallToolRequest, in TaskInput) (*mcp.CallToolResult, any, error) {
 			switch in.Action {
 			case "resume":
@@ -257,7 +261,7 @@ func Server(version string, client server.Client) *mcp.Server {
 			}
 			return call(ctx, r, "task", in.TaskRequest)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "memory_sim", InputSchema: simSchema(), Description: "Read a problem's attempts with history. Before a trial, use propose with an attempt key, cause, change, prediction and context. After the trial, use observe with the same keys, the outcome and a project-relative evidence file."},
+	mcp.AddTool(s, &mcp.Tool{Name: "memory_sim", InputSchema: simSchema(), Description: simReads + " Before a trial, use propose with an attempt key, cause, change, prediction and context. After the trial, use observe with the same keys, the outcome and a project-relative evidence file."},
 		func(ctx context.Context, r *mcp.CallToolRequest, in contract.SimRequest) (*mcp.CallToolResult, any, error) {
 			return call(ctx, r, "sim", in)
 		})
