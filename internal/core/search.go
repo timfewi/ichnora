@@ -43,15 +43,10 @@ type refRow struct {
 	Detail                             contract.Ref
 }
 
-func (r refRow) measured() bool { return strings.HasPrefix(r.Root, contract.MeasuredPrefix) }
-
-// asserted reports support whose digest the service did not measure itself.
+// asserted reports file support with a digest that the service did not measure
+// itself. It always measures JSON fields and SIM results.
 func (r refRow) asserted() bool {
-	switch r.Kind {
-	case "file", "ast", "json_field":
-		return r.Role == "support" && !r.measured()
-	}
-	return false
+	return r.Role == "support" && (r.Kind == "file" || r.Kind == "ast") && !strings.HasPrefix(r.Root, contract.MeasuredPrefix)
 }
 
 // Keep the original SIM key for lookups, even when its displayed ID is hidden.

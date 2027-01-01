@@ -3,7 +3,7 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
-## 0.33.3
+## 0.33.4
 
 - Stored sessions from retired agent adapters stay readable, but no longer get
   special treatment. Each cited event or turn counts as its own source, even if

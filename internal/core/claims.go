@@ -266,6 +266,13 @@ type storedEventFlags struct {
 
 var errRef = contract.Errf(contract.CodeOutOfScope, "a referenced record does not exist in the caller's scope")
 
+// hasOriginalEvent reports whether a turn holds an event that can corroborate.
+func hasOriginalEvent(ctx context.Context, q querier, turn string) (ok bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE turn_id = ? AND invalid = ''
+		AND NOT coalesce(json_extract(flags, '$.derived'), 0))`, turn).Scan(&ok)
+	return ok, err
+}
+
 // bindRef checks a source reference inside the transaction and derives its
 // independence root and state.
 func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
@@ -302,15 +309,15 @@ func bindRef(ctx context.Context, tx *sql.Tx, s Scope, pr *preparedRef) error {
 		}
 		pr.root = "event:" + pr.ref
 	case "turn":
-		var original bool
-		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid, EXISTS (SELECT 1 FROM events e WHERE e.turn_id = turns.id
-			AND e.invalid = '' AND NOT coalesce(json_extract(e.flags, '$.derived'), 0)) FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid, &original); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT project_id, invalid FROM turns WHERE id = ?`, pr.ref).Scan(&project, &invalid); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return errRef
 			}
 			return err
 		}
-		if !original {
+		if original, err := hasOriginalEvent(ctx, tx, pr.ref); err != nil {
+			return err
+		} else if !original {
 			pr.state, pr.lost = "lost", "every event of the turn is derived, injected or invalidated"
 		}
 		pr.root = "turn:" + pr.ref
@@ -601,7 +608,7 @@ func (g supportGraph) artifactRoot(r refRow) string {
 	if !g.observations {
 		return r.Root
 	}
-	if !r.measured() {
+	if r.asserted() {
 		return ""
 	}
 	return contract.MeasuredPrefix + r.Detail.SHA256
@@ -630,8 +637,17 @@ func (g supportGraph) fromRefs(ctx context.Context, q querier, id, kind string, 
 		switch r.Kind {
 		case "file", "ast", "json_field", "attempt":
 			r.Root = g.artifactRoot(r)
-		case "event", "turn":
-			r.Root = r.Kind + ":" + r.Ref
+		case "event":
+			r.Root = "event:" + r.Ref
+		case "turn":
+			original, err := hasOriginalEvent(ctx, q, r.Ref)
+			if err != nil {
+				return nil, err
+			}
+			if !original {
+				continue
+			}
+			r.Root = "turn:" + r.Ref
 		}
 		if r.Root != "" {
 			set[r.Root] = true

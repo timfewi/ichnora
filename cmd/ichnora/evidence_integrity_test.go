@@ -210,8 +210,15 @@ func TestUnmeasuredSupportIsNotAnObservation(t *testing.T) {
 	claim.Title = "Asserted file"
 	asserted := e.captureIDs(e.alpha, claim)[0]
 	e.execStoredFixture("UPDATE refs SET root='file:'||ref||'@asserted' WHERE claim_id=? AND role='support'", asserted)
+	writeFile(t, filepath.Join(e.alpha, "check.json"), `{"collisions":0}`)
+	e.must(e.alpha, "", "sim", "propose", "cache", "digest-v1", "--cause", "short keys", "--change", "add the digest",
+		"--prediction", "no collisions", "--context", "synthetic suite")
+	e.must(e.alpha, "", "sim", "observe", "cache", "digest-v1", "--outcome", "0 collisions", "--evidence", "check.json")
+	recorded := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "observation", Title: "Recorded results", Depends: claim.Depends,
+		Support: []contract.Ref{{Kind: "attempt", Ref: "cache/digest-v1"}, {Kind: "json_field", Path: "check.json", Field: "collisions", Value: "0"}}})[0]
+	e.execStoredFixture("UPDATE refs SET root='file:check.json@'||json_extract(detail,'$.sha256') WHERE claim_id=? AND role='support'", recorded)
 	derived := e.captureIDs(e.alpha, contract.ClaimInput{Kind: "summary", Title: "Inherited file", DerivedFrom: []string{asserted}, Depends: claim.Depends})[0]
-	for id, want := range map[string]int{measured: 1, asserted: 0, derived: 0} {
+	for id, want := range map[string]int{measured: 1, asserted: 0, derived: 0, recorded: 1} {
 		got := readEvidence(t, e, id)
 		if got.Observations != want || got.Applicability != "current" {
 			t.Errorf("%s: observations=%d, want %d, applicability=%s", id, got.Observations, want, got.Applicability)
