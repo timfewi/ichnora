@@ -1,42 +1,78 @@
 # Working on Ichnora
 
-Read `.tabula/ENTRY.md` before editing if present. Follow the relevant
-[architecture](docs/architecture.md), [contract](docs/contract.md) or
-[operations](docs/operations.md) sections. Keep local reports out of the repo.
+Ichnora is one Go executable with a CLI, an MCP bridge and a local service
+that keeps project memory in SQLite.
+
+## Before you edit
+
+- Find the package that owns the behavior in the
+  [source map](docs/architecture.md#where-to-make-changes) and change it there.
+- Read the [contract](docs/contract.md) before changing an operation, field,
+  limit or error, and [operations](docs/operations.md) before changing
+  configuration, sockets, backups or the NixOS module.
+- Read [contributing](.github/CONTRIBUTING.md) before changing dependencies,
+  hashes, licenses, hooks or CI.
+- Preserve unrelated work in the checkout.
+
+## Commands
+
+Run these from the checkout root with `CGO_ENABLED=1`. Always pass the tag.
+
+| Task                     | Command                                                  |
+| ------------------------ | -------------------------------------------------------- |
+| Diagnose the toolchain   | `sh .githooks/checks/doctor.sh`                          |
+| Format Go                | `gofmt -w cmd internal`                                  |
+| Run matching tests       | `go test -tags libsqlite3 -run TestReleaseVersion ./...` |
+| Vet                      | `go vet -tags libsqlite3 ./...`                          |
+| Run all tests            | `go test -tags libsqlite3 -count=1 ./...`                |
+| Check Nix and formatting | `nix develop . -c just check-nix`                        |
+
+With Just, `just fmt` formats Go and `just check` runs the format check, vet
+and all tests. Nix is only needed for the last row.
 
 ## Boundaries
 
-- One Go executable uses CGo and `github.com/mattn/go-sqlite3` with system SQLite/FTS5.
-  No second driver, ORM, web framework, model client or Node.js dependency.
-- Only the service opens the database. CLI and MCP clients use Unix sockets
-  without fallbacks. Roles cannot isolate processes sharing a UID.
-- Stay independent of agents. Behavior follows the operation, role and
-  checkout, never the name of a client. Add no agent SDK, agent detection or
-  agent-specific configuration, and keep translations for one agent outside
-  this repository. The `prompt-hook` format of `recall` is the one exception.
-- Preserve checkout scope and evidence provenance. Workspace roots opt in
-  eligible checkouts. Prompt recall requires a registered hook. Claims and
-  tasks require explicit writes. Never collect or read native transcripts.
-- Use synthetic fixtures only. Keep real sessions, credentials, deployment
-  identities, measurements and runtime data out of Git and the Nix store.
-  Follow the [sharing policy](docs/operations.md#curated-cross-project-sharing-pilot) before any sharing work.
-- Skip recall for self-contained work. Check `memory_status({})` before lookup and
-  after reconnects or checkout changes. On scope mismatch use local sources.
-  With `working_set_v1`, checkpoint inputs early, recover lost inputs once,
-  refresh stale evidence and split work on `insufficient_budget`.
+- **Database:** Only the service opens it. The CLI and MCP bridge use Unix
+  sockets without a fallback.
+- **Dependencies:** Use CGo, `github.com/mattn/go-sqlite3` and system SQLite
+  with FTS5. Add no second driver, ORM, web framework, model client or Node.js.
+- **Agent independence:** Behavior follows the operation, role and checkout,
+  never the client's name. Add no agent SDK, detection or configuration, and
+  keep translations for one agent outside this repository. The `prompt-hook`
+  format of `recall` is the one exception.
+- **Scope and provenance:** Preserve both on every read and write. Checkouts
+  are eligible only below configured workspace roots. Prompt recall requires a
+  registered hook. Claims and tasks require explicit writes. Never collect or
+  read native transcripts.
+- **Roles:** They cannot isolate processes that share a UID. Never describe
+  them as a security boundary.
+- **Private data:** Use synthetic fixtures. Keep real sessions, credentials,
+  deployment identities, measurements, runtime data and local reports out of
+  Git and the Nix store. Follow the
+  [sharing policy](docs/operations.md#curated-cross-project-sharing-pilot)
+  before any sharing work.
+- **Setup:** Building, testing and committing must work with the tools in the
+  [README](README.md#development). Keep personal tools and their files out.
 
-## Changes
+## Finish a change
 
-- Preserve unrelated work. Obtain authorization for Git changes, publication,
-  installation, activation and private data access. Write in English.
-- Work on a feature branch and open a pull request targeting `main`.
-  Merge through the pull request. Never push directly to `main`.
-- Follow [contribution rules](.github/CONTRIBUTING.md) for licenses, dependency
-  hashes and checks. Raise both versions in each non-merge commit, minor for
-  new behavior and patch otherwise. Amend a missed bump.
-- Run `just fmt` and `just check` when authorized. Nix adds `just fmt-all`
-  and `just check-nix`. Run `just verify` only with authorization. Live tool
-  checks alone cannot establish full harness coverage.
-- With Tabula installed and a local guide present, run `tabula check .` after card or source edits.
-  Review affected sections before `tabula update .`, then check again.
-  Review all cards before a first baseline. Keep `.tabula/` local.
+1. Cover changed behavior with a test and update the affected documentation.
+   Write in English.
+2. Format, vet and run all tests. Report what ran, what failed and what you
+   skipped. Checks with live tools do not prove that every harness works.
+3. Ask before you commit, push, publish, install, activate, read private data
+   or run `just verify`.
+4. Work on a feature branch and open a pull request to `main`. Never push to
+   `main` directly.
+5. Raise the version in every non-merge commit. The pre-commit hook raises the
+   patch level in `flake.nix` and `internal/contract/contract.go`. Set
+   `ICHNORA_BUMP=minor` for new behavior. Amend a commit that missed it.
+
+## Project memory
+
+Skip this section without `memory_*` tools or for self-contained work.
+
+- Call `memory_status({})` before the first lookup and after a reconnect or
+  checkout change. If the scope does not match, use local sources only.
+- With `working_set_v1`, checkpoint inputs early and recover lost ones once.
+  Refresh stale evidence and split the step on `insufficient_budget`.

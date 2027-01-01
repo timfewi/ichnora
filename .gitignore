@@ -1,14 +1,4 @@
-/.envrc
 /ichnora
-.direnv/
-.devenv/
-.devenv.flake.nix
-/devenv.nix
-/devenv.yaml
-/devenv.lock
-devenv.local.nix
-devenv.local.yaml
-/.tabula/
 result
 result-*
 __pycache__/

@@ -6,11 +6,15 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/internal/contract"
 cp -R .githooks "$tmp/"
 mkdir "$tmp/bin"
-cat >"$tmp/bin/checkflow" <<'EOF'
+cat >"$tmp/bin/go" <<'EOF'
 #!/bin/sh
-test "$*" = fast && test "${FAIL_CHECK:-0}" = 0
+test -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" && test "$1" != "${FAIL_CHECK:-}"
 EOF
-chmod +x "$tmp/bin/checkflow"
+cat >"$tmp/bin/gofmt" <<'EOF'
+#!/bin/sh
+printf '%s' "${UNFORMATTED:-}"
+EOF
+chmod +x "$tmp/bin/go" "$tmp/bin/gofmt"
 export PATH="$tmp/bin:$PATH"
 mkdir "$tmp/scripts"
 cp scripts/bump-version.py scripts/check-version.sh "$tmp/scripts/"
@@ -35,7 +39,9 @@ git -c core.hooksPath=/dev/null commit -qm Initial
 base=$(git rev-parse HEAD)
 echo first >change
 git add change
-if FAIL_CHECK=1 git commit -qm Rejected; then exit 1; fi
+if FAIL_CHECK=vet git commit -qm Rejected; then exit 1; fi
+if FAIL_CHECK=test git commit -qm Rejected; then exit 1; fi
+if UNFORMATTED=cmd/main.go git commit -qm Rejected; then exit 1; fi
 test "$(git rev-parse HEAD)" = "$base"
 git diff --exit-code HEAD -- flake.nix internal/contract/contract.go
 git commit -qm Patch
