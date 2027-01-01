@@ -64,15 +64,17 @@ fmt-check:
 
 # ── Nix ───────────────────────────────────────────────────────────────────────
 
-# Run the fast CI checks with checkflow (supports --json).
+# Check all formatting, vet, test, lint Nix files and evaluate the flake.
 [group('Nix')]
-check-nix *args:
-    @checkflow fast "$@"
+check-nix: fmt-check-all check
+    @statix check .
+    @deadnix --fail .
+    @nix flake check --offline --all-systems --no-build --no-write-lock-file .
 
 # Run the full Nix build and test gate.
 [group('Nix')]
-verify *args:
-    @checkflow full "$@"
+verify:
+    @nix flake check --all-systems --no-write-lock-file .
 
 # Format all supported files with the pinned tools.
 [group('Nix')]

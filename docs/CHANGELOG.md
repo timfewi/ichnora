@@ -3,6 +3,13 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.35.3
+
+- Git hooks need only Bash, Python 3 and the Go build tools. They run `gofmt`,
+  `go vet` and the tests without Checkflow or Nix. `just check-nix` runs each
+  check directly and no longer accepts `--json`.
+- The flake has no `checkflow` input. Remove any override for it.
+
 ## 0.35.0
 
 - [Compare a handoff](continuity.md#review-work-from-a-sibling-checkout)

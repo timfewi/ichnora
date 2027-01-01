@@ -121,9 +121,17 @@ go vet -tags libsqlite3 ./...
 go test -tags libsqlite3 -count=1 ./...
 ```
 
-Or use `just check` for formatting checks, vet and tests. See
-[Contributing](.github/CONTRIBUTING.md) for version hooks, optional Nix
-checks and release preparation.
+Or use `just check` for formatting checks, vet and tests.
+
+To commit, enable the Git hooks once per clone. They need Bash and Python 3,
+run the same checks and raise the version.
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Just and Nix are optional. See [Contributing](.github/CONTRIBUTING.md) for
+the version rules, the Nix checks and release preparation.
 
 ## License
 

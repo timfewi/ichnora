@@ -122,6 +122,7 @@ of existing observations and leases. They cannot declare paths or run commands.
 
 ## Checkflow
 
+[Checkflow](https://github.com/timfewi/checkflow) is an optional check runner.
 At the checkout root, `run NAME -- checkflow fast` and `full` also
 inspect the matching profile of a v2 or v3 manifest (up to 1 MiB).
 The service reads `.githooks/checks/config.json`. Files

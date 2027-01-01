@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if ! command -v checkflow >/dev/null 2>&1; then
-  printf '%s\n' 'checkflow is missing from PATH. Enter nix develop . before committing.' >&2
-  exit 127
+# Tests create their own repositories. Hide this commit's index, author and checkout.
+if [[ $PWD == *:* ]]; then
+  printf 'pre-commit: move the checkout to a path without a colon.\n' >&2
+  exit 1
 fi
-checkflow fast
+(
+  unset "${!GIT_@}"
+  export GIT_CEILING_DIRECTORIES=$PWD CGO_ENABLED=1
+  unformatted=$(gofmt -l cmd internal)
+  if [[ -n $unformatted ]]; then
+    printf 'pre-commit: format these files with gofmt -w:\n%s\n' "$unformatted" >&2
+    exit 1
+  fi
+  go vet -tags libsqlite3 ./...
+  go test -tags libsqlite3 -count=1 -timeout 240s ./...
+)
 
 # A merge keeps the version selected by its parents.
 if git rev-parse --verify -q MERGE_HEAD >/dev/null || ! git rev-parse --verify -q HEAD >/dev/null; then

@@ -34,17 +34,18 @@ Enter the pinned shell with `nix develop .`.
 Run `just fmt-all` to format all supported files or `just fmt-check-all`
 to check them without writing. Run `just check-nix` for the fast CI checks
 including repository formatting, Go vet and tests, statix, deadnix and
-offline flake evaluation. Pass `--json` to `just check-nix` for structured
-checkflow output. Use `just verify` for the full Nix build and test gate.
+offline flake evaluation. Use `just verify` for the full Nix build and
+test gate.
 
 ## Git hooks and automatic version bumps
 
 Enable the hooks once per clone with `git config core.hooksPath .githooks`.
-Commit inside `nix develop .` so the pre-commit hook can run `checkflow fast`
-on the working tree using [`.githooks/checks/config.json`](../.githooks/checks/config.json).
+The pre-commit hook checks Go formatting and runs `go vet` and the tests on
+the working tree. It needs Bash, Python 3 and the tools from the
+[development setup](../README.md#development), but neither Just nor Nix.
 If a check fails, the commit stops before the version changes.
 
-The Python 3 pre-commit hook raises both the package and CLI patch version
+The hook then raises both the package and CLI patch version
 for a normal staged commit. For new behavior, run
 `ICHNORA_BUMP=minor git commit`. A minor bump resets the patch to zero.
 Merge commits keep their version. Stage files with `git add` before committing
@@ -72,22 +73,9 @@ development package. It runs the toolchain check, builds the executable,
 runs the decision demo and checks for a stale decision, then runs vet and
 the Go suite without Nix. CI does not cover the macOS prototype.
 
-The `verify` job checks `go.mod` and `flake.lock` with the pinned supply
-chain scanner. It downloads the Go advisory database as needed and matches
-packages locally. CI prints an advisory count and keeps full scanner
-diagnostics out of the log. Scan errors and blocking findings fail the job.
-To reproduce the check from the repository root, run
-
-```sh
-scanner=$(nix build --no-link --print-out-paths --no-update-lock-file --inputs-from . checkflow#supply-chain)
-"$scanner/bin/check-supply-chain" go.mod flake.lock
-```
-
-The job also runs `zizmor`, `govulncheck` and `just check-nix`. Successful
-`verify` runs on pushes to `main` cache the compiled `checkflow` core and its
-runtime dependencies in GitHub Actions. The key includes the Nix store path,
-so changing a build input invalidates the cache. On a miss, Nix rebuilds the
-tool. A cache hit never skips a check.
+The `verify` job uses the pinned Nix shell. It audits the workflows with
+`zizmor`, checks Go code and modules with `govulncheck` and runs
+`just check-nix`.
 
 The Ichnora packages and the NixOS VM test run in the weekly workflow, not on
 pull requests or pushes to `main`. After changing
@@ -99,6 +87,9 @@ start the [weekly checks](#weekly-checks) on your branch.
 nix build --no-link --no-update-lock-file .#checks.x86_64-linux.{package,portable,module-eval,module-vm}
 gh workflow run weekly.yml --ref BRANCH
 ```
+
+List files of personal tools, such as a local shell or editor setup, in
+`.git/info/exclude`. The shared `.gitignore` covers only project outputs.
 
 Keep pull requests focused. Describe the user-visible change, report which
 checks you ran, and update the affected documentation when behavior changes.
