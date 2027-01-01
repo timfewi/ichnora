@@ -23,6 +23,8 @@ func TestRepeatedReferenceValidation(t *testing.T) {
 		}
 	}
 	exec("CREATE TABLE refs (claim_id, role, kind, ref, detail, root, state, lost_reason)")
+	exec("CREATE TABLE events (id, turn_id, flags, invalid)")
+	exec("CREATE TABLE turns (id, invalid)")
 	digest := strings.Repeat("a", 64)
 	detail := `{"kind":"file","path":"parser.go","sha256":"` + digest + `"}`
 	root := contract.MeasuredPrefix + "parser.go@" + digest
