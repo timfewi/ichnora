@@ -21,7 +21,7 @@ Run these from the checkout root with `CGO_ENABLED=1`. Always pass the tag.
 | Task                     | Command                                                  |
 | ------------------------ | -------------------------------------------------------- |
 | Diagnose the toolchain   | `sh .githooks/checks/doctor.sh`                          |
-| Format Go                | `gofmt -w cmd internal`                                  |
+| Format Go                | `gofmt -w cmd internal tests`                            |
 | Run matching tests       | `go test -tags libsqlite3 -run TestReleaseVersion ./...` |
 | Vet                      | `go vet -tags libsqlite3 ./...`                          |
 | Run all tests            | `go test -tags libsqlite3 -count=1 ./...`                |

@@ -111,6 +111,28 @@ covers the equivalent MCP calls.
 - [CLI and MCP contract](docs/contract.md) and [tracked checks](docs/executions.md)
 - [Changelog](docs/CHANGELOG.md) and [private security reports](.github/SECURITY.md)
 
+## Finding your way around the code
+
+Start with [main.go](cmd/ichnora/main.go). It passes the arguments to
+[cli.Run](internal/cli/cli.go), where you can look up a command by name.
+
+```text
+cmd/ichnora/       Executable entry point and release checks
+internal/
+  cli/             Terminal commands and flags
+  mcpbridge/       MCP tools for agents
+  service/         Service startup, shutdown and offline restore
+  server/          Socket clients and request handling
+  core/            Search, saved decisions, tasks and project rules
+  store/           SQLite storage and migrations
+tests/integration/ Tests that exercise multiple packages together
+```
+
+For example, `ichnora search --limit 5 SQLite` reads `--limit` in
+[cli/memory.go](internal/cli/memory.go). The service checks its range in
+[core/search.go](internal/core/search.go). The [source map](docs/architecture.md#where-to-make-changes)
+links commands to their implementations and tests.
+
 ## Development
 
 From a Linux checkout with the build prerequisites and Git, run

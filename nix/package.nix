@@ -18,6 +18,10 @@ buildGoModule {
   # vendor`); recompute after dependency changes.
   vendorHash = "sha256-5WLv+uAGt4PEYBSLMomZXXgfukG4AB1dXBUnN4HB0cU=";
   subPackages = [ "cmd/ichnora" ];
+  # Build the executable and run tests in every Go package, including tests/integration.
+  preCheck = ''
+    subPackages="..."
+  '';
   tags = [
     "libsqlite3"
   ]

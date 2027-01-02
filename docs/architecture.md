@@ -32,15 +32,48 @@ Terminal ── CLI ────────────────┘         
 
 ## Where to make changes
 
-| Area                                | Start here                                                                          |
-| ----------------------------------- | ----------------------------------------------------------------------------------- |
-| Commands and service startup        | [cmd/ichnora](../cmd/ichnora/)                                                      |
-| MCP tools and wire format           | [MCP bridge](../internal/mcpbridge/), [contract](contract.md)                       |
-| Requests, permissions and transport | [server](../internal/server/), [path policy](../internal/policy/)                   |
-| Search, tasks and evidence          | [core](../internal/core/), [optional adapters](../internal/evidence/)               |
-| Database and migrations             | [store](../internal/store/), [SQL migrations](../internal/store/migrations/)        |
-| Development tools and CI            | [Justfile](../Justfile), [scripts](../scripts/), [workflows](../.github/workflows/) |
-| Packages and NixOS integration      | [flake](../flake.nix), [Nix definitions](../nix/)                                   |
+[main.go](../cmd/ichnora/main.go) starts the program. Follow a command from
+[cli.Run](../internal/cli/cli.go) to the file in the second column. For a
+request to the service, follow the operation name through
+[server.go](../internal/server/server.go) to the implementation in the third
+column. MCP tools reach the same operations through the
+[MCP bridge](../internal/mcpbridge/).
+
+| Command                        | CLI arguments                          | Implementation                                                                                                                 | Example test                                                  |
+| ------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `search`, `read`               | [memory.go](../internal/cli/memory.go) | [search.go](../internal/core/search.go), [ranking](../internal/core/search_rank.go)                                            | [Search](../tests/integration/search_regression_test.go)      |
+| `capture`, `update`            | [memory.go](../internal/cli/memory.go) | [claims.go](../internal/core/claims.go)                                                                                        | [Writes](../tests/integration/writes_test.go)                 |
+| `context`, `evidence`          | [memory.go](../internal/cli/memory.go) | [context.go](../internal/core/context.go), [evidence.go](../internal/core/evidence.go)                                         | [Context](../tests/integration/context_test.go)               |
+| `task`, `resume`, `recover`    | [tasks.go](../internal/cli/tasks.go)   | [tasks.go](../internal/core/tasks.go), [recover.go](../internal/core/recover.go)                                               | [Recovery](../tests/integration/recover_test.go)              |
+| `run`, `jobs`, `wait`          | [jobs.go](../internal/cli/jobs.go)     | [local process](../internal/cli/run.go), [executions.go](../internal/core/executions.go), [jobs.go](../internal/core/jobs.go)  | [Executions](../tests/integration/execution_test.go)          |
+| `enroll`, `share`, `retention` | [admin.go](../internal/cli/admin.go)   | [enrollment](../internal/core/enrollment.go), [sharing](../internal/core/share.go), [retention](../internal/core/retention.go) | [Project scope](../tests/integration/automatic_scope_test.go) |
+| `serve`, `restore`             | [cli.go](../internal/cli/cli.go)       | [serve.go](../internal/service/serve.go), [restore.go](../internal/service/restore.go)                                         | [Restore](../tests/integration/restore_regression_test.go)    |
+
+### Shared code
+
+- **Arguments and output:** [command.go](../internal/cli/command.go) handles
+  common flags, input limits and service calls. [usage.go](../internal/cli/usage.go)
+  provides the help text.
+- **Request and response formats:** [contract](../internal/contract/) defines
+  the Go types. The [protocol reference](contract.md) describes the fields.
+- **Configuration and file access:** [config](../internal/config/) loads
+  settings, [policy](../internal/policy/) checks paths and
+  [evidence](../internal/evidence/) contains optional adapters.
+- **Database:** [store](../internal/store/) manages SQLite and the
+  [SQL migrations](../internal/store/migrations/).
+
+### Tests and development tools
+
+Keep tests of one package beside its code in `*_test.go` files. For a workflow
+that needs the CLI, MCP or a running service together, use
+[tests/integration](../tests/integration/). Its [test environment](../tests/integration/harness_test.go)
+starts a service with temporary sockets and synthetic projects. Shared sample
+files live in [testdata](../tests/integration/testdata/).
+
+[Justfile](../Justfile) lists development commands. [scripts](../scripts/) and
+[workflows](../.github/workflows/) handle checks and releases. [flake.nix](../flake.nix)
+and [nix](../nix/) define packages and NixOS integration. [skills](../skills/)
+contains instructions for agents that use Ichnora.
 
 Run `just demo` to follow the example. The [operations guide](operations.md) covers the
 read-only macOS prototype, socket access and the limits of same-user roles.

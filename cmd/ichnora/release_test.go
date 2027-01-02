@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/timfewi/ichnora/internal/cli"
 	"github.com/timfewi/ichnora/internal/contract"
 )
 
@@ -19,7 +20,7 @@ func TestReleaseVersion(t *testing.T) {
 		t.Fatalf("release %q differs from flake.nix", contract.ReleaseVersion)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"version"}, nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
+	if code := cli.Run([]string{"version"}, nil, &stdout, &stderr); code != 0 || stderr.Len() != 0 ||
 		stdout.String() != contract.ReleaseVersion+" "+contract.Version+"\n" {
 		t.Fatalf("version: exit %d, stdout %q, stderr %q", code, &stdout, &stderr)
 	}
