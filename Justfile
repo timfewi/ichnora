@@ -55,12 +55,12 @@ lint: fmt-check
 # Format Go source files.
 [group('Formatting')]
 fmt:
-    @gofmt -w cmd internal
+    @gofmt -w cmd internal tests
 
 # List unformatted Go files and fail if any need changes.
 [group('Formatting')]
 fmt-check:
-    @files="$(gofmt -l cmd internal)"; if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi
+    @files="$(gofmt -l cmd internal tests)"; if [ -n "$files" ]; then printf '%s\n' "$files" >&2; exit 1; fi
 
 # ── Nix ───────────────────────────────────────────────────────────────────────
 

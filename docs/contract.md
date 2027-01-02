@@ -800,7 +800,7 @@ run started after the accepted checkpoint, so later work may be missing from it.
 A lost wrapper yields `run_outcome_unknown`. The command may have finished or
 may still be running. A missing process never counts as completion.
 
-This [synthetic response](../cmd/ichnora/testdata/recovery.json) is compared
+This [synthetic response](../tests/integration/testdata/recovery.json) is compared
 with the CLI and MCP output in the test suite. Its wrapper was killed after the
 checkpoint. `budget` and `omitted_budget` report the byte limit and omissions.
 Generated IDs, names and times are replaced.

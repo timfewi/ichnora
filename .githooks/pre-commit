@@ -9,7 +9,7 @@ fi
 (
   unset "${!GIT_@}"
   export GIT_CEILING_DIRECTORIES=$PWD CGO_ENABLED=1
-  unformatted=$(gofmt -l cmd internal)
+  unformatted=$(gofmt -l cmd internal tests)
   if [[ -n $unformatted ]]; then
     printf 'pre-commit: format these files with gofmt -w:\n%s\n' "$unformatted" >&2
     exit 1

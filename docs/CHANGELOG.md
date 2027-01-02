@@ -3,6 +3,12 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.37.1
+
+- Find command handlers in `internal/cli`, service startup and restore in
+  `internal/service`, and cross-package tests in `tests/integration`. The
+  [source map](architecture.md#where-to-make-changes) links commands to tests.
+
 ## 0.37.0
 
 - Compare two improvement attempts in order with `sim compare` or

@@ -4,13 +4,18 @@ import re
 import statistics
 import subprocess
 import sys
+from pathlib import Path
 
 
 def measure(directory):
+    # The baseline may predate the move out of cmd/ichnora.
+    package = "./tests/integration"
+    if not (Path(directory) / package / "performance_benchmark_test.go").is_file():
+        package = "./cmd/ichnora"
     output = subprocess.check_output(
         [
             "go", "test", "-tags=libsqlite3", "-run=^$",
-            "-bench=^BenchmarkSynthetic(Search|Resume)$", "-count=5", "./cmd/ichnora",
+            "-bench=^BenchmarkSynthetic(Search|Resume)$", "-count=5", package,
         ],
         cwd=directory,
         text=True,

@@ -287,7 +287,7 @@ export CGO_CFLAGS="-I$sqlite_prefix/include"
 export CGO_LDFLAGS="-L$sqlite_prefix/lib -Wl,-rpath,$sqlite_prefix/lib"
 go build -tags libsqlite3 -o ./ichnora ./cmd/ichnora
 ./ichnora version
-go test -tags libsqlite3 ./cmd/ichnora -run '^TestReadOnlyPrototype$' -count=1
+go test -tags libsqlite3 ./tests/integration -run '^TestReadOnlyPrototype$' -count=1
 ```
 
 Keep the linked SQLite library available. Set `read_only_worktree` to
