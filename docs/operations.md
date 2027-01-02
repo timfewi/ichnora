@@ -363,6 +363,18 @@ A changed dependency removes the claim from working context. The historical
 attempt remains available. A digest establishes which bytes were recorded.
 Review the result before drawing conclusions about the proposed cause.
 
+After recording a second attempt named `digest-v2` with a separate result
+file, compare the trials on a service advertising `sim_compare_v1`.
+
+```sh
+ichnora sim compare parser-cache ttl-v1 digest-v2
+```
+
+Check each prediction against its outcome. Inspect `evidence_status` on
+both sides and compare the test conditions before reusing a result.
+[Comparison fields](contract.md#improvement-attempts) describe what the
+service can verify without running the experiment again.
+
 ## Retention
 
 Preview on the admin socket. Review the counts and selected IDs before

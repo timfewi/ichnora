@@ -3,6 +3,13 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.37.0
+
+- Compare two improvement attempts in order with `sim compare` or
+  `memory_sim`. Each side reports whether its result file still matches.
+- Inspect search terms offline with `ichnora tokenize`. Add `--objective`
+  to see which terms a longer goal selects.
+
 ## 0.36.0
 
 - Context favors precise identifiers over incidental words and filters

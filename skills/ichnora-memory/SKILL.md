@@ -226,6 +226,11 @@ input paths that still match the trial. This creates a searchable observation
 that goes stale if an input or the evidence changes. Keep exploratory runs
 in history by omitting the field. Review the evidence before generalizing.
 
+With `sim_compare_v1`, use `memory_sim` action `compare` with `problem` and
+two distinct attempt keys in `left` and `right`. Check both predictions,
+outcomes and contexts. A matching `evidence_status` verifies only the
+recorded result file in this worktree.
+
 When capturing a reusable rule, cite completed trials
 using `{"kind":"attempt","ref":"problem/attempt"}` in `support`. Keep the
 rule’s scope, counterexamples and current dependencies with it.

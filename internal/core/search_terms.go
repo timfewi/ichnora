@@ -246,6 +246,28 @@ func parseTerms(query string) searchTerms {
 	return t
 }
 
+// QueryToken describes a distinct lexical term before project lookup.
+type QueryToken struct {
+	Word       string `json:"word"`
+	Key        string `json:"key"`
+	Identifier bool   `json:"identifier,omitempty"`
+}
+
+// Tokenize uses the retrieval parser offline. Without a project grant all
+// embedded claim IDs are hidden, including during objective selection.
+func Tokenize(text string, objective bool) []QueryToken {
+	text = hideSpans(text, claimSpans(text))
+	if objective {
+		text, _ = objectiveQuery(text)
+	}
+	terms := parseTerms(text)
+	out := make([]QueryToken, len(terms.list))
+	for i, t := range terms.list {
+		out[i] = QueryToken{Word: t.word, Key: t.key(), Identifier: identifier(t.word)}
+	}
+	return out
+}
+
 // match quotes every form so user input cannot inject FTS5 syntax. It admits
 // every claim that hits can count and unrelated longer words, which hits rejects.
 func (t searchTerms) match() string {

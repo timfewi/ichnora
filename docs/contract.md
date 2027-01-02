@@ -45,7 +45,8 @@ retry with the same request ID where supported.
 See the [request types](../internal/contract/types.go), [page types](../internal/contract/pages.go)
 and [change feed](../internal/contract/changes.go) for field definitions.
 Readers can use `status`, `context`, `search`, `read`, `evidence`, `timeline`,
-`changes`, `resume`, `recover`, `handoff_compare`, `jobs`, `task list` and `sim history`. Capture authority adds
+`changes`, `resume`, `recover`, `handoff_compare`, `jobs`, `task list`, `sim history` and
+`sim compare`. Capture authority adds
 `capture`, `update`, `track`, task edits and SIM writes. The [read-only prototype](operations.md#macos-read-only-prototype)
 allows only status, context, search, read, evidence, resume and recover on its agent socket.
 
@@ -114,6 +115,14 @@ the response includes `remaining_grant_id`. Revoke that ID separately to end
 the remaining grant.
 
 ## Retrieval
+
+Use `ichnora tokenize QUERY` offline to inspect up to 32 distinct search
+terms from 512 bytes of UTF-8. Add `--objective` to apply the goal selector
+first (up to 2,048 input bytes). Each item gives the spelling (`word`),
+lookup `key` and an `identifier` flag when true. The CLI hides embedded
+claim IDs and returns the complete array or a budget error. It uses no
+project data. These terms describe lexical retrieval and cannot measure
+a model's token usage.
 
 - `context` previews up to three claims for a focused query (512 bytes) or
   one explicit `task_id` in the calling worktree. An absent context means
@@ -344,6 +353,21 @@ Propose with `cause`, `change`, `prediction` and `context`, then observe with
 Conflicting retries fail. History takes a problem, `limit` (default 10,
 maximum 50) and `offset` from `next_offset`. Increase the budget if one
 attempt cannot fit.
+
+With `sim_compare_v1`, readers can call `memory_sim` with
+`{"action":"compare","problem":"parser-cache","left":"ttl-v1","right":"digest-v2"}`.
+Use distinct keys from the same problem. The result contains both attempts
+in the requested order or fails as a unit. Missing attempts return
+`not_found`. Paging and write fields are invalid. The optional
+`same_change` and `same_context` flags compare the recorded strings exactly.
+A comparison involving hidden text omits the corresponding flag.
+
+Each side adds `evidence_status`. An unobserved trial is `pending`.
+For a readable local result, `match` and `changed` compare the current
+file digest with the recorded one. Evidence recorded in another worktree
+is `other_worktree` and is never read here. Hidden paths and missing or
+unreadable results are `unavailable`. This check covers the result file
+alone. It does not revalidate learning inputs or grade the trial.
 
 With `sim_learning_v1`, `observe` accepts an optional `learn_from` array
 of one to eight distinct project-relative input files. This explicitly
