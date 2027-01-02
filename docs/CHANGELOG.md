@@ -3,6 +3,12 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.37.2
+
+- Follow a decision from task resume to a changed file in the
+  [shell demo](../README.md#try-it-on-linux). The example checks both
+  states and prints the current port.
+
 ## 0.37.1
 
 - Find command handlers in `internal/cli`, service startup and restore in
@@ -36,7 +42,7 @@ for published downloads.
 
 ## 0.35.0
 
-- [Compare a handoff](continuity.md#review-work-from-a-sibling-checkout)
+- [Compare a handoff](agent-workflow.md#hand-off-a-task)
   with `ichnora handoff compare FILE --role ROLE`. A second worktree of
   the same project can now check the source task revision and see whether
   the checkpoint evidence still applies after integration.
@@ -99,7 +105,7 @@ The memory skill explains how to handle moved and recreated checkouts.
 
 ## 0.24.0
 
-Restarted workers can reconnect with [private handoffs](continuity.md).
+Restarted workers can reconnect with [private handoffs](agent-workflow.md#hand-off-a-task).
 
 ## 0.23.0
 

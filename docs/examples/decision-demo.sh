@@ -74,20 +74,25 @@ EOF
 claim=$("$ichnora" capture <decision.json | jq -er '.result.ids[0]')
 jq -n --arg claim "$claim" '{next_action: "Update the deployment docs", decisions: [$claim]}' |
   "$ichnora" task checkpoint "$task" --expected-revision 1 --checkpoint-stdin |
-  jq -er '.result | "checkpoint accepted: \(.accepted)\nstored on disk: \(.durable)"'
+  jq -er '.result | select(.accepted and .durable) | "Checkpoint saved"'
 
-printf '\n02  Resume and verify\n'
-"$ichnora" resume "$task" |
-  jq -er --arg claim "$claim" '.result |
-    "next: \(.next_action)",
-    (.lines[] | select(.ref == $claim) | "decision: \(.text)  [\(.state)]")'
+export claim
+brief='.result | .next_action as $next | .lines[] |
+  select(.ref == env.claim and .state == "current") |
+  "Next: \($next)", "\(.text)  [\(.state)]"'
+why='.result.items[] | select(.id == env.claim and .applicability == "stale") |
+  .reasons[] as $reason | select($reason == "file changed: deploy.toml") |
+  "\(.title)  [\(.applicability)]", $reason'
+
+printf '\n02  Resume the task\n'
+"$ichnora" resume "$task" | jq -er "$brief"
 "$ichnora" evidence "$claim" |
-  jq -er '.result.checks[] | select(.role == "support") | "evidence: \(.ref)  [\(.validation)]"'
-cat deploy.toml
+  jq -er '.result.checks[] | select(.role == "support" and .validation == "unchanged") |
+    "\(.ref)  [\(.validation)]"'
 
-printf '\n03  Spot stale memory\n'
+printf '\n03  Change the port and review the decision\n'
 printf 'port = 9090\n' >deploy.toml
-"$ichnora" search --view review |
-  jq -er --arg claim "$claim" '.result.items[] | select(.id == $claim) |
-    "\(.title)  [\(.applicability)]",
-    (.reasons[] | select(startswith("file changed:")))'
+"$ichnora" search --view review | jq -er "$why"
+
+printf '\n04  Check the file before updating the docs\n'
+cat deploy.toml

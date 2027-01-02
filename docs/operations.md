@@ -1,12 +1,39 @@
-# Operations
+# Installation and operations
 
-[Build the binary](../README.md#build-and-install) and choose one service per
-state directory. Run clients and service as the same non-root user. Substitute
-your own absolute paths for the examples below.
+[Install](#install-on-linux) · [Configure](#standalone-service) · [Connect](#register-clients) · [Scope](#socket-discovery-and-project-scope) · [Move](#move-a-checkout) · [Recover](#recover-interrupted-work) · [Back up](#backup-and-restore)
+
+## Install on Linux
+
+Choose one build. Put `ichnora` on your `PATH` or use its absolute path.
+Run one service per state directory as the same non-root user as the clients.
+For macOS, see the [read-only prototype](#macos-read-only-prototype).
+
+- **Source.** Follow the [build steps](../README.md#development).
+  Keep system SQLite with FTS5, JSON functions and STRICT tables installed.
+- **Nix.** Run `nix build .` in a checkout or `nix build 'github:timfewi/ichnora'`
+  on `x86_64-linux` or `aarch64-linux`. Check `./result/bin/ichnora version`.
+  For a managed service, use the [NixOS module](#optional-nixos-module).
+- **Portable.** Run `nix build .#portable` on the target architecture or
+  verify a [release archive](https://github.com/timfewi/ichnora/releases)
+  as shown below. Keep `bin/ichnora` and `share/doc/ichnora` together.
+  The executable bundles musl and SQLite and needs a mounted `/proc`.
+  Replace it to pick up library fixes.
+
+For a release, put the archive and `SHA256SUMS` from the same release in
+an empty directory. Substitute the version and architecture (`amd64` for
+`x86_64`, `arm64` for `aarch64`). Check for `OK` on the selected archive.
+
+```sh
+name=ichnora-vX.Y.Z-linux-amd64
+sha256sum --check --ignore-missing SHA256SUMS &&
+  tar -xzf "$name.tar.gz" &&
+  "./$name/bin/ichnora" version
+```
 
 ## Standalone service
 
-Create `/home/alice/.config/ichnora/config.json` with:
+Create `/home/alice/.config/ichnora/config.json`. Replace the paths below
+with your own absolute paths. Only include workspace roots you want to use.
 
 ```json
 {
@@ -18,21 +45,30 @@ Create `/home/alice/.config/ichnora/config.json` with:
 }
 ```
 
-Create the configuration's parent directory first. Projects can be created
-after startup. Configured workspace roots
-that do not exist at startup are omitted; restart after creating them or
-changing configuration. Paths in JSON must be absolute (`~` is not expanded).
-The state directory must be outside all workspace roots and the Nix store; the
-service creates it with mode 0700 and its sockets with mode 0600.
+Create the config directory and workspace roots before startup. Restart
+after adding roots or editing the config. Projects can be created later.
+Keep state outside workspace roots and the Nix store. The service creates
+the state directory with mode 0700 and sockets with mode 0600.
 
-Start it in a terminal as Alice, not root:
+Start the service in one terminal.
 
 ```sh
 ichnora serve --config /home/alice/.config/ichnora/config.json
 ```
 
-Keep the service running. See [configuration fields](../internal/config/config.go)
-for optional tools, environment descriptors and [limits](contract.md#limits).
+In another terminal, enter a Git checkout under a configured root.
+Clear old socket overrides when switching services.
+
+```sh
+export ICHNORA_CONFIG=/home/alice/.config/ichnora/config.json
+cd /home/alice/code/example
+ichnora status
+```
+
+Confirm the project and worktree in `result.scope` before using memory.
+Next, [connect your client](#register-clients) or follow the
+[CLI examples](agent-workflow.md). See the [configuration fields](../internal/config/config.go)
+and [limits](contract.md#limits) for optional settings.
 
 ### Optional evidence tools
 
@@ -50,7 +86,40 @@ absolute path under `tools` in the configuration and restart the service.
 For ordinary file, JSON field and Git revision checks the service uses its
 own readers. `ichnora run` executes the command you supply. Install
 `checkflow` only if you want to run that command. Its structured output
-and manifest hints are [optional](executions.md#checkflow).
+and manifest hints are [optional](architecture.md#checkflow).
+
+## Register clients
+
+Register a stdio MCP server in your client. Adapt the paths and launch it in
+the intended checkout. For clients allowed to save claims and tasks, change
+`reader` to `reader,capture`.
+
+```json
+{
+  "mcpServers": {
+    "ichnora": {
+      "command": "/home/alice/bin/ichnora",
+      "args": ["mcp", "--role", "reader"],
+      "env": {
+        "ICHNORA_SOCKET": "/home/alice/.local/state/ichnora/run/agent.sock"
+      }
+    }
+  }
+}
+```
+
+Call `memory_status({})` and check `result.scope`. A running bridge keeps
+its launch directory. Restart it after switching checkouts.
+See [agent workflow](agent-workflow.md) or run `ichnora --instructions`.
+
+With `--role reader` the bridge lists ten tools without write actions, and
+without `--role` all twelve. The list follows the requested role. If the
+socket grants less, the bridge still lists tools that the service refuses.
+The service checks every call and returns `forbidden` for a direct write.
+
+Expose only the agent socket to restricted clients. Keep the admin socket and
+state directory outside their view. Roles provide no isolation from arbitrary
+processes with the service UID.
 
 ## Optional NixOS module
 
@@ -256,23 +325,6 @@ spaces and shares. Agents keep writing to their own project.
   adds only the project's own claims.
 - Upgrading moves the database to [schema 12](#backup-and-restore). Make a
   backup first.
-
-## Register clients
-
-Launch `ichnora mcp --role reader` or `ichnora mcp --role reader,capture` over
-stdio with `ICHNORA_SOCKET` inside the intended worktree. Confirm project and
-worktree in `memory_status({})` under `result.scope`. On mismatch restart
-the bridge in the correct checkout. Changing shell directories leaves an
-existing bridge in its original scope. See `ichnora --instructions` for usage.
-
-With `--role reader` the bridge lists ten tools without write actions, and
-without `--role` all twelve. The list follows the requested role. If the
-socket grants less, the bridge still lists tools that the service refuses.
-The service checks every call and returns `forbidden` for a direct write.
-
-Expose only the agent socket to restricted clients. Keep the admin socket and
-state directory outside their view. Roles provide no isolation from arbitrary
-processes with the service UID.
 
 ## macOS read-only prototype
 
@@ -546,10 +598,8 @@ were lost from the checkout, describe work nobody checkpointed or tell whether
 a lost command took effect. `run_after_checkpoint` and stale inputs only show
 that something happened later. Use Git or editor backups for source files.
 
-To reconnect several workers after a restart, export private
-[handoffs](continuity.md#walkthrough-two-workers-and-a-manager) with
-`ichnora handoff`. They hold IDs and a coarse status, and each checkout
-rechecks its own entry.
+For several workers, [hand off the task](agent-workflow.md#hand-off-a-task)
+and check each entry in its original worktree.
 
 ## Backup and restore
 

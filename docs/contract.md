@@ -1,5 +1,7 @@
 # Contract `ichnora/2`
 
+[Errors](#envelope-and-errors) · [Operations](#operations) · [Retrieval](#retrieval) · [Claims](#claims-and-evidence) · [Tasks](#writes-and-tasks) · [Checks](#executions) · [Recovery](#recovery) · [Handoffs](#handoffs) · [Timeline](#timeline) · [Limits](#limits)
+
 The CLI and stdio MCP bridge use JSON over Unix sockets at `POST /v2/<op>`.
 Check [scope](operations.md#socket-discovery-and-project-scope),
 `status.result.features` and the bridge's tool schemas before using optional
@@ -578,7 +580,7 @@ the packet and uses the same byte allowance in all cases.
 
 #### Offline evaluation
 
-Use the [checkout recipes](sidekick.md). The
+Use the [checkout recipes](architecture.md#offline-comparisons). The
 simulation varies three 8,000-byte sources under a 19,000-byte FIFO payload
 limit. Twelve requests cap the consumer independently of a three-round
 stall diagnosis. Separate steps can finish with pairs; joint steps require
@@ -719,7 +721,7 @@ Resume puts constraints, conflicts, objective and blockers ahead of job
 warnings. Both show running instances and the most recently started finished
 instance per name. Older instances remain in jobs until eviction. Task
 revisions, checklists and the task change stream are independent.
-See [execution design](executions.md) for fingerprints, leases and limits.
+See [execution design](architecture.md#tracked-checks) for fingerprints, leases and limits.
 
 ### Recorded runs
 
@@ -859,7 +861,9 @@ worktree or unavailable source returns `not_found`.
   Status is computed before trimming the resume context. If `complete` is
   false, retry with a larger budget or read omitted details before acting.
 
-See [continuity](continuity.md) for a complete restart and the file rules.
+Use regular files owned by the caller, with a single link, no permissions
+for group or others and a size of at most 16 KiB. Symlinks are rejected.
+See [hand off a task](agent-workflow.md#hand-off-a-task) for the restart sequence.
 
 ## Timeline
 
