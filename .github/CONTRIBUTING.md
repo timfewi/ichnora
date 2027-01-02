@@ -26,7 +26,7 @@ of synthetic backups for each known schema version. For a guided example,
 use `just demo` or `bash docs/examples/decision-demo.sh --build`.
 
 See the [architecture](../docs/architecture.md) for the request path and
-the [Sidekick experiments](../docs/sidekick.md) for optional offline trials.
+the [Sidekick experiments](../docs/architecture.md#offline-comparisons) for optional offline trials.
 
 ## Optional Nix checks
 
