@@ -117,7 +117,7 @@ func TestAdvertisedValues(t *testing.T) {
 			check := map[string]any{"check": "c", "outcome": v, "inputs": map[string]any{}}
 			return map[string]any{"action": "checkpoint", "checkpoint": map[string]any{"verification": []any{check}}}
 		}, "passed failed skipped", nil},
-		{"memory_sim", "action", func(v string) map[string]any { return map[string]any{"action": v, "problem": "p"} }, "history propose observe", nil},
+		{"memory_sim", "action", func(v string) map[string]any { return map[string]any{"action": v, "problem": "p"} }, "history compare propose observe", nil},
 	} {
 		schema := schemas[c.tool]
 		for _, value := range strings.Fields(c.values) {
@@ -166,6 +166,8 @@ func TestToolListFollowsRequestedRole(t *testing.T) {
 		{"memory_task", map[string]any{"action": "transition"}, false},
 		{"memory_task", map[string]any{"action": "list", "checkpoint": map[string]any{}}, false},
 		{"memory_sim", map[string]any{"action": "history", "problem": "p", "offset": 1, "limit": 5}, true},
+		{"memory_sim", map[string]any{"action": "compare", "problem": "p", "left": "a", "right": "b", "max_bytes": 2048}, true},
+		{"memory_sim", map[string]any{"action": "compare", "problem": "p", "learn_from": []any{"config"}}, false},
 		{"memory_sim", map[string]any{"action": "propose", "problem": "p"}, false},
 		{"memory_sim", map[string]any{"action": "observe", "problem": "p"}, false},
 		{"memory_sim", map[string]any{"action": "history", "problem": "p", "outcome": "o"}, false},

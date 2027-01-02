@@ -7,7 +7,7 @@ import (
 
 const (
 	taskReads = "resume (builds the selected task's working context), or with recovery_v1 recover (reviews the last accepted state of task_id or of this worktree's only unfinished task)."
-	simReads  = "Read a problem's attempts with history."
+	simReads  = "Read a problem's attempts with history. With sim_compare_v1, use compare with left and right attempt keys to recheck both evidence files."
 )
 
 // readerTools leaves writes out of the advertised tools. Every handler stays
@@ -24,7 +24,7 @@ func readerTools(tools []*mcp.Tool) []*mcp.Tool {
 			reader.InputSchema = readerSchema(taskSchema(), []any{"list", "resume", "recover"}, "action", "task_id", "cursor", "limit", "max_bytes")
 		case "memory_sim":
 			reader.Description = simReads
-			reader.InputSchema = readerSchema(simSchema(), []any{"history"}, "action", "problem", "offset", "limit", "max_bytes")
+			reader.InputSchema = readerSchema(simSchema(), []any{"history", "compare"}, "action", "problem", "left", "right", "offset", "limit", "max_bytes")
 		}
 		listed = append(listed, &reader)
 	}

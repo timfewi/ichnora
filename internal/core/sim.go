@@ -19,14 +19,20 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 	if req.LearnFrom != nil && (req.Action != "observe" || len(req.LearnFrom) == 0 || len(req.LearnFrom) > 8) {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "only observe accepts learn_from with one to eight files")
 	}
-	if req.Action == "history" {
+	if req.Action != "compare" && (req.Left != "" || req.Right != "") {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "only compare accepts left and right")
+	}
+	if req.Action == "history" || req.Action == "compare" {
 		if !caller.Has(contract.RoleReader) {
 			return nil, 0, errForbidden
 		}
 		if req.Attempt != "" || req.SimProposal != (contract.SimProposal{}) || req.Outcome != "" || req.Evidence != "" {
-			return nil, 0, contract.Errf(contract.CodeInvalid, "history only accepts a problem and paging options")
+			return nil, 0, contract.Errf(contract.CodeInvalid, "SIM reads do not accept write fields")
 		}
-		return c.simHistory(ctx, caller, req)
+		if req.Action == "compare" && (!simKey.MatchString(req.Left) || !simKey.MatchString(req.Right) || req.Left == req.Right || req.Offset != 0 || req.Limit != 0) {
+			return nil, 0, contract.Errf(contract.CodeInvalid, "compare requires two distinct attempt keys and no paging options")
+		}
+		return c.simRead(ctx, caller, req)
 	}
 	if !caller.Has(contract.RoleCapture) {
 		return nil, 0, errForbidden
@@ -73,7 +79,7 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 			}
 		}
 	default:
-		return nil, 0, contract.Errf(contract.CodeInvalid, "action must be propose, observe or history")
+		return nil, 0, contract.Errf(contract.CodeInvalid, "action must be propose, observe, history or compare")
 	}
 	err = c.write(ctx, func(tx *sql.Tx) error {
 		if err := c.checkCapacity(); err != nil {
@@ -145,7 +151,7 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 	return result, 0, err
 }
 
-func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRequest) (any, int, error) {
+func (c *Core) simRead(ctx context.Context, caller Caller, req contract.SimRequest) (any, int, error) {
 	budget, err := contract.Budget(req.MaxBytes)
 	if err != nil {
 		return nil, 0, err
@@ -161,20 +167,26 @@ func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRe
 		return nil, 0, err
 	}
 	defer tx.Rollback()
-	s, ok, err := c.resolvePath(ctx, tx, caller.Cwd)
+	s, err := c.scopeAt(ctx, tx, caller)
 	if err != nil {
 		return nil, 0, err
 	}
-	if !ok {
-		return nil, 0, errNoScope
-	}
-	out := &contract.SimHistory{Problem: req.Problem, Offset: req.Offset, Attempts: []contract.SimAttempt{}}
-	if err := visibleFields(ctx, tx, s, &out.Problem); err != nil {
+	problem, err := visibleText(ctx, tx, s, req.Problem)
+	if err != nil {
 		return nil, 0, err
 	}
-	for row := range eachRow(ctx, tx, `SELECT attempt, cause, intervention, prediction, context, proposed_at, outcome, evidence,
-		evidence_sha256, evidence_worktree, observed_at FROM sim_attempts WHERE project_id = ? AND problem = ? ORDER BY id LIMIT ? OFFSET ?`,
-		s.ProjectID, req.Problem, req.Limit+1, req.Offset) {
+	query := `SELECT attempt, cause, intervention, prediction, context, proposed_at, outcome, evidence,
+		evidence_sha256, evidence_worktree, observed_at FROM sim_attempts WHERE project_id = ? AND problem = ?`
+	args := []any{s.ProjectID, req.Problem}
+	if req.Action == "compare" {
+		query += " AND attempt IN (?, ?) ORDER BY attempt = ? DESC"
+		args = append(args, req.Left, req.Right, req.Left)
+	} else {
+		query += " ORDER BY id LIMIT ? OFFSET ?"
+		args = append(args, req.Limit+1, req.Offset)
+	}
+	out := &contract.SimHistory{Problem: problem, Offset: req.Offset, Attempts: []contract.SimAttempt{}}
+	for row := range eachRow(ctx, tx, query, args...) {
 		var a contract.SimAttempt
 		if err := row.Scan(&a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.ProposedAt, &a.Outcome,
 			&a.Evidence, &a.EvidenceSHA256, &a.EvidenceWorktree, &a.ObservedAt); err != nil {
@@ -184,10 +196,19 @@ func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRe
 			out.NextOffset = req.Offset + req.Limit
 			continue // read to the end, so a late error still surfaces
 		}
-		if err := visibleFields(ctx, tx, s, &a.Attempt, &a.Cause, &a.Change, &a.Prediction, &a.Context, &a.Outcome, &a.Evidence); err != nil {
+		out.Attempts = append(out.Attempts, a)
+	}
+	if req.Action == "compare" {
+		if len(out.Attempts) != 2 {
+			return nil, 0, contract.Errf(contract.CodeNotFound, "one or both attempts are missing")
+		}
+		comparison, err := c.compareAttempts(ctx, tx, s, problem, out.Attempts[0], out.Attempts[1])
+		return comparison, budget, err
+	}
+	for i := range out.Attempts {
+		if err := projectAttempt(ctx, tx, s, &out.Attempts[i]); err != nil {
 			return nil, 0, err
 		}
-		out.Attempts = append(out.Attempts, a)
 	}
 	return out, budget, nil
 }

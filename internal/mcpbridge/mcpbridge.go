@@ -145,7 +145,7 @@ func taskSchema() *jsonschema.Schema {
 
 func simSchema() *jsonschema.Schema {
 	s := schema[contract.SimRequest]()
-	enum(s, "action", "history", "propose", "observe")
+	enum(s, "action", "history", "compare", "propose", "observe")
 	return s
 }
 

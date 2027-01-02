@@ -44,6 +44,7 @@ Agent commands (agent socket):
   timeline ID             decision or task history (--cursor, --limit, --known-at, --valid-at)
   evidence CLAIM_ID       validate support and dependencies (--lines)
   sim propose|observe|history   record and retrieve problem-specific attempts (see docs/operations.md)
+  sim compare PROBLEM LEFT RIGHT   compare attempts and recheck result files
   capture                 record claims; JSON CaptureRequest on stdin
   update ID               --status disputed|invalidated --reason TEXT
   task list|create|checkpoint|transition   (see docs/contract.md)
@@ -70,6 +71,7 @@ Owner commands (admin socket):
 Service and maintenance:
   serve [--config PATH]   run the service (owns the database)
   restore --config PATH BACKUP   replace the database while the service is stopped
+  tokenize [--objective] QUERY
   version
   --instructions            print the offline agent guide
 
@@ -183,6 +185,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch cmd {
+	case "tokenize":
+		objective := fs.Bool("objective", false, "show focused goal terms")
+		pos, ok := parse()
+		if !ok || len(pos) != 1 {
+			fmt.Fprintln(stderr, "usage: ichnora tokenize [--objective] QUERY")
+			return 2
+		}
+		return tokenize(pos[0], *objective, c.maxBytes, stdout)
 	case "version":
 		fmt.Fprintln(stdout, contract.ReleaseVersion, contract.Version)
 		return 0
@@ -398,13 +408,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fs.IntVar(&req.Offset, "offset", 0, "history offset")
 		fs.IntVar(&req.Limit, "limit", 0, "history page size")
 		pos, ok := parse()
-		if !ok || len(pos) < 2 || len(pos) > 3 {
-			fmt.Fprintln(stderr, "usage: ichnora sim propose|observe PROBLEM ATTEMPT [flags] or ichnora sim history PROBLEM")
+		if !ok || len(pos) < 2 || len(pos) > 4 || (len(pos) == 4) != (pos[0] == "compare") {
+			fmt.Fprintln(stderr, "usage: ichnora sim propose|observe PROBLEM ATTEMPT [flags], ichnora sim history PROBLEM or ichnora sim compare PROBLEM LEFT RIGHT")
 			return 2
 		}
 		req.Action, req.Problem, req.MaxBytes = pos[0], pos[1], c.maxBytes
-		if len(pos) == 3 {
+		switch len(pos) {
+		case 3:
 			req.Attempt = pos[2]
+		case 4:
+			req.Left, req.Right = pos[2], pos[3]
 		}
 		return call(false, "sim", req)
 	case "capture":
