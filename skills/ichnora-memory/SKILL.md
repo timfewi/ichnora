@@ -46,6 +46,9 @@ Follow `next_cursor`. If no item fits, retry the same input cursor at
 With `context_objective`, pass a free-form goal as `objective` to
 `memory_context` instead of `query` and `question`. Otherwise summarize
 the goal in `query`. Neither form creates a task.
+With `context_brief`, set `brief: true` when titles suffice to choose what
+to read. Check the ID of a truncated item with `memory_read` and verify
+its evidence before relying on the omitted details.
 With `context_explain`, repeat a compact `memory_context` request with
 `explain: true` to inspect selection reasons at the same byte budget.
 
@@ -217,6 +220,12 @@ records can expire. Preserve durable decisions with explicit evidence.
 For a fault that returns, use `memory_sim` with a stable `problem` key. Read
 `history` first. `propose` the cause, change and prediction before the trial.
 `observe` the outcome afterwards with a project-relative result file, also
-when the trial failed. When capturing a reusable rule, cite completed trials
+when the trial failed. With `sim_learning_v1`, include `learn_from` on the
+first observation when a repeatable result merits reuse. List one to eight
+input paths that still match the trial. This creates a searchable observation
+that goes stale if an input or the evidence changes. Keep exploratory runs
+in history by omitting the field. Review the evidence before generalizing.
+
+When capturing a reusable rule, cite completed trials
 using `{"kind":"attempt","ref":"problem/attempt"}` in `support`. Keep the
 rule’s scope, counterexamples and current dependencies with it.

@@ -347,6 +347,22 @@ ichnora sim observe parser-cache ttl-v1 --outcome "1/2 passed, the immediate ret
 ichnora sim history parser-cache
 ```
 
+With `sim_learning_v1`, an agent can save a result for future searches
+during the original observation. To do so, use the following command
+in place of the ordinary observation above.
+
+```sh
+ichnora sim observe parser-cache ttl-v1 --outcome "1/2 passed" \
+  --evidence checks/cache.txt --learn-from parser/cache.go --learn-from tests/cache.txt
+ichnora context "parser cache"
+```
+
+Include the inputs that determine whether this result still applies. Use
+a distinct result file for each trial and observe before changing inputs.
+A changed dependency removes the claim from working context. The historical
+attempt remains available. A digest establishes which bytes were recorded.
+Review the result before drawing conclusions about the proposed cause.
+
 ## Retention
 
 Preview on the admin socket. Review the counts and selected IDs before

@@ -95,9 +95,11 @@ func walkClaimBatches(ctx context.Context, q querier, s Scope, req contract.Sear
 	query := `SELECT ` + claimColumns + ` FROM ` + from + ` WHERE ` + strings.Join(where, " AND ") + ` AND c.rowid > ? ORDER BY c.rowid LIMIT ?`
 	var after int64
 	visited := 0
+	// Consumers finish each batch synchronously under the same snapshot.
+	var batch []claimRow
 	for {
 		batchArgs := append(append([]any(nil), args...), after, candidateBatch)
-		var batch []claimRow
+		batch = batch[:0]
 		for row := range eachRow(ctx, q, query, batchArgs...) {
 			cl, err := scanClaim(row)
 			if err != nil {

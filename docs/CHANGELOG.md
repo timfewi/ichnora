@@ -3,6 +3,17 @@
 Selected changes by package version. See [GitHub Releases](https://github.com/timfewi/ichnora/releases)
 for published downloads.
 
+## 0.36.0
+
+- Context favors precise identifiers over incidental words and filters
+  isolated numeric and path matches. Broad searches reuse batch storage
+  and sort pointers to ranked results.
+- Use `context --brief` or `memory_context` with `brief: true` to preview
+  long working claims by title and read selected claims by ID.
+- Use [sim observe --learn-from](operations.md#record-an-improvement-attempt)
+  to capture a trial outcome for reuse until its inputs or evidence change.
+  MCP accepts the same input paths in `learn_from`.
+
 ## 0.35.3
 
 - Git hooks need only Bash, Python 3 and the Go build tools. They run `gofmt`,

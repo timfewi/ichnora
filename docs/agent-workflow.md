@@ -19,6 +19,11 @@ commands.
 | Save progress and the next step | `ichnora task checkpoint TASK_ID --expected-revision REV --checkpoint-stdin`    | `memory_task` with `action: "checkpoint"`                    |
 
 Check `result.features` in `status` before sending optional fields.
+If `context_brief` is available, use `ichnora context --brief "deployment port"`
+or `memory_context` with `brief: true` to select among long results.
+Fetch a truncated claim by ID before relying on the omitted detail.
+For a focused question that needs the body, use the ordinary preview first.
+
 Use [conditional writes and retries](contract.md#conditional-writes-and-retries)
 when two agents might edit the same record. To continue after an interruption,
 [page through changes](contract.md#task-pages-and-changes), save the final
@@ -37,7 +42,9 @@ others were omitted.
 
 Use [`ichnora sim` or `memory_sim`](operations.md#record-an-improvement-attempt)
 to log a prediction before a trial and an outcome tied to a fingerprinted result
-file afterward. Ichnora records trials. It does not run them.
+file afterward. Ichnora records trials. The caller runs them. With `sim_learning_v1`,
+include [learn_from](operations.md#record-an-improvement-attempt) in the
+original observation to make the result searchable while its inputs match.
 
 See the [CLI and MCP contract](contract.md) for request fields and the
 optional [`ichnora-memory` skill](../skills/ichnora-memory/SKILL.md) for agent

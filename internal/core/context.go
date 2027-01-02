@@ -102,7 +102,7 @@ func (c *Core) Context(ctx context.Context, caller Caller, req contract.ContextR
 		if err != nil {
 			return nil, 0, err
 		}
-		items, partial = contextItems(found)
+		items, partial = contextItems(found, req.Brief)
 		res.Stale = found.Omitted.Stale
 		partial = partial || !found.Complete || found.Followup != nil && !found.Followup.Complete
 		block.Omitted = block.Omitted || partial || len(items) > limit
@@ -173,7 +173,7 @@ func validateContextRequest(req contract.ContextRequest) error {
 	}
 	switch req.Mode {
 	case "working_set", "shortlist":
-		if req.TaskID == "" || req.Query != "" || req.Question != "" || len(req.Files) > 0 || req.Explain {
+		if req.TaskID == "" || req.Query != "" || req.Question != "" || len(req.Files) > 0 || req.Explain || req.Brief {
 			return contract.Errf(contract.CodeInvalid, "working_set and shortlist require an explicit task and no preview options")
 		}
 	case "":
@@ -250,7 +250,7 @@ func contextText(s string) string {
 
 // contextItems orders the compact items and reports whether a named lookup
 // found claims that it does not emit.
-func contextItems(found *contract.SearchResult) ([]contract.ContextItem, bool) {
+func contextItems(found *contract.SearchResult, brief bool) ([]contract.ContextItem, bool) {
 	var out []contract.ContextItem
 	dropped := false
 	for _, item := range found.Items {
@@ -277,7 +277,15 @@ func contextItems(found *contract.SearchResult) ([]contract.ContextItem, bool) {
 	}
 	for _, item := range found.Items {
 		if item.Group != "conflict" && item.ID != referringID {
-			out = append(out, compactClaim(item))
+			preview := compactClaim(item)
+			if brief && item.Group == "working" {
+				// Keep short answers when a truncation flag would cost more.
+				title := contextText(item.Title)
+				if title != "" && len(title)+len(`,"truncated":true`) < len(preview.Text) {
+					preview.Text, preview.Truncated = title, true
+				}
+			}
+			out = append(out, preview)
 		}
 	}
 	if extra != nil && extra.ReferringClaimID == "" {
@@ -361,7 +369,7 @@ func contextReferenceMatch(req contract.SearchRequest, terms searchTerms, refs [
 	best := 0.0
 	for _, ref := range refs {
 		score := 0.0
-		if ref.Detail.Path != "" && slices.Contains(req.Files, ref.Detail.Path) {
+		if ref.Detail.Path != "" && (ref.Detail.Path == terms.path || slices.Contains(req.Files, ref.Detail.Path)) {
 			score += 6
 		}
 		if ref.Detail.Symbol != "" && terms.words[ref.Detail.Symbol] {

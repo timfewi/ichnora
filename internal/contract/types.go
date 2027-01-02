@@ -48,7 +48,7 @@ type Item struct {
 	ValidFrom     string     `json:"valid_from,omitempty" jsonschema:"inclusive RFC 3339 effective start"`
 	ReviewDueAt   string     `json:"review_due_at,omitempty" jsonschema:"advisory RFC 3339 review date"`
 	ReviewDue     bool       `json:"review_due,omitempty"`
-	WeakMatch     bool       `json:"weak_match,omitempty" jsonschema:"only one query word matched, and only in the text"`
+	WeakMatch     bool       `json:"weak_match,omitempty" jsonschema:"a single incidental match in the text, a number or a path query"`
 	ExpiresAt     string     `json:"expires_at,omitempty"`
 	Revision      int64      `json:"revision,omitempty"`
 	ReasonCode    string     `json:"reason_code,omitempty"`
