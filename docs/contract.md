@@ -118,6 +118,12 @@ the remaining grant.
 - `context` previews up to three claims for a focused query (512 bytes) or
   one explicit `task_id` in the calling worktree. An absent context means
   no useful preview. Consult the progress file if marked authoritative.
+- With `context_brief`, use `ichnora context --brief QUERY` or set
+  `brief: true` on `memory_context` to replace longer working previews
+  with titles. A shortened item retains its ID, checks and `truncated` flag.
+  Use `read` for the text and `evidence` to verify it. Conflict warnings,
+  named referrals and follow-up items keep their normal previews.
+  This option works with `explain` and only in preview mode.
 - With `context_objective`, use `memory_context` with
   `{"objective":"Remove local Qwen4 model completely"}` or
   `ichnora context --objective "Remove local Qwen4 model completely"`.
@@ -132,7 +138,8 @@ the remaining grant.
 - `stale` in a context result counts the project's own claims that match the
   main query but were left out because an input changed, expired or cannot be
   checked. Weak matches, unvalidated leads and claims that are not valid yet do
-  not count, and a follow-up lookup adds nothing. With `objective`, the
+  not count, and a follow-up lookup adds nothing. For an explicit query,
+  an identifier in the body also counts. With `objective`, the
   shortened query selects the claims and all words of the goal decide whether a
   match is weak, as when the preview ranks a claim. A common word names no
   symbol, so `is` never points to a method `Is`. An empty preview with a count
@@ -167,9 +174,19 @@ the remaining grant.
   words in the title, then in the text. `omitted.weak` counts weaker matches
   left out. `view: "all"` and requests limited to a task, session, file or
   source claim list every match.
-- `weak_match` marks an item that contains only one query word, outside its
-  title. Prompt recall leaves such items out. A claim about a requested file,
-  or in `context` about a symbol that the query names, is never marked.
+- `weak_match` marks a lone word outside the title. In a multi-term query
+  it also marks a single numeric match, or one ordinary word when the
+  question names a single file path such as `src/parser.go` and the claim
+  lacks that reference. Prompt recall skips weak items. An explicit file
+  boost clears the flag. In context a matching symbol or a single
+  project-relative path named in the query also clears it.
+- For multi-term working previews without a task, context skips incidental
+  number and path matches. It also drops a lone body word when the question
+  names an identifier, a local stronger match exists or a stale match needs
+  review. A single matching identifier can qualify in the body. A local
+  working hit on that identifier takes priority over single ordinary words.
+  Explicitly boosted references and conflicts retain their normal handling.
+  Use `search` to investigate weaker clues.
 - The direct conflict partners of a matching claim are kept if they contain any
   query word. `conflicts_with` names every visible partner.
 - An optional `question` (2,048 bytes) can trigger one bounded local
@@ -327,6 +344,19 @@ Propose with `cause`, `change`, `prediction` and `context`, then observe with
 Conflicting retries fail. History takes a problem, `limit` (default 10,
 maximum 50) and `offset` from `next_offset`. Increase the budget if one
 attempt cannot fit.
+
+With `sim_learning_v1`, `observe` accepts an optional `learn_from` array
+of one to eight distinct project-relative input files. This explicitly
+requests one additional project observation, returned as `claim_id`. The
+attempt and observation commit together. The observation records the
+reported outcome and intervention, cites the completed attempt and depends
+on the result file and all inputs measured at observation time. The
+`sim-outcome/1` transform identifies these records and is reserved.
+A matching retry can reorder paths. Changed inputs, different paths or
+adding learning to an already completed ordinary attempt cause a conflict.
+A missing or unreadable file can fail validation before the replay check.
+A retry never recreates a deleted claim. Omitting `learn_from` continues
+to record only the attempt.
 
 ## Writes and tasks
 

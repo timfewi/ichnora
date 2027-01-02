@@ -103,6 +103,9 @@ func (c *Core) prepare(s Scope, in contract.ClaimInput, cache *sourceCache) (pre
 	if in.Kind == "summary" && p.in.Transform == "" {
 		p.in.Transform = "agent-summary/1"
 	}
+	if p.in.Transform == simTransform {
+		return p, contract.Errf(contract.CodeInvalid, "the trial result transform is reserved for sim observe")
+	}
 	if len(p.in.Transform) > 64 {
 		return p, contract.Errf(contract.CodeInvalid, "transform exceeds 64 bytes")
 	}
@@ -386,99 +389,10 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 		if err := checkReplacements(ctx, tx, s, req); err != nil {
 			return err
 		}
-		origin := caller.origin()
-		var touched []string
-		for _, p := range prepared {
-			if len(p.in.Supersedes) > 0 && p.validFrom > a.at {
-				return contract.Errf(contract.CodeInvalid, "a replacement cannot start in the future")
-			}
-			id := newID("clm_")
-			if p.in.TaskID != "" {
-				if _, ok, err := c.loadTask(ctx, tx, s, p.in.TaskID); err != nil {
-					return err
-				} else if !ok {
-					return errRef
-				}
-				a.include("task", p.in.TaskID)
-			}
-			alts := mustJSON(nonNil(p.in.Alternatives))
-			if _, err := tx.ExecContext(ctx, `INSERT INTO claims (id, project_id, worktree_id, task_id, kind, title, body, rationale,
-				consequences, alternatives, asserted, status, origin, lineage, transform, created_at, event_time, expires_at,valid_from,review_due_at)
-				VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),NULLIF(?, ''),NULLIF(?, ''))`,
-				id, s.ProjectID, s.Worktree, p.in.TaskID, p.in.Kind, p.in.Title, p.in.Body, p.in.Rationale, mustJSON(nonNil(p.in.Consequences)), alts,
-				p.in.Status, p.in.Status, origin, "self:"+id, p.in.Transform, a.at, p.evtTime, p.expires, p.validFrom, p.reviewDue); err != nil {
-				return err
-			}
-			if err := a.journal.record(id, "created", "", "", ""); err != nil {
-				return err
-			}
-			for i := range p.refs {
-				pr := &p.refs[i]
-				switch pr.kind {
-				case "claim", "checkpoint", "turn", "event":
-					a.include(pr.kind, pr.ref)
-				}
-				if err := bindRef(ctx, tx, s, pr); err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO refs (claim_id, role, kind, ref, detail, root, state, lost_reason)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, pr.role, pr.kind, pr.ref, mustJSON(pr.detail), pr.root, pr.state, pr.lost); err != nil {
-					return err
-				}
-				if pr.kind == "claim" && pr.role == "support" {
-					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'derived_from')`, id, pr.ref); err != nil {
-						return err
-					}
-				}
-			}
-			for _, old := range p.in.Supersedes {
-				a.include("claim", old)
-				if err := a.journal.setStatus(old, "superseded", "replaced by another claim", id); err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'supersedes')`, id, old); err != nil {
-					return err
-				}
-				touched = append(touched, old)
-			}
-			for _, other := range p.in.Contradicts {
-				a.include("claim", other)
-				owner, ok, err := inScopeClaim(ctx, tx, s, other)
-				if err != nil {
-					return err
-				} else if !ok {
-					return errRef
-				}
-				added, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id,to_id,relation) VALUES(?,?,'contradicts')`, id, other)
-				if err != nil {
-					return err
-				}
-				if n, err := added.RowsAffected(); err != nil {
-					return err
-				} else if n > 0 && owner != s.ProjectID {
-					a.journal.localConflicts = append(a.journal.localConflicts, id)
-				} else if n > 0 {
-					if err := a.journal.record(other, "contradicted", "", "", id); err != nil {
-						return err
-					}
-					touched = append(touched, other)
-				}
-			}
-			out.IDs = append(out.IDs, id)
-			touched = append(touched, id)
-		}
-		if _, err := a.journal.recompute(touched, ""); err != nil {
+		if err := c.insertClaims(ctx, tx, caller, s, a, prepared); err != nil {
 			return err
 		}
-		for _, id := range out.IDs {
-			revision, err := claimRevision(ctx, tx, s, id, nil)
-			if err != nil {
-				return err
-			}
-			out.Revisions = append(out.Revisions, revision)
-		}
-		a.include("claim", out.IDs...)
-		a.IDs, a.Revisions = out.IDs, out.Revisions
+		out.IDs, out.Revisions = a.IDs, a.Revisions
 		return nil
 	}
 	if err := c.coordinatedWrite(ctx, caller, s, plan); err != nil {
@@ -486,6 +400,104 @@ func (c *Core) Capture(ctx context.Context, caller Caller, req contract.CaptureR
 	}
 	out.Durable = true
 	return out, nil
+}
+
+// Both explicit captures and opted-in SIM observations use the same
+// transaction for references, journal entries and support assessment.
+func (c *Core) insertClaims(ctx context.Context, tx *sql.Tx, caller Caller, s Scope, a *acknowledgement, prepared []preparedClaim) error {
+	origin := caller.origin()
+	var touched []string
+	for _, p := range prepared {
+		if len(p.in.Supersedes) > 0 && p.validFrom > a.at {
+			return contract.Errf(contract.CodeInvalid, "a replacement cannot start in the future")
+		}
+		id := newID("clm_")
+		if p.in.TaskID != "" {
+			if _, ok, err := c.loadTask(ctx, tx, s, p.in.TaskID); err != nil {
+				return err
+			} else if !ok {
+				return errRef
+			}
+			a.include("task", p.in.TaskID)
+		}
+		alts := mustJSON(nonNil(p.in.Alternatives))
+		if _, err := tx.ExecContext(ctx, `INSERT INTO claims (id, project_id, worktree_id, task_id, kind, title, body, rationale,
+				consequences, alternatives, asserted, status, origin, lineage, transform, created_at, event_time, expires_at,valid_from,review_due_at)
+				VALUES (?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''),NULLIF(?, ''),NULLIF(?, ''))`,
+			id, s.ProjectID, s.Worktree, p.in.TaskID, p.in.Kind, p.in.Title, p.in.Body, p.in.Rationale, mustJSON(nonNil(p.in.Consequences)), alts,
+			p.in.Status, p.in.Status, origin, "self:"+id, p.in.Transform, a.at, p.evtTime, p.expires, p.validFrom, p.reviewDue); err != nil {
+			return err
+		}
+		if err := a.journal.record(id, "created", "", "", ""); err != nil {
+			return err
+		}
+		for i := range p.refs {
+			pr := &p.refs[i]
+			switch pr.kind {
+			case "claim", "checkpoint", "turn", "event":
+				a.include(pr.kind, pr.ref)
+			}
+			if err := bindRef(ctx, tx, s, pr); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO refs (claim_id, role, kind, ref, detail, root, state, lost_reason)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, pr.role, pr.kind, pr.ref, mustJSON(pr.detail), pr.root, pr.state, pr.lost); err != nil {
+				return err
+			}
+			if pr.kind == "claim" && pr.role == "support" {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'derived_from')`, id, pr.ref); err != nil {
+					return err
+				}
+			}
+		}
+		for _, old := range p.in.Supersedes {
+			a.include("claim", old)
+			if err := a.journal.setStatus(old, "superseded", "replaced by another claim", id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id, to_id, relation) VALUES (?, ?, 'supersedes')`, id, old); err != nil {
+				return err
+			}
+			touched = append(touched, old)
+		}
+		for _, other := range p.in.Contradicts {
+			a.include("claim", other)
+			owner, ok, err := inScopeClaim(ctx, tx, s, other)
+			if err != nil {
+				return err
+			} else if !ok {
+				return errRef
+			}
+			added, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO links (from_id,to_id,relation) VALUES(?,?,'contradicts')`, id, other)
+			if err != nil {
+				return err
+			}
+			if n, err := added.RowsAffected(); err != nil {
+				return err
+			} else if n > 0 && owner != s.ProjectID {
+				a.journal.localConflicts = append(a.journal.localConflicts, id)
+			} else if n > 0 {
+				if err := a.journal.record(other, "contradicted", "", "", id); err != nil {
+					return err
+				}
+				touched = append(touched, other)
+			}
+		}
+		a.IDs = append(a.IDs, id)
+		touched = append(touched, id)
+	}
+	if _, err := a.journal.recompute(touched, ""); err != nil {
+		return err
+	}
+	for _, id := range a.IDs {
+		revision, err := claimRevision(ctx, tx, s, id, nil)
+		if err != nil {
+			return err
+		}
+		a.Revisions = append(a.Revisions, revision)
+	}
+	a.include("claim", a.IDs...)
+	return nil
 }
 
 // Check all targets against the same snapshot before writing any member.

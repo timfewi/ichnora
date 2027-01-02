@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -128,6 +129,26 @@ type searchTerm struct {
 	literal string
 }
 
+func identifier(word string) bool {
+	return strings.Contains(word, "_") || objectiveIdentifier.MatchString(word)
+}
+
+// A specific path in a question gives a single generic word less weight.
+func queryPath(query string) string {
+	var path string
+	for word := range strings.FieldsSeq(query) {
+		word = strings.TrimSuffix(strings.Trim(word, "[](){}<>`'\",:;!?"), ".")
+		if !strings.Contains(word, "/") {
+			continue
+		}
+		if path != "" || !filepath.IsLocal(word) || strings.Contains(word, ":") || filepath.Ext(word) == "" {
+			return ""
+		}
+		path = filepath.Clean(word)
+	}
+	return path
+}
+
 // key is the same for spellings that find the same claims.
 func (t searchTerm) key() string { return cmp.Or(t.literal, strings.Join(t.parts, "_")) }
 
@@ -137,7 +158,9 @@ type searchTerms struct {
 	// words holds the accepted spellings, also of repeated terms.
 	words map[string]bool
 	// common reports a common word, which is left out of the list.
-	common bool
+	common        bool
+	path          string
+	hasIdentifier bool
 }
 
 type matchLevel int
@@ -186,6 +209,9 @@ func commonWord(word string, parts []string) bool {
 
 func parseTerms(query string) searchTerms {
 	t := searchTerms{words: make(map[string]bool)}
+	if strings.Contains(query, "/") {
+		t.path = queryPath(query)
+	}
 	seen := make(map[string]bool)
 	for _, word := range queryWords(query) {
 		if len(t.list) == maxTerms {
@@ -200,6 +226,7 @@ func parseTerms(query string) searchTerms {
 			continue
 		}
 		t.words[word] = true
+		t.hasIdentifier = t.hasIdentifier || identifier(word)
 		term := searchTerm{word: word, parts: parts}
 		if !slices.ContainsFunc(parts, func(part string) bool { return !commonWords[part] }) {
 			term.literal = foldText(word)
@@ -253,12 +280,26 @@ func wordBreak(r rune) bool { return !unicode.In(r, unicode.L, unicode.N, unicod
 // this can count too few terms but never too many. Separate query words also
 // match the parts of an identifier.
 func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
+	inTitle, total, _, _ = t.countHits(title, texts...)
+	return inTitle, total
+}
+
+// A single matching identifier can be precise even in the body. A number
+// alone in a longer question offers little evidence of a shared topic.
+func (t searchTerms) countHits(title string, texts ...string) (inTitle, total int, first string, named bool) {
+	if len(t.list) == 0 {
+		return 0, 0, "", false
+	}
 	var found [maxTerms]bool
 	// An identifier is one match but uses all its words.
 	terms, matched, used := 0, make(map[string]bool), make(map[string]bool)
 	hit := func(i int, match string, words ...string) {
+		if terms == 0 {
+			first = t.list[i].word
+		}
 		if !found[i] {
 			found[i] = true
+			named = named || (t.hasIdentifier && identifier(t.list[i].word))
 			terms++
 		}
 		matched[match] = true
@@ -314,7 +355,12 @@ func (t searchTerms) hits(title string, texts ...string) (inTitle, total int) {
 	inTitle = count(title)
 	total = inTitle
 	for _, text := range texts {
-		total = count(text)
+		if total == len(t.list) {
+			break
+		}
+		if text != "" {
+			total = count(text)
+		}
 	}
-	return inTitle, total
+	return inTitle, total, first, named
 }

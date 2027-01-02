@@ -126,7 +126,7 @@ func planRecall(question, initial string, visible []contract.Item) (lookup contr
 	if pastQuestion.MatchString(question) {
 		return contract.SearchRequest{Query: initial, View: "history"}, ""
 	}
-	if len(visible) == 0 {
+	if len(visible) == 0 && question != initial {
 		query := expandRecallQuery(question, initial)
 		if query != "" {
 			return contract.SearchRequest{Query: query, View: "working"}, ""

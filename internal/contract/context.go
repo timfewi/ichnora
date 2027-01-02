@@ -11,6 +11,7 @@ type ContextRequest struct {
 	Question  string   `json:"question,omitempty" jsonschema:"optional fuller question for one local lookup (at most 2048 UTF-8 bytes)"`
 	TaskID    string   `json:"task_id,omitempty" jsonschema:"explicit task ID in this worktree; required for working_set or shortlist"`
 	Files     []string `json:"files,omitempty" jsonschema:"up to 20 project-relative paths to prioritize among candidate claims"`
+	Brief     bool     `json:"brief,omitempty" jsonschema:"shorten ordinary working claims to titles when useful. Retrieve omitted text by ID"`
 	Explain   bool     `json:"explain,omitempty" jsonschema:"show which candidates fit this preview and why others were omitted, without returning their text"`
 	MaxBytes  int      `json:"max_bytes,omitempty"`
 }

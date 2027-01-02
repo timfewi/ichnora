@@ -12,11 +12,12 @@ type SimRequest struct {
 	Problem string `json:"problem" jsonschema:"stable key of the recurring problem"`
 	Attempt string `json:"attempt,omitempty" jsonschema:"propose and observe: a new key for each trial"`
 	SimProposal
-	Outcome  string `json:"outcome,omitempty" jsonschema:"observe: what happened"`
-	Evidence string `json:"evidence,omitempty" jsonschema:"observe: project-relative result file"`
-	Offset   int    `json:"offset,omitempty" jsonschema:"history: next_offset of the previous page"`
-	Limit    int    `json:"limit,omitempty" jsonschema:"history: 1 to 50, default 10"`
-	MaxBytes int    `json:"max_bytes,omitempty"`
+	Outcome   string   `json:"outcome,omitempty" jsonschema:"observe: what happened"`
+	Evidence  string   `json:"evidence,omitempty" jsonschema:"observe: project-relative result file"`
+	LearnFrom []string `json:"learn_from,omitempty" jsonschema:"observe only: also record a searchable trial result bound to these input files and the evidence file (1 to 8 paths)"`
+	Offset    int      `json:"offset,omitempty" jsonschema:"history: next_offset of the previous page"`
+	Limit     int      `json:"limit,omitempty" jsonschema:"history: 1 to 50, default 10"`
+	MaxBytes  int      `json:"max_bytes,omitempty"`
 }
 
 type SimAttempt struct {

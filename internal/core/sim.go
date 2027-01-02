@@ -16,6 +16,9 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 	if !simKey.MatchString(req.Problem) {
 		return nil, 0, contract.Errf(contract.CodeInvalid, "problem must be a stable identifier of up to 80 characters")
 	}
+	if req.LearnFrom != nil && (req.Action != "observe" || len(req.LearnFrom) == 0 || len(req.LearnFrom) > 8) {
+		return nil, 0, contract.Errf(contract.CodeInvalid, "only observe accepts learn_from with one to eight files")
+	}
 	if req.Action == "history" {
 		if !caller.Has(contract.RoleReader) {
 			return nil, 0, errForbidden
@@ -35,6 +38,8 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 	if err != nil {
 		return nil, 0, err
 	}
+	result := map[string]string{"problem": req.Problem, "attempt": req.Attempt}
+	var learned *preparedClaim
 	var evidenceSHA string
 	switch req.Action {
 	case "propose":
@@ -55,11 +60,18 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 		if err := boundedText("outcome", req.Outcome, 1200, true); err != nil {
 			return nil, 0, err
 		}
-		ref, err := c.prepareRef(s, "support", contract.Ref{Kind: "file", Path: req.Evidence}, &sourceCache{})
+		var cache sourceCache
+		ref, err := c.prepareRef(s, "support", contract.Ref{Kind: "file", Path: req.Evidence}, &cache)
 		if err != nil {
 			return nil, 0, err
 		}
 		evidenceSHA = ref.detail.SHA256
+		if len(req.LearnFrom) > 0 {
+			learned, err = c.prepareTrial(s, req, &cache)
+			if err != nil {
+				return nil, 0, err
+			}
+		}
 	default:
 		return nil, 0, contract.Errf(contract.CodeInvalid, "action must be propose, observe or history")
 	}
@@ -71,7 +83,7 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 		if err != nil {
 			return err
 		}
-		if !ok || current.ProjectID != s.ProjectID || current.Worktree != s.Worktree {
+		if !ok || current != s {
 			return errNoScope
 		}
 		var before contract.SimAttempt
@@ -93,6 +105,13 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 			return contract.Errf(contract.CodeNotFound, "propose this attempt before recording an outcome")
 		case req.Action == "observe" && before.Outcome != "":
 			if before.Outcome == req.Outcome && before.Evidence == req.Evidence && before.EvidenceSHA256 == evidenceSHA && before.EvidenceWorktree == s.Worktree {
+				if learned != nil {
+					id, err := replayTrial(ctx, tx, s, learned)
+					if err != nil {
+						return err
+					}
+					result["claim_id"] = id
+				}
 				return nil
 			}
 			return contract.Errf(contract.CodeConflict, "attempt already has a different observation")
@@ -110,9 +129,20 @@ func (c *Core) Sim(ctx context.Context, caller Caller, req contract.SimRequest) 
 		if err != nil {
 			return err
 		}
+		if learned != nil {
+			// The attempted change is immutable and was bounded at proposal.
+			learned.in.Body += " Tried: " + before.Change
+			at := c.now()
+			ack := acknowledgement{at: at, journal: newJournal(ctx, tx, at), subjects: map[subject]bool{}}
+			if err := c.insertClaims(ctx, tx, caller, s, &ack, []preparedClaim{*learned}); err != nil {
+				return err
+			}
+			result["claim_id"] = ack.IDs[0]
+			return nil
+		}
 		return store.BumpProject(ctx, tx, s.ProjectID)
 	})
-	return map[string]string{"problem": req.Problem, "attempt": req.Attempt}, 0, err
+	return result, 0, err
 }
 
 func (c *Core) simHistory(ctx context.Context, caller Caller, req contract.SimRequest) (any, int, error) {

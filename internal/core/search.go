@@ -209,6 +209,9 @@ type ranked struct {
 	created      string
 	duplicateKey string
 	unknown      bool
+	identifier   bool
+	incidental   bool
+	referenced   bool
 	match        matchLevel
 	shared       bool
 }
@@ -361,7 +364,7 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		}
 		return false
 	}
-	var all []ranked
+	var all []*ranked
 	supportMemo := map[string][]string{}
 	rankNow := ev.at
 	var checkpointIDs []string
@@ -388,6 +391,9 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		if err != nil {
 			return err
 		}
+		// Keep the large results in stable storage. Only their pointers
+		// move when the sort order changes or the slice grows.
+		all = slices.Grow(all, len(batch))
 		for _, cl := range batch {
 			r, err := c.rankClaim(ctx, snapshot, ev, s, cl, evidence[cl.ID], req, terms, supportMemo, rankNow, compact != nil)
 			if err != nil {
@@ -397,8 +403,11 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 				continue
 			}
 			if compact == nil || r.group == "working" || r.group == "conflict" || (r.group == "history" && req.View == "history") {
-				all = append(all, r)
-			} else if r.hits > 0 && !r.item.WeakMatch && cl.Project == s.ProjectID && needsReview(cl.Status, r.item.Applicability) {
+				all = append(all, &r)
+			} else if r.hits > 0 && (!r.item.WeakMatch || r.identifier && len(compact.goal.list) == 0) &&
+				cl.Project == s.ProjectID && needsReview(cl.Status, r.item.Applicability) {
+				// Explicit queries treat a body identifier as precise even
+				// after a change. Objectives still weigh the entire goal.
 				// A selected task also ranks claims that only share words with the objective.
 				if err := visibleFields(ctx, snapshot, s, &cl.Title, &cl.Body, &cl.Rationale); err != nil {
 					return err
@@ -423,7 +432,9 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		if len(all)+len(turns) > maxSearchCandidates {
 			return nil, errSearchTooBroad
 		}
-		all = append(all, turns...)
+		for i := range turns {
+			all = append(all, &turns[i])
+		}
 	}
 
 	// Conflicts take priority even under a small response budget.
@@ -447,7 +458,8 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		return a.item.ID < b.item.ID
 	})
 	seenStatements := map[string]int{}
-	var visible []ranked
+	// Filtering only writes to the current or an earlier slot.
+	visible := all[:0]
 	for _, r := range all {
 		if req.View == "review" && ((r.group == "working" && !r.item.ReviewDue) || r.item.Status == "invalidated" || r.item.Status == "superseded") {
 			continue
@@ -480,6 +492,22 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 		visible = append(visible, r)
 	}
 	shown := len(visible)
+	if compact != nil && !selected && req.View == "working" && len(terms.list) > 1 {
+		// A lone body word can be the only lead in a natural-language
+		// question. Prefer a named identifier or a stronger match, including
+		// the stale signal, over an incidental word elsewhere.
+		focused := res.Omitted.Stale > 0 || terms.hasIdentifier ||
+			slices.ContainsFunc(visible, func(r *ranked) bool { return !r.shared && !r.item.WeakMatch })
+		named := terms.hasIdentifier && slices.ContainsFunc(visible, func(r *ranked) bool {
+			return !r.shared && r.identifier && r.group == "working"
+		})
+		visible = slices.DeleteFunc(visible, func(r *ranked) bool {
+			if r.group != "working" || r.referenced || r.identifier {
+				return false
+			}
+			return named && r.hits == 1 || r.item.WeakMatch && (focused || r.incidental)
+		})
+	}
 	visible = relevantMatches(visible)
 	res.Omitted.Weak = shown - len(visible)
 	if compact != nil {
@@ -558,14 +586,19 @@ func (c *Core) searchPage(ctx context.Context, snapshot querier, s Scope, ev *ev
 // relevantMatches keeps weaker matches only when no better one exists, and both
 // sides of a conflict when either one answers the query. A shared claim must
 // match at least as well as the project's own claims and never hides them.
-func relevantMatches(all []ranked) []ranked {
+func relevantMatches(all []*ranked) []*ranked {
 	own, shared := matchWord, matchWord
+	full := true
 	for _, r := range all {
+		full = full && r.match == matchFull
 		if r.shared {
 			shared = min(shared, r.match)
 		} else {
 			own = min(own, r.match)
 		}
+	}
+	if full {
+		return all
 	}
 	shared = min(shared, own)
 	keep := map[string]bool{}
@@ -576,7 +609,7 @@ func relevantMatches(all []ranked) []ranked {
 			}
 		}
 	}
-	return slices.DeleteFunc(all, func(r ranked) bool { return !keep[r.item.ID] })
+	return slices.DeleteFunc(all, func(r *ranked) bool { return !keep[r.item.ID] })
 }
 
 // sharedFrom names the space that makes a foreign claim visible.

@@ -304,6 +304,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		var files list
 		fs.StringVar(&req.Mode, "mode", "", "working_set or shortlist (default preview)")
 		inputs := fs.Bool("inputs-stdin", false, "read working_set observations and proposal as JSON")
+		fs.BoolVar(&req.Brief, "brief", false, "prefer titles for working claims in a preview")
 		fs.BoolVar(&req.Explain, "explain", false, "show preview selection and omissions without content")
 		fs.StringVar(&req.TaskID, "task", "", "explicit task ID to preview without resuming")
 		fs.StringVar(&req.Question, "question", "", "optional fuller question for one local lookup")
@@ -387,6 +388,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return call(false, "evidence", contract.EvidenceRequest{ID: pos[0], ExcerptLines: lines, MaxBytes: c.maxBytes})
 	case "sim":
 		var req contract.SimRequest
+		fs.Var((*list)(&req.LearnFrom), "learn-from", "also remember the result while this input and the evidence match (repeatable)")
 		fs.StringVar(&req.Cause, "cause", "", "suspected root cause")
 		fs.StringVar(&req.Change, "change", "", "proposed intervention")
 		fs.StringVar(&req.Prediction, "prediction", "", "expected outcome")

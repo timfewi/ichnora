@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/timfewi/ichnora/internal/contract"
 )
@@ -58,8 +60,12 @@ func (c *Core) rankClaim(ctx context.Context, q querier, ev *evaluator, s Scope,
 	base := req
 	base.Files = nil
 	rank := rankEvaluatedClaim(cl, base, terms, s, visible, v, conflicts, len(roots), now)
+	if rank.identifier && (rank.group == "working" || rank.group == "conflict") {
+		rank.match, rank.item.WeakMatch = matchFull, false
+	}
 	if reference := contextReferenceMatch(req, terms, visible); reference > 0 {
 		rank.score += reference
+		rank.referenced = true
 		rank.match, rank.item.WeakMatch = matchFull, false
 	}
 	return rank, nil
@@ -93,9 +99,16 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 		item.Provenance.SourceWorktree = cl.Worktree
 	}
 	score := 0.0
-	titleHits, hits := terms.hits(cl.Title, cl.Body, cl.Rationale)
+	titleHits, hits, first, named := terms.countHits(cl.Title, cl.Body, cl.Rationale)
 	match := terms.level(hits, titleHits)
-	item.WeakMatch = weakMatch(hits, titleHits) && req.FileFilter == ""
+	incidental := false
+	if hits == 1 && len(terms.list) > 1 && !named {
+		incidental = strings.IndexFunc(first, func(r rune) bool { return !unicode.IsNumber(r) }) < 0
+		if terms.path != "" {
+			incidental = !slices.ContainsFunc(refs, func(r refRow) bool { return r.Detail.Path == terms.path })
+		}
+	}
+	item.WeakMatch = (weakMatch(hits, titleHits) || incidental) && req.FileFilter == ""
 	if req.TaskID != "" && cl.Task == req.TaskID {
 		score += 8
 		item.Reasons = append(item.Reasons, "task match")
@@ -144,6 +157,6 @@ func rankEvaluatedClaim(cl claimRow, req contract.SearchRequest, terms searchTer
 		statement := []string{cl.Lineage, cl.Project, cl.Worktree, cl.Kind, cl.Title, cl.Body, cl.Rationale, cl.Task, cl.ValidFrom, cl.ReviewDueAt, cl.Expires, cl.EventTime, cl.Status, v.state, mustJSON(evidence)}
 		duplicateKey = digestBytes([]byte(mustJSON(statement)))
 	}
-	return ranked{item: item, group: group, score: score, hits: hits, match: match, created: cl.Created, duplicateKey: duplicateKey, shared: cl.Project != s.ProjectID,
+	return ranked{item: item, group: group, score: score, hits: hits, identifier: named, incidental: incidental, match: match, created: cl.Created, duplicateKey: duplicateKey, shared: cl.Project != s.ProjectID,
 		unknown: v.state == ApUnknown || v.state == ApUnchecked}
 }
